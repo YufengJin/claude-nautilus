@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://anthropic.com/claude-skills/policy-env-generator/registry/_schema.json",
+  "title": "Model / policy deployment spec",
+  "type": "object",
+  "required": [
+    "model_name",
+    "schema_version",
+    "inference_entry",
+    "expected_obs",
+    "action_output",
+    "compatible_benchmarks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "model_name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "schema_version": {"type": "integer", "minimum": 1},
+    "captured_at": {"type": "string", "format": "date-time"},
+    "captured_from": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repo_path": {"type": "string"},
+        "inference_script": {"type": "string"},
+        "checkpoint_default": {"type": "string"}
+      }
+    },
+    "inference_entry": {
+      "type": "object",
+      "required": ["module", "callable"],
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "type": "string",
+          "description": "Dotted module path importable from /workspace, e.g. 'experiments.robot.openvla_utils'."
+        },
+        "callable": {
+          "type": "string",
+          "description": "Function name inside `module` that takes (model, processor, obs, ...) and returns a list/array of actions."
+        },
+        "init_callables": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Names of constructor helpers (get_vla / get_processor / get_action_head / ...). Generator imports these alongside `callable` and calls them in __init__ to populate self.<name>."
+        },
+        "init_kwargs": {
+          "type": "object",
+          "description": "Free-form kwargs to forward into init_callables; values must be JSON-serializable. Use this for unnorm_key, model_family, num_images_in_input, etc."
+        }
+      }
+    },
+    "expected_obs": {
+      "type": "object",
+      "description": "Map obs-dict key -> ObsKey descriptor. These are what the generated prepare_obs blocks must produce.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["dtype", "required"],
+        "additionalProperties": false,
+        "properties": {
+          "dtype": {"type": "string"},
+          "shape": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0}
+          },
+          "required": {"type": "boolean"},
+          "kind": {
+            "enum": [
+              "image_primary", "image_wrist", "image_other",
+              "proprio_state", "task_text", "scalar", "<UNKNOWN>"
+            ]
+          },
+          "notes": {"type": "string"}
+        }
+      }
+    },
+    "action_output": {
+      "type": "object",
+      "required": ["shape", "dtype", "controller", "is_chunk", "gripper_convention"],
+      "additionalProperties": false,
+      "properties": {
+        "shape": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 1},
+          "description": "Shape of a single timestep's action (NOT including the chunk dim)."
+        },
+        "dtype": {"type": "string"},
+        "controller": {
+          "type": "string",
+          "examples": [
+            "OSC_POSE", "OSC_POSITION", "JOINT_POSITION", "JOINT_VELOCITY",
+            "cartesian_pose", "cartesian_velocity", "<UNKNOWN>"
+          ]
+        },
+        "is_chunk": {"type": "boolean"},
+        "chunk_horizon": {"type": "integer", "minimum": 1},
+        "execute_steps_default": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many of the chunk's steps to expose to the client per query (ActionChunkBroker action_horizon). Defaults to chunk_horizon."
+        },
+        "gripper_convention": {
+          "type": "object",
+          "required": ["open", "close", "binary"],
+          "additionalProperties": false,
+          "properties": {
+            "open": {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
+            "close": {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
+            "binary": {"anyOf": [{"type": "boolean"}, {"const": "<UNKNOWN>"}]},
+            "index": {"type": "integer"}
+          }
+        }
+      }
+    },
+    "compatible_benchmarks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "minItems": 1
+    },
+    "trained_on_benchmarks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "description": "Historical fact: which benchmarks the policy was trained on. Distinct from compatible_benchmarks (runtime serving capability) — a model may be trained on libero alone yet compatible with libero+robocasa via shared OSC interface. Lowercase identifiers, matching benchmark-env-generator/registry/<name>.json filename stems where applicable. Auto-extracted from BENCH.md anchor docs (LIBERO.md / ALOHA.md / DROID.md / etc.) at repo root + checkpoint URL infix matching."
+    },
+    "released_checkpoints": {
+      "type": "array",
+      "description": "Checkpoints the upstream repo has publicly released (HuggingFace org/model, gs:// URI, http URL with .zip/.tar/.pt/.ckpt/.safetensors suffix, or local path). Useful so a re-reader can set --pretrained_checkpoint without grepping the repo themselves. Auto-extracted from README.md + per-benchmark .md files; benchmark inferred from URL infix when possible.",
+      "items": {
+        "type": "object",
+        "required": ["name", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "name":      {"type": "string", "description": "Human-readable checkpoint name (typically the URL's last path segment)."},
+          "url":       {"type": "string", "description": "HF org/model, gs:// URI, http URL, or local path."},
+          "benchmark": {
+            "type": "string", "pattern": "^[a-z][a-z0-9_]*$",
+            "description": "Optional: which trained_on_benchmarks entry this checkpoint corresponds to (inferred from URL infix when present). Use the MCP registry name (e.g. 'act' for ALOHA-trained ckpts, since 'act' is the simulator repo name in the benchmark registry); see BENCH_ALIASES in policy-env-generator.md."
+          },
+          "task":      {"type": "string", "description": "Optional task variant, e.g. 'libero_spatial', 'aloha_towel'."},
+          "format":    {"type": "string", "enum": ["huggingface", "gcs", "http", "local", "<UNKNOWN>"]},
+          "action_dim": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional: action dimension this specific checkpoint emits. For multi-head policies (e.g. OpenVLA-OFT releases libero-7d and aloha-14d ckpts), this enables per-ckpt classification: a 14-dim ALOHA-trained ckpt classifies the 14-dim 'act' benchmark as `native` even though the spec's global action_output.shape is 7 (LIBERO default). When omitted, the classifier falls back to the spec's global action_output.shape[-1]."
+          }
+        }
+      }
+    },
+    "extra_notes": {"type": "string"}
+  }
+}

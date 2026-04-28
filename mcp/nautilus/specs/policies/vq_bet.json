@@ -1,0 +1,70 @@
+{
+  "model_name": "vq_bet",
+  "schema_version": 1,
+  "captured_at": "2026-04-27T06:28:51+00:00",
+  "captured_from": {
+    "repo_path": "/mnt/ssd2T/yjin/tmp/vq_bet",
+    "inference_script": "examples/train.py",
+    "checkpoint_default": "<UNKNOWN \u2014 repo ships no public ckpt>"
+  },
+  "inference_entry": {
+    "module": "vq_behavior_transformer.bet",
+    "callable": "BehaviorTransformer",
+    "init_callables": [],
+    "init_kwargs": {}
+  },
+  "expected_obs": {
+    "image": {
+      "dtype": "uint8",
+      "shape": [
+        224,
+        224,
+        3
+      ],
+      "required": true,
+      "kind": "image_primary"
+    },
+    "wrist_image": {
+      "dtype": "uint8",
+      "shape": [
+        224,
+        224,
+        3
+      ],
+      "required": false,
+      "kind": "image_wrist"
+    },
+    "robot_state": {
+      "dtype": "float32",
+      "shape": [
+        9
+      ],
+      "required": true,
+      "kind": "proprio_state"
+    },
+    "task_description": {
+      "dtype": "str",
+      "required": false,
+      "kind": "task_text"
+    }
+  },
+  "action_output": {
+    "shape": [
+      7
+    ],
+    "dtype": "float32",
+    "controller": "OSC_POSE",
+    "is_chunk": false,
+    "chunk_horizon": 1,
+    "execute_steps_default": 1,
+    "gripper_convention": {
+      "open": -1,
+      "close": 1,
+      "binary": true
+    }
+  },
+  "compatible_benchmarks": [
+    "libero"
+  ],
+  "extra_notes": "VQ-BeT inference is class.forward \u2014 needs inference_call_template (P1 work) for production."
+}

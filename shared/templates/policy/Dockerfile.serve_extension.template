@@ -1,0 +1,11 @@
+# Inserted ABOVE `# <<<EXTENSION_INSERT_ABOVE>>>` in docker/Dockerfile by
+# scripts/extend_base_for_serve.py. Idempotent via the standard
+# # --- benchmark-env-generator extensions (BEGIN/END) --- sentinels
+# (the policy variant uses --- policy-env-generator extensions ---).
+
+# Policy WebSocket runtime (server side) — same library benchmark-env-generator
+# uses on the client side, so deployed servers and benchmark eval clients stay
+# wire-compatible.
+RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
+
+EXPOSE 8000

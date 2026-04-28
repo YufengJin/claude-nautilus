@@ -1,0 +1,24 @@
+{
+  "name": "nautilus",
+  "owner": {
+    "name": "yufengjin",
+    "email": "jyf931118@gmail.com"
+  },
+  "metadata": {
+    "description": "Marketplace for the nautilus plugin (dockerize Python GPU robotics repos, track verified benchmark / policy images).",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "nautilus",
+      "source": "./",
+      "description": "Dockerize Python GPU repos and track verified benchmark/policy images. Includes env-generator subagents, MCP registry server, and lifecycle hooks.",
+      "version": "0.1.0",
+      "author": {
+        "name": "yufengjin"
+      },
+      "keywords": ["robotics", "docker", "benchmark", "policy", "il", "rl", "vla"],
+      "category": "workflow"
+    }
+  ]
+}

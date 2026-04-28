@@ -1,0 +1,19 @@
+{
+  "name": "nautilus",
+  "description": "Dockerize Python GPU repos and track verified benchmark/policy images. Includes env-generator subagents (base / benchmark / policy / robot), MCP registry server, and lifecycle hooks.",
+  "version": "0.1.0",
+  "author": {
+    "name": "yufengjin",
+    "email": "jyf931118@gmail.com"
+  },
+  "license": "MIT",
+  "keywords": [
+    "robotics",
+    "docker",
+    "benchmark",
+    "policy",
+    "il",
+    "rl",
+    "vla"
+  ]
+}

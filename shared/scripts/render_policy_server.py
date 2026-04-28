@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+"""Render <repo>/scripts/policy_server.py from a model spec + benchmark specs.
+
+Reads:
+  - one model spec  (~/.claude/skills/policy-env-generator/registry/<model>.json)
+  - one or more benchmark specs (~/.claude/skills/benchmark-env-generator/registry/<bench>.json),
+    one per `compatible_benchmarks` entry on the model spec.
+
+Writes:
+  - <repo>/scripts/policy_server.py   (single-file multi-branch server)
+
+Design choices (all settled in the plan, kept here as docstrings for readers):
+  - Per-benchmark prepare_obs blocks are generated from each benchmark's
+    obs_spec.kind tags + notes ("upside-down" flips, xyzw quats), not from
+    hand-written partials. This keeps adding a new benchmark to "drop a new
+    spec.json into the benchmark registry and re-run".
+  - Postprocess is per-benchmark (one ``_postprocess_for_<bench>`` per
+    compatible benchmark + a ``POSTPROCESS_DISPATCH`` dict keyed by the name
+    that ``remap_obs_to_model`` returns). Benchmarks may disagree on
+    gripper_convention (e.g. LIBERO open=-1 vs ManiSkill open=+1) without
+    blocking the render — each branch gets its own normalize/invert decision.
+  - The chunk/single-step decision lives in the model spec
+    (action_output.is_chunk) and is reflected in EXECUTE_STEPS_DEFAULT and
+    in main()'s ActionChunkBroker wrap.
+
+Usage:
+    python render_policy_server.py \\
+        --model-spec ~/.claude/skills/policy-env-generator/registry/openvla-oft.json \\
+        --repo /home/yjin/repos/openvla-oft \\
+        --output scripts/policy_server.py
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+TEMPLATE_PATH = SKILL_DIR / "templates" / "policy" / "policy_server.py.template"
+DEFAULT_BENCH_REGISTRY = (
+    Path("~/.claude/skills/benchmark-env-generator/registry").expanduser()
+)
+
+
+# ---------------------------------------------------------------------------
+# Spec helpers
+# ---------------------------------------------------------------------------
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"missing spec: {path}")
+    return json.loads(path.read_text())
+
+
+def _kind_to_keys(spec: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Index obs_spec keys by `kind` for convenient lookup."""
+    by_kind: Dict[str, List[str]] = {}
+    for k, v in spec.get("obs_spec", {}).items():
+        by_kind.setdefault(v.get("kind", "<UNKNOWN>"), []).append(k)
+    return by_kind
+
+
+def _has_upside_down(notes: str | None) -> bool:
+    if not notes:
+        return False
+    n = notes.lower()
+    return ("upside-down" in n) or ("flipud" in n and "fliplr" in n)
+
+
+# ---------------------------------------------------------------------------
+# Per-benchmark prepare_obs block generation
+# ---------------------------------------------------------------------------
+
+def _gen_prepare_block(
+    bench_spec: Dict[str, Any],
+    model_spec: Dict[str, Any],
+) -> Tuple[str, List[str], List[str]]:
+    """Return (function_source, required_keys, image_keys_for_detection)."""
+    bench_name = bench_spec["benchmark_name"]
+    bench_by_kind = _kind_to_keys(bench_spec)
+
+    primary_key = bench_by_kind.get("image_primary", [None])[0]
+    wrist_key = bench_by_kind.get("image_wrist", [None])[0]
+    eef_pos_key = bench_by_kind.get("proprio_pos", [None])[0]
+    eef_quat_key = bench_by_kind.get("proprio_quat", [None])[0]
+    gripper_key = bench_by_kind.get("proprio_gripper", [None])[0]
+
+    expected = model_spec["expected_obs"]
+    model_primary = next((k for k, v in expected.items() if v.get("kind") == "image_primary"), None)
+    model_wrist = next((k for k, v in expected.items() if v.get("kind") == "image_wrist"), None)
+    model_state = next((k for k, v in expected.items() if v.get("kind") == "proprio_state"), None)
+    model_task = next((k for k, v in expected.items() if v.get("kind") == "task_text"), "task_description")
+
+    required: List[str] = [k for k in (primary_key, wrist_key) if k]
+
+    primary_notes = bench_spec["obs_spec"].get(primary_key, {}).get("notes", "") if primary_key else ""
+    wrist_notes = bench_spec["obs_spec"].get(wrist_key, {}).get("notes", "") if wrist_key else ""
+    primary_flip = _has_upside_down(primary_notes)
+    wrist_flip = _has_upside_down(wrist_notes)
+
+    # State semantics: if model expects 8-D [eef_pos(3), axis_angle(3), gripper(2)]
+    # and bench gives quat — convert. Otherwise pass concat as-is. Robosuite-y
+    # benchmarks always provide eef_pos / eef_quat / gripper_qpos.
+    state_components_have_quat = bool(eef_quat_key)
+
+    lines: List[str] = []
+    lines.append(f"REQUIRED_KEYS_{bench_name.upper()} = {tuple(required)!r}")
+    lines.append("")
+    lines.append(f"def prepare_obs_from_{bench_name}(raw_obs):")
+    lines.append(f'    """Convert raw {bench_name} obs dict -> model obs dict."""')
+    lines.append(
+        f"    _validate_keys(raw_obs, REQUIRED_KEYS_{bench_name.upper()}, {bench_name!r})"
+    )
+    lines.append("    out = {}")
+    if primary_key and model_primary:
+        lines.append(f"    primary = np.asarray(raw_obs[{primary_key!r}])")
+        if primary_flip:
+            lines.append("    primary = np.fliplr(np.flipud(primary))")
+        lines.append(f"    out[{model_primary!r}] = primary")
+    if wrist_key and model_wrist:
+        lines.append(f"    wrist = np.asarray(raw_obs[{wrist_key!r}])")
+        if wrist_flip:
+            lines.append("    wrist = np.fliplr(np.flipud(wrist))")
+        lines.append(f"    out[{model_wrist!r}] = wrist")
+    if model_state:
+        if eef_pos_key and state_components_have_quat and gripper_key:
+            lines.append(f"    if {eef_pos_key!r} in raw_obs and raw_obs[{eef_pos_key!r}] is not None:")
+            lines.append(f"        out[{model_state!r}] = np.concatenate([")
+            lines.append(f"            np.asarray(raw_obs[{eef_pos_key!r}]),")
+            lines.append(f"            _quat2axisangle(raw_obs[{eef_quat_key!r}]),")
+            lines.append(f"            np.asarray(raw_obs[{gripper_key!r}]),")
+            lines.append("        ]).astype(np.float64)")
+            lines.append("    else:")
+            lines.append(f"        out[{model_state!r}] = np.zeros(8, dtype=np.float64)")
+        else:
+            lines.append(f"    out[{model_state!r}] = np.zeros(8, dtype=np.float64)")
+    # Task description: try common keys (task_description, language_instruction).
+    lines.append(
+        f"    out[{model_task!r}] = raw_obs.get('task_description', "
+        "raw_obs.get('language_instruction', ''))"
+    )
+    lines.append("    return out")
+
+    image_keys_for_detection = [k for k in (primary_key, wrist_key) if k]
+    return "\n".join(lines), required, image_keys_for_detection
+
+
+# ---------------------------------------------------------------------------
+# Detection + postprocess
+# ---------------------------------------------------------------------------
+
+def _gen_format_detection(per_bench: List[Dict[str, Any]]) -> str:
+    """Return the body of remap_obs_to_model() from column 0 (renderer reindents).
+
+    Each branch returns ``(prepared_obs, benchmark_name)`` so the caller can
+    dispatch the matching ``_postprocess_for_<bench>`` without re-sniffing.
+    """
+    out_lines: List[str] = []
+    for entry in per_bench:
+        primary = entry["primary_key"]
+        if primary is None:
+            continue
+        out_lines.append(f"if {primary!r} in obs and obs[{primary!r}] is not None:")
+        out_lines.append(
+            f"    return prepare_obs_from_{entry['name']}(obs), {entry['name']!r}"
+        )
+    if not out_lines:
+        out_lines.append("pass")
+    return "\n".join(out_lines)
+
+
+def _decide_postprocess(model_g: Dict[str, Any], bench_g: Dict[str, Any]
+                        ) -> Tuple[bool, bool, str]:
+    """Return (needs_normalize, needs_invert, reason)."""
+    mo, mc = model_g.get("open"), model_g.get("close")
+    bo, bc = bench_g.get("open"), bench_g.get("close")
+    if any(v == "<UNKNOWN>" for v in (mo, mc, bo, bc)):
+        return False, False, "<UNKNOWN> gripper convention — postprocess left as no-op; please fill manually"
+
+    needs_normalize = (
+        isinstance(mo, (int, float)) and isinstance(mc, (int, float))
+        and 0 <= mo <= 1 and 0 <= mc <= 1
+    )
+    if needs_normalize:
+        post_open = 2 * mo - 1
+    else:
+        post_open = mo
+    if isinstance(post_open, (int, float)) and isinstance(bo, (int, float)):
+        same_sign = (post_open >= 0) == (bo >= 0)
+    else:
+        same_sign = True
+    needs_invert = not same_sign
+    reason = (
+        f"model open/close={mo}/{mc} -> "
+        f"{'normalize ' if needs_normalize else ''}"
+        f"{'invert' if needs_invert else 'no invert'} "
+        f"to match benchmark open/close={bo}/{bc}"
+    )
+    return needs_normalize, needs_invert, reason
+
+
+def _gen_postprocess_one(bench_name: str, model_g: Dict[str, Any],
+                         bench_g: Dict[str, Any]) -> str:
+    """Render the body of one ``_postprocess_for_<bench>(action) -> action``.
+
+    Convention diff is per-benchmark, so this never raises on disagreement —
+    every benchmark gets its own normalize/invert decision.
+    """
+    needs_norm, needs_inv, reason = _decide_postprocess(model_g, bench_g)
+    idx = bench_g.get("index", -1)
+    binarize = bool(model_g.get("binary", True)) and bool(bench_g.get("binary", True))
+
+    lines: List[str] = []
+    lines.append(f"def _postprocess_for_{bench_name}(action):")
+    lines.append(f"    \"\"\"{reason}\"\"\"")
+    lines.append(f"    action = np.asarray(action, dtype=np.float64)")
+    if needs_norm:
+        lines.append(
+            f"    action = _normalize_gripper_01_to_pm1(action, "
+            f"binarize={binarize}, index={idx})"
+        )
+    if needs_inv:
+        lines.append(f"    action = _invert_gripper(action, index={idx})")
+    if not needs_norm and not needs_inv:
+        lines.append(f"    # Conventions already match — no transform needed.")
+    lines.append(f"    return action")
+    return "\n".join(lines)
+
+
+def _gen_postprocess(model_spec: Dict[str, Any],
+                     bench_specs: List[Dict[str, Any]]
+                     ) -> Tuple[str, str]:
+    """Return ``(definitions_block, dispatch_dict_literal)``.
+
+    Always emits one ``_postprocess_for_<bench>`` per compatible benchmark
+    even when conventions agree — keeps the dispatch surface uniform across
+    benchmarks (no asymmetry between "shared block" and "per-bench block"
+    when a future benchmark gets added with a divergent convention).
+    """
+    model_g = model_spec["action_output"]["gripper_convention"]
+    if not bench_specs:
+        defs = "def _postprocess_noop(action):\n    return np.asarray(action)"
+        dispatch = "{}"
+        return defs, dispatch
+
+    defs_blocks: List[str] = []
+    dispatch_pairs: List[str] = []
+    for b in bench_specs:
+        bname = b["benchmark_name"]
+        bench_g = b["action_spec"]["gripper_convention"]
+        defs_blocks.append(_gen_postprocess_one(bname, model_g, bench_g))
+        dispatch_pairs.append(f"    {bname!r}: _postprocess_for_{bname},")
+
+    defs_block = "\n\n\n".join(defs_blocks)
+    dispatch_block = "{\n" + "\n".join(dispatch_pairs) + "\n}"
+    return defs_block, dispatch_block
+
+
+# ---------------------------------------------------------------------------
+# Inference init + call blocks
+# ---------------------------------------------------------------------------
+
+def _gen_inference_blocks(model_spec: Dict[str, Any]) -> Tuple[str, str]:
+    entry = model_spec["inference_entry"]
+    module = entry["module"]
+    callable_name = entry["callable"]
+    init_callables: List[str] = entry.get("init_callables", [])
+    init_kwargs: Dict[str, Any] = entry.get("init_kwargs", {})
+
+    init_lines: List[str] = []
+    init_lines.append(f"from {module} import {callable_name}")
+    if init_callables:
+        init_lines.append(
+            f"from {module} import {', '.join(init_callables)}"
+        )
+    init_lines.append("self._inference = " + callable_name)
+    init_lines.append("# Spec-declared init helpers (cfg-only signature).")
+    for fn in init_callables:
+        attr = fn[4:] if fn.startswith("get_") else fn
+        init_lines.append(f"self._{attr} = {fn}(cfg)")
+    if init_kwargs:
+        init_lines.append("# Extra kwargs from inference_entry.init_kwargs:")
+        for k, v in init_kwargs.items():
+            init_lines.append(f"self._{k} = {v!r}")
+    init_block = "\n".join(init_lines)
+
+    pos_args = ["self.cfg"]
+    for fn in init_callables:
+        attr = fn[4:] if fn.startswith("get_") else fn
+        pos_args.append(f"self._{attr}")
+    pos_args.append("model_obs")
+    call_lines = [
+        "# Spec-driven inference call (edit if the callable's signature differs).",
+        "actions = self._inference(" + ", ".join(pos_args) + ")",
+    ]
+    call_block = "\n".join(call_lines)
+    return init_block, call_block
+
+
+# ---------------------------------------------------------------------------
+# Top-level render
+# ---------------------------------------------------------------------------
+
+def render(model_spec_path: Path, repo: Path, output_rel: Path,
+           bench_registry: Path) -> Path:
+    model_spec = _load_json(model_spec_path)
+    if model_spec_path.name.endswith(".draft.json"):
+        raise RuntimeError(
+            f"refusing to render from draft spec {model_spec_path.name}; "
+            "rename to <model>.json after user confirmation."
+        )
+
+    bench_specs: List[Dict[str, Any]] = []
+    per_bench_meta: List[Dict[str, Any]] = []
+    block_sources: List[str] = []
+    image_keys_all: List[str] = []
+    required_all: List[str] = []
+    for bench_name in model_spec["compatible_benchmarks"]:
+        spec_path = bench_registry / f"{bench_name}.json"
+        if not spec_path.is_file():
+            raise FileNotFoundError(
+                f"compatible benchmark {bench_name!r} has no registry entry at "
+                f"{spec_path}. Run benchmark-env-generator on that benchmark first."
+            )
+        bspec = _load_json(spec_path)
+        bench_specs.append(bspec)
+        block, req, img_keys = _gen_prepare_block(bspec, model_spec)
+        block_sources.append(block)
+        required_all.extend(req)
+        image_keys_all.extend(img_keys)
+        primary_key = next(
+            (k for k, v in bspec["obs_spec"].items() if v.get("kind") == "image_primary"),
+            None,
+        )
+        per_bench_meta.append({"name": bench_name, "primary_key": primary_key})
+
+    detection_block = _gen_format_detection(per_bench_meta)
+    postprocess_definitions, postprocess_dispatch = _gen_postprocess(
+        model_spec, bench_specs
+    )
+    init_block, call_block = _gen_inference_blocks(model_spec)
+
+    action_output = model_spec["action_output"]
+    is_chunk = bool(action_output["is_chunk"])
+    chunk_horizon = int(action_output.get("chunk_horizon", 1))
+    execute_default = int(action_output.get("execute_steps_default", chunk_horizon if is_chunk else 1))
+    action_dim = int(action_output["shape"][0])
+
+    image_keys_unique = sorted(set(image_keys_all))
+    image_detection_keys_repr = ", ".join(repr(k) for k in image_keys_unique) + (
+        "," if len(image_keys_unique) == 1 else ""
+    )
+
+    template = TEMPLATE_PATH.read_text()
+
+    # Indent-aware multi-line substitutions: the template has bare-token lines
+    # like `    {{NAME}}` indented to the target column; the renderer prepends
+    # that line's leading whitespace to every line of the supplied block.
+    def _indent_aware_sub(text: str, name: str, body: str) -> str:
+        token = "{{" + name + "}}"
+        out_lines: List[str] = []
+        for line in text.splitlines(keepends=False):
+            if line.strip() == token:
+                indent = line[: len(line) - len(line.lstrip())]
+                body_lines = body.splitlines() or [""]
+                for body_line in body_lines:
+                    out_lines.append(indent + body_line if body_line else "")
+            else:
+                out_lines.append(line.replace(token, body))
+        return "\n".join(out_lines) + ("\n" if text.endswith("\n") else "")
+
+    multi_line_subs = {
+        "PER_BENCHMARK_PREPARE_BLOCKS": "\n\n\n".join(block_sources),
+        "OBS_FORMAT_DETECTION": detection_block,
+        "POSTPROCESS_DEFINITIONS": postprocess_definitions,
+        "POSTPROCESS_DISPATCH": postprocess_dispatch,
+        "INFERENCE_INIT_BLOCK": init_block,
+        "INFERENCE_CALL_BLOCK": call_block,
+    }
+    for k, v in multi_line_subs.items():
+        template = _indent_aware_sub(template, k, v)
+
+    subs: Dict[str, str] = {
+        "POLICY_SERVER_DOCSTRING_TITLE":
+            f"{model_spec['model_name']} policy server (multi-benchmark, WebSocket)",
+        "POLICY_NAME": model_spec["model_name"],
+        "COMPATIBLE_BENCHMARKS_CSV": ", ".join(model_spec["compatible_benchmarks"]),
+        "COMPATIBLE_BENCHMARKS_PYLIST": json.dumps(model_spec["compatible_benchmarks"]),
+        "INFERENCE_MODULE": model_spec["inference_entry"]["module"],
+        "INFERENCE_CALLABLE": model_spec["inference_entry"]["callable"],
+        "ACTION_SHAPE": str(action_output["shape"]),
+        "ACTION_CONTROLLER": str(action_output["controller"]),
+        "ACTION_DIM": str(action_dim),
+        "IS_CHUNK_BOOL": "True" if is_chunk else "False",
+        "EXECUTE_STEPS_DEFAULT": str(execute_default),
+        "CHECKPOINT_DEFAULT":
+            (model_spec.get("captured_from", {}).get("checkpoint_default") or ""),
+        "IMAGE_DETECTION_KEYS": image_detection_keys_repr or "''",
+    }
+    rendered = template
+    for k, v in subs.items():
+        rendered = rendered.replace("{{" + k + "}}", str(v))
+
+    # Sanity: no placeholder left.
+    leftover = []
+    for line_no, line in enumerate(rendered.splitlines(), 1):
+        if "{{" in line and "}}" in line:
+            leftover.append((line_no, line))
+    if leftover:
+        msg = "Unresolved placeholders:\n" + "\n".join(
+            f"  L{n}: {l}" for n, l in leftover
+        )
+        raise RuntimeError(msg)
+
+    out_path = repo / output_rel
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(rendered)
+    print(f"✓ wrote {out_path} ({len(rendered)} bytes)")
+    return out_path
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--model-spec", required=True, type=Path)
+    p.add_argument("--repo", required=True, type=Path)
+    p.add_argument("--output", default=Path("scripts/policy_server.py"), type=Path,
+                   help="output path relative to --repo")
+    p.add_argument("--bench-registry", default=DEFAULT_BENCH_REGISTRY, type=Path)
+    args = p.parse_args()
+
+    if not args.repo.is_dir():
+        print(f"ERROR: --repo {args.repo} not a directory", file=sys.stderr)
+        return 1
+    render(args.model_spec, args.repo, args.output, args.bench_registry)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
