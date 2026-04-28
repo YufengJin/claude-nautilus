@@ -4,6 +4,52 @@ A Claude Code plugin for **dockerizing Python GPU robotics repos** and **trackin
 
 Give Claude a GitHub URL of a robotics repo → it clones, generates a base `docker/`, classifies the repo (benchmark / policy / robot / plain), and dispatches a specialized sub-agent to extend the stack and run smoke tests. A maintainer-curated MCP registry powers `/benchmark` and `/policy` slash commands so reproducing a verified entry is just *clone + pull + up*.
 
+## Prerequisites
+
+The plugin needs three host-side tools. They are independent of Claude Code itself.
+
+| Tool | Why nautilus uses it | Sudo needed? |
+|---|---|---|
+| **`uv`** | MCP server starts via `uv run --no-project --with mcp[cli] --with pyyaml` so we don't need a per-host venv | no |
+| **Docker** + Compose v2 | Run benchmark / policy containers | yes |
+| **NVIDIA Container Toolkit** | Pass the host GPU into containers (the driver alone is not enough) | yes |
+
+You also need a working **NVIDIA driver** (`nvidia-smi` should print your GPU). If missing, install via `sudo ubuntu-drivers autoinstall` first.
+
+### One-shot install (Ubuntu 20.04 / 22.04 / 24.04, Debian 11 / 12)
+
+```bash
+git clone https://github.com/YufengJin/claude-nautilus.git ~/claude-nautilus
+cd ~/claude-nautilus
+sudo ./scripts/install_prerequisites.sh
+```
+
+That installs uv, Docker, and the NVIDIA Container Toolkit in order, skipping anything already present. Use `--skip-uv` / `--skip-docker` / `--skip-toolkit` to do only the parts you want; `--help` prints details.
+
+After it finishes, **log out and back in** so the `docker` group membership and `uv` PATH take effect.
+
+### Manual install
+
+```bash
+# 1. uv (no sudo)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+exec $SHELL                                                          # reload PATH
+
+# 2. Docker — Ubuntu/Debian (or follow https://docs.docker.com/engine/install/)
+sudo ./scripts/install_docker.sh
+sudo usermod -aG docker $USER                                        # log out / back in
+
+# 3. NVIDIA Container Toolkit
+sudo ./scripts/install_nvidia_toolkit.sh
+
+# 4. Verify the full chain
+uv --version                                                         # uv on PATH
+docker compose version                                               # compose v2 present
+docker run --rm --gpus all nvidia/cuda:11.8.0-base-ubuntu22.04 nvidia-smi   # GPU in container
+```
+
+If the last command prints your GPU table, you're ready to install nautilus.
+
 ## Install
 
 In Claude Code:
@@ -15,7 +61,7 @@ In Claude Code:
 
 (The marketplace lives at `github.com/YufengJin/claude-nautilus` and bundles a single plugin named `nautilus`.)
 
-`/help` should now list `/benchmark` and `/policy`. The plugin's MCP server starts on first use via `uv run --no-project --with mcp[cli] --with pyyaml`, so the only host requirement is [`uv`](https://docs.astral.sh/uv) on your `PATH`.
+`/help` should now list `/benchmark` and `/policy`. The plugin's MCP server starts on first use via `uv run --no-project --with mcp[cli] --with pyyaml`.
 
 ## What you get
 
@@ -107,6 +153,12 @@ nautilus/
 │       ├── benchmarks/<name>.json
 │       └── policies/<name>.json
 │
+├── scripts/                                   ← host-side prerequisite installers
+│   ├── install_prerequisites.sh               ← orchestrator (uv + docker + nvidia toolkit)
+│   ├── install_uv.sh
+│   ├── install_docker.sh
+│   └── install_nvidia_toolkit.sh
+│
 └── shared/
     ├── templates/{base,benchmark,policy}/     ← Dockerfile / compose / scripts templates
     ├── scripts/                               ← classify.py, render_*.py, capture_spec.py
@@ -149,9 +201,8 @@ This flow is intentional — it keeps the verified registry an artifact of the m
 
 ## Host requirements
 
-- **Docker** (>= 24) + **Compose v2** plugin
-- **NVIDIA driver** + **NVIDIA Container Toolkit** with a GPU visible to `nvidia-smi`
-- **`uv`** on `PATH` (only for the MCP server bootstrap; install via [docs.astral.sh/uv](https://docs.astral.sh/uv))
+> See **Prerequisites** at the top of this README for install steps. Additional notes:
+
 - For benchmark-side smoke tests on IsaacGym repos: a sibling `isaacgym/` source directory (auto-extractable from the community image)
 
 ## Roadmap
