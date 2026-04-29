@@ -80,7 +80,13 @@ def extend_dockerfile(repo: Path, flags) -> None:
             'COPY docker/nvidia_layers.json /etc/vulkan/implicit_layer.d/nvidia_layers.json')
 
     if flags.needs_sb3:
-        block.append('RUN uv pip install "stable-baselines3[extra]"')
+        # sb3 itself + Hydra (train_rl_policy_sb3.py uses @hydra.main)
+        # + DataLogger backends (utils/data_logger.py imports both).
+        # Bundled here because base Dockerfile may predate this skill (e.g.
+        # already_verified path) and miss the deps.
+        block.append(
+            'RUN uv pip install "stable-baselines3[extra]" '
+            'hydra-core omegaconf wandb tensorboardX')
 
     if flags.is_il:
         block.append(

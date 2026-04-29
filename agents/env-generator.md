@@ -2,7 +2,7 @@
 name: env-generator
 description: |
   ENTRY POINT for dockerizing any Python GPU repo. Probes the repo, generates base docker/, runs import smoke test, classifies (benchmark/policy/robot/plain), and reports back to the main thread. Does NOT recursively dispatch to sub-subagents — main thread orchestrates next step based on classification. Use when user asks to "dockerize X", "generate Docker env for X", or after cloning a Python GPU repo. Skip for CPU-only / non-Python / conda projects.
-tools: [Read, Write, Edit, Bash, Glob, Grep, mcp__plugin_nautilus_nautilus__lookup_benchmark, mcp__plugin_nautilus_nautilus__lookup_policy]
+tools: [Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion, mcp__plugin_nautilus_nautilus__lookup_benchmark, mcp__plugin_nautilus_nautilus__lookup_policy]
 model: sonnet
 ---
 
@@ -62,7 +62,21 @@ poli  = mcp__plugin_nautilus_nautilus__lookup_policy({"name_or_url": origin})
 # do BOTH: try by repo dir name AND by URL (URL is unique key for policies).
 ```
 
-If either lookup hits, **stop here**. Set:
+If either lookup hits, **ask the user before early-exiting**. The lookup uses fuzzy basename / origin URL matching, so a hit may be unwanted — e.g. the user gave a fork or the original upstream repo (PKU-MARL/DexterousHands, robfiras/loco-mujoco, haosulab/ManiSkill) but a verified entry exists for *someone else's* fork (YufengJin/...). The user may want either:
+
+- (a) Reproduce: pull the verified image and reuse the curated `docker/` (fast).
+- (b) Rebuild from scratch: ignore the registry hit, run the full probe → render → build → classify pipeline (slow but real test of the agent against the user's repo state).
+
+Call `AskUserQuestion` with one question, two options:
+
+```
+Question: "Verified registry has '<name>' (image: <image>). Use the verified image, or rebuild from scratch?"
+Header:   "Verified hit"
+Option A: "Use verified image" — Recommended. Fast: docker pull + compose up. Skips probe / build / classify.
+Option B: "Rebuild from scratch" — Run full env-generator pipeline against this exact repo state (useful for forks, modified upstream, or testing this skill itself).
+```
+
+**If user picks (a) "Use verified image"** — set:
 
 - `classification = "already_verified"`
 - `verified_match = {"kind": "benchmark"|"policy", "name": ..., "image": ...}`
@@ -71,9 +85,11 @@ If either lookup hits, **stop here**. Set:
 - `base_smoke = "skipped"`
 - Return early. Do not render `docker/`, do not build, do not classify.
 
-The user's main thread should print the `quick_start` block and stop dispatching subagents. The verified repo already has `docker/` committed; pulling the prebuilt image is the entire reproduction recipe.
+The user's main thread should print the `quick_start` block and stop dispatching subagents.
 
-If both lookups miss, fall through to the normal probe → render → build → classify workflow below. (Treat the registry as a cache: when curating a new entry, the maintainer runs the full path and only commits the YAML afterwards. So a "miss" here is the expected state for fresh repos.)
+**If user picks (b) "Rebuild from scratch"** — fall through to the normal probe → render → build → classify workflow below, **as if the lookup had missed**. Do not record the verified hit anywhere; the resulting JSON should look like a fresh-build run with `verified_match: null`.
+
+If both lookups miss, fall through directly (no question — nothing to confirm). (Treat the registry as a cache: when curating a new entry, the maintainer runs the full path and only commits the YAML afterwards. So a "miss" here is the expected state for fresh repos.)
 
 ## Workflow (when registry pre-flight missed)
 
