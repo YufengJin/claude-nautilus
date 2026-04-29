@@ -113,7 +113,7 @@ Claude orchestrates:
 4. Reports: "Built locally; to list in /benchmark, a maintainer must hand-edit data/benchmarks.yaml in the plugin repo."
 ```
 
-You get a working image (`yufengjin/<name>:latest` tag) and a complete spec JSON. **It will not appear in `/benchmark` until a maintainer commits it** — see "How to graduate to verified" below.
+You get a working image (`yufengjin/<name>:latest` tag) and a complete spec JSON. To register the entry, run `/benchmark submit` (or `/policy submit`); a maintainer then runs `/benchmark verify <name>` to graduate it. See "How to add an entry to /benchmark or /policy" below.
 
 ## Layout
 
@@ -176,27 +176,34 @@ nautilus/
 | `lookup_policy` | By name OR github URL. |
 | `get_policy_spec` | Released checkpoints + expected obs + action_output. |
 
-The server is **read-only at runtime** — agents and Claude have no way to write the registry. New entries are added by hand-editing the YAML and JSON files in this repo (see below).
+The server is **read-only at runtime** — agents and Claude have no MCP write API. Registry entries are added via local CLI scripts that produce yaml diffs reviewed and committed in git (see below).
 
-## How to graduate to verified (maintainer-only)
+## How to add an entry to /benchmark or /policy
 
-Agents produce repo-local artifacts and stop. To list a new entry under `/benchmark` or `/policy`:
+Two-stage flow with a clean PR boundary between contributor and maintainer:
 
-1. **Copy the spec JSON** from the agent-built repo into this plugin repo:
-   - Benchmark: `<repo>/.nautilus/benchmark-spec.json` → `mcp/nautilus/specs/benchmarks/<name>.json`.
-   - Policy:    `<repo>/.nautilus/policy-spec.json`    → `mcp/nautilus/specs/policies/<name>.json`.
-2. **Append a YAML entry** to the matching index file:
-   - `mcp/nautilus/data/benchmarks.yaml` — fields: `name`, `image`, `image_id`, `size`, `github`, `category`, `status: verified`, `verified_at`, `notes`.
-   - `mcp/nautilus/data/policies.yaml`   — fields: `name`, `image`, `image_id`, `size`, `github`, `spec_path`, `compatible_benchmarks`, `status: verified`, `verified_at`, `notes`.
-3. **Commit** the changes; cut a new plugin release. After users update, `/benchmark` or `/policy` will show the new entry.
+**Stage 1 — submit (anyone)**
 
-This flow is intentional — it keeps the verified registry an artifact of the maintainer's git history, immune to agent-side accidents or downstream-user pollution.
+Run `/benchmark submit` or `/policy submit` in Claude Code. The skill collects the required fields interactively (name, GitHub user, repo URL, docker image, category / compatible_benchmarks, notes) and appends an entry with `status: unverified` to the matching yaml under `mcp/nautilus/data/`. **No git operations are performed.** The skill prints the exact `git checkout -b ... / git add / commit / push / gh pr create --fill` commands the contributor must run to open a PR.
+
+For a policy, the post-submit reminder lists what the contributor's repo README should document before maintainer review: HuggingFace URL, weight file names + sha256, eval scores on the compatible benchmarks.
+
+**Stage 2 — verify (maintainer)**
+
+After PR review, a maintainer pulls the branch and runs `/benchmark verify <name>` (or `/policy verify <name>`). This:
+- runs `docker image inspect <image>` to fill `image_id` and `size`
+- flips `status: unverified` → `status: verified` and writes `verified_at: <today>`
+- prints the `git add / git commit` commands; the maintainer reviews the diff and merges
+
+If the docker image is not pulled locally, verify exits with a `docker pull <tag>` hint. To skip docker (e.g. release-time verification on a non-GPU host) use `--no-docker --image-id ... --size ...`.
+
+**Why this design**: the MCP server stays read-only — all writes are git diffs produced by `shared/scripts/registry_submit.py` and `registry_verify.py`. The verified registry remains an artifact of the maintainer's git history; unverified entries live in the same yaml under a distinct `status` value, so the existing MCP filtering (`list_benchmarks(status="verified")`) is unchanged.
 
 ## Constraints (also in CLAUDE.md)
 
 1. Generated `install.md` / `history.md` / `benchmark.md` MUST be English-only.
 2. Docker tags: `yufengjin/<name>:latest` for benchmarks, `yufengjin/<name>-serve:latest` for policy servers.
-3. Registry **read** access via MCP tools only. Never `cat registry.yaml`. Registry **write** is git-only — no MCP write API exists.
+3. Registry **read** access via MCP tools only. Never `cat registry.yaml`. Registry **writes** are git-only, produced by the `registry_submit.py` / `registry_verify.py` CLI scripts — no MCP write API exists.
 4. Sub-agents return JSON to main thread; no nest-dispatch.
 
 ## Host requirements

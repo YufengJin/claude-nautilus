@@ -1,29 +1,96 @@
 ---
 name: policy
-description: Show verified policy server images. Use when user types /policy or asks "what policies are available", "show registered policies", "list policies". Calls MCP tool list_policies and prints the returned table verbatim.
+description: Browse and contribute to the policy registry. Use when the user types /policy or asks "list policies", "show registered policies", "submit a policy", "verify policy <name>". Dispatches list / submit / verify sub-actions; calls MCP tools or shared CLI scripts depending on the verb.
 ---
 
-# /policy — Verified Policy Registry
+# /policy — Policy Registry
 
-Display the curated list of policies whose `policy_server.py` has been rendered, smoke-tested, and pushed.
+The user has invoked `/policy` with optional sub-command arguments. **Parse the arguments and route to one of the actions below.** Do not execute multiple actions in one invocation.
 
-## Action
+## Dispatch table
 
-1. Call `mcp__nautilus__list_policies` (no args; defaults to `status=verified`).
-2. Print the returned `formatted_table` field verbatim. Do not paraphrase.
+| User input | Route to |
+|---|---|
+| `/policy` (no args) | **list verified** |
+| `/policy list` | **list verified** |
+| `/policy list verified` | **list verified** |
+| `/policy list unverified` | **list unverified** |
+| `/policy list all` | **list all** |
+| `/policy submit` | **submit** |
+| `/policy verify` (no name) | **verify** (prompt for which entry) |
+| `/policy verify <name>` | **verify** with that name |
 
-For a single policy by name or github url: call `mcp__nautilus__lookup_policy` with `{name_or_url}`.
-For policy spec details: call `mcp__nautilus__get_policy_spec` with `{name}`.
+Anything else: tell the user the four sub-commands and stop.
+
+---
+
+## Action: list
+
+1. Call `mcp__plugin_nautilus_nautilus__list_policies` with the appropriate `status` argument:
+   - `list` / `list verified`: no args (defaults to `status="verified"`).
+   - `list unverified`: `{status: "unverified"}`.
+   - `list all`: `{status: null}`.
+2. Print the returned `formatted_table` field **verbatim**. Do not paraphrase.
+
+For a single policy by name or github URL: call `mcp__plugin_nautilus_nautilus__lookup_policy` with `{name_or_url}`.
+For policy spec details: call `mcp__plugin_nautilus_nautilus__get_policy_spec` with `{name}`.
 To filter by which benchmark a policy can talk to: call `list_policies` with `{compatible_benchmark: "<name>"}`.
 
-## How to add a new entry (maintainer-only)
+---
 
-Adding to `/policy` is a manual git workflow — no agent can do it for you. The MCP server is read-only at runtime.
+## Action: submit
 
-Steps for a plugin maintainer:
-1. Run `env-generator` (then `policy-generator`) on the policy repo. The agent runs through 7 phases and produces a local artifact at `<repo>/.nautilus/policy-spec.json`, plus a buildable WebSocket server image.
-2. Copy that JSON into this plugin repo: `mcp/nautilus/specs/policies/<name>.json`.
-3. Append a row to `mcp/nautilus/data/policies.yaml` (`name`, `image`, `image_id`, `size`, `github`, `spec_path`, `compatible_benchmarks`, `status: verified`, `verified_at`, `notes`).
-4. `git commit` and cut a new plugin release.
+The `compatible_benchmarks` field needs to be populated from the live verified benchmark list, so the order matters: **fetch verified benchmarks first**, then run two `AskUserQuestion` calls.
 
-End-users running the agent on their own repos will see their local docker image build and serve correctly; they will NOT see their entry under `/policy` until a maintainer ships the curated update above.
+### Step 1 — fetch the verified-benchmark menu
+
+Call `mcp__plugin_nautilus_nautilus__list_benchmarks` (no args). For each entry in the response's `benchmarks` list, build an option for question Q5 (below) with `label = b.name` and `description = f"{b.category} | {b.github}"`.
+
+### Questions, call 1 (4 free-text fields)
+
+For each field, present 1–2 example options plus the auto-included "Other" choice (where the user types a custom value). Headers max 12 chars.
+
+1. **Name** (header `Name`) — short canonical name (lowercase, hyphens or letters only). Conventionally the docker tag suffix is `<user>/<name>-serve:latest`.
+2. **GitHub user** (header `GitHub user`) — the submitter's GitHub username. Stored as `user_id`.
+3. **GitHub URL** (header `GitHub URL`) — full URL of the policy source repo.
+4. **Docker image** (header `Image`) — image tag, conventionally `<user>/<name>-serve:latest`.
+
+### Questions, call 2 (compatible_benchmarks + notes)
+
+5. **Compatible benchmarks** (header `Benchmarks`, **multiSelect: true**) — options built dynamically in Step 1. The user should select every benchmark this policy is intended to work against. Empty selection is allowed but discouraged.
+6. **Notes** (header `Notes`) — short free-text note. Empty allowed; offer "(none)" as one option.
+
+### After collecting answers
+
+Build a comma-separated string from the multiSelect Q5 answer and run via Bash:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/registry_submit.py" \
+  --kind policy \
+  --name "<a1>" \
+  --user-id "<a2>" \
+  --github "<a3>" \
+  --image "<a4>" \
+  --compatible-benchmarks "<bench1,bench2,...>" \
+  --notes "<a6>"
+```
+
+Print the script's stdout verbatim — it includes a `[reminder]` block telling the policy author to document checkpoint releases (HuggingFace URL, sha256, eval scores) in their repo README. The user must commit/push/open-PR themselves; **do NOT run any git commands yourself.**
+
+---
+
+## Action: verify
+
+If the user did not supply a `<name>`, first call `mcp__plugin_nautilus_nautilus__list_policies` with `{status: "unverified"}` and use `AskUserQuestion` to let the user pick one. If there are zero unverified entries, tell the user and stop.
+
+Then run via Bash:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/registry_verify.py" \
+  --kind policy \
+  --name "<name>"
+```
+
+The script will run `docker image inspect` to fill `image_id` and `size`. If it fails, surface the error and tell the user to either `docker pull <tag>` first or re-run with `--no-docker --image-id ... --size ...`.
+
+Print the script's stdout verbatim. The output ends with a `[checklist]` block reminding the maintainer to confirm the repo README documents the checkpoint release. **Do NOT run `git add`/`git commit` yourself** — print the suggested commands and stop.

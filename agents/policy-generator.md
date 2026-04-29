@@ -33,7 +33,7 @@ The generated server is a **single file with multi-benchmark dispatch** (same pa
 }
 ```
 
-All output paths live inside the target repo. This subagent does not write to the plugin registry — `/policy` will not show this entry until a maintainer hand-edits `mcp/nautilus/data/policies.yaml`. See the "How to graduate to verified" section at the bottom of this doc.
+All output paths live inside the target repo. This subagent does not write to the plugin registry — `/policy` will not show this entry until the user runs `/policy submit` (writes `status: unverified`) and a maintainer runs `/policy verify <name>` (flips to `verified`). See the "How to graduate to verified" section at the bottom of this doc.
 
 ## When NOT to Use
 
@@ -268,7 +268,7 @@ After edits, write the confirmed spec to the **target repo's local artifact path
 <repo>/.nautilus/policy-spec.json
 ```
 
-The directory `.nautilus/` is owned by this subagent; create it on first run. Recommend the user add it to `.gitignore` unless they want to commit it for reproducibility. The renderer in Phase 4 reads from this local path. The plugin's `mcp/nautilus/specs/policies/` directory is only modified by maintainers during the graduate-to-verified flow (see end of doc).
+The directory `.nautilus/` is owned by this subagent; create it on first run. Recommend the user add it to `.gitignore` unless they want to commit it for reproducibility. The renderer in Phase 4 reads from this local path. The plugin's `mcp/nautilus/specs/policies/` directory is only modified by maintainers during `/policy verify` (the spec JSON is copied in by hand in the same PR — submit/verify scripts do not touch it; see end of doc).
 
 ### Phase 4 — Render policy_server.py
 
@@ -367,11 +367,8 @@ If a compatible benchmark image is also up, run that repo's `scripts/run_eval.py
 
 ## How to graduate to verified
 
-This subagent stops after the smoke test. It cannot make `/policy` show your entry — that takes a maintainer-only manual flow. Tell the user:
+This subagent stops after the smoke test. To list the entry under `/policy`, the user runs `/policy submit` (interactive: name, GitHub user, repo URL, image, compatible_benchmarks, notes), which appends an entry with `status: unverified` to `mcp/nautilus/data/policies.yaml` and prints the `git checkout / commit / push / gh pr create` block they must run. The submit output also reminds the user to document the checkpoint release (HuggingFace URL, weight sha256s, eval scores) in their repo README before maintainer review.
 
-> The policy server has been built and smoke-tested locally. To get it listed in `/policy`, a maintainer of the nautilus plugin needs to:
-> 1. Copy `<repo>/.nautilus/policy-spec.json` into the plugin repo at `mcp/nautilus/specs/policies/<slug>.json`.
-> 2. Append a new entry to `mcp/nautilus/data/policies.yaml` (`name`, `image`, `image_id`, `size`, `github`, `spec_path`, `compatible_benchmarks`, `status: verified`, `verified_at`, `notes`).
-> 3. `git commit` and cut a new plugin release.
->
-> Until that happens, your local `docker compose -f docker/docker-compose.serve.yaml up -d` works exactly the same — the registry is purely an index for shared discovery.
+A maintainer then runs `/policy verify <name>` on the merged branch, which auto-fills `image_id` + `size` from `docker image inspect`, flips status to `verified`, prints a checklist confirming the README has the checkpoint info, and prints the final `git add / git commit` commands. The maintainer also copies `<repo>/.nautilus/policy-spec.json` to `mcp/nautilus/specs/policies/<name>.json` in the same PR — the submit/verify scripts do not move spec JSONs.
+
+Until the verify step runs, the user's local `docker compose -f docker/docker-compose.serve.yaml up -d` works exactly the same; the registry is an index for shared discovery, not a runtime dependency.

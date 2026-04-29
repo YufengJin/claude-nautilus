@@ -5,6 +5,7 @@ benchmarks:
   image_id: c280f6ecb8ad
   size: 14.8GB
   github: https://github.com/YufengJin/act
+  user_id: YufengJin
   category: il
   status: verified
   verified_at: 2026-04-27
@@ -14,6 +15,7 @@ benchmarks:
   image_id: 19ce11c60a4e
   size: 8.36GB
   github: https://github.com/YufengJin/DexterousHands
+  user_id: YufengJin
   category: rl
   status: verified
   verified_at: 2026-04-27
@@ -23,6 +25,7 @@ benchmarks:
   image_id: a7654cec54a4
   size: 14.4GB
   github: https://github.com/YufengJin/LIBERO
+  user_id: YufengJin
   category: il
   status: verified
   verified_at: 2026-04-27
@@ -32,6 +35,7 @@ benchmarks:
   image_id: 36b9dcd86412
   size: 20GB
   github: https://github.com/YufengJin/loco-mujoco
+  user_id: YufengJin
   category: rl
   status: verified
   verified_at: 2026-04-27
@@ -41,6 +45,7 @@ benchmarks:
   image_id: 77730d41e436
   size: 18.7GB
   github: https://github.com/YufengJin/ManiSkill
+  user_id: YufengJin
   category: il
   status: verified
   verified_at: 2026-04-27
@@ -50,6 +55,7 @@ benchmarks:
   image_id: 79597830becd
   size: 19.5GB
   github: https://github.com/YufengJin/robocasa
+  user_id: YufengJin
   category: il
   status: verified
   verified_at: 2026-04-27
@@ -59,6 +65,7 @@ benchmarks:
   image_id: dbef4c0e779c
   size: 18.5GB
   github: https://github.com/YufengJin/RoboTwin
+  user_id: YufengJin
   category: mixed
   status: verified
   verified_at: 2026-04-27

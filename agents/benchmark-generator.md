@@ -44,7 +44,7 @@ All three are English-only by contract and regenerated on every re-run.
 }
 ```
 
-All output paths live inside the target repo. This subagent does not write to the plugin registry — `/benchmark` will not show this entry until a maintainer hand-edits `mcp/nautilus/data/benchmarks.yaml`. See the "How to graduate to verified" section at the bottom of this doc.
+All output paths live inside the target repo. This subagent does not write to the plugin registry — `/benchmark` will not show this entry until the user runs `/benchmark submit` (writes `status: unverified`) and a maintainer runs `/benchmark verify <name>` (flips to `verified`). See the "How to graduate to verified" section at the bottom of this doc.
 
 ## When NOT to Use
 
@@ -224,7 +224,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/capture_spec.py" \
 After the script writes `/tmp/<benchmark>_spec.json`:
 
 1. **Read** the JSON file via the `Read` tool.
-2. **Persist locally**: use the `Write` tool to copy the parsed content to `<repo>/.nautilus/benchmark-spec.json`. Create `.nautilus/` if it does not exist; recommend the user gitignore it unless they want to commit for reproducibility. This local file is the artifact this subagent produces. To make it the source-of-truth that `policy-generator` Phase 2/4 reads from `${CLAUDE_PLUGIN_ROOT}/mcp/nautilus/specs/benchmarks/<name>.json`, a maintainer must copy it into the plugin repo and add a matching entry to `data/benchmarks.yaml` (see "How to graduate to verified" at end of doc). Until then, `policy-generator` will not see this benchmark via MCP.
+2. **Persist locally**: use the `Write` tool to copy the parsed content to `<repo>/.nautilus/benchmark-spec.json`. Create `.nautilus/` if it does not exist; recommend the user gitignore it unless they want to commit for reproducibility. This local file is the artifact this subagent produces. To make it the source-of-truth that `policy-generator` Phase 2/4 reads from `${CLAUDE_PLUGIN_ROOT}/mcp/nautilus/specs/benchmarks/<name>.json`, the user runs `/benchmark submit` (writes `data/benchmarks.yaml` entry with `status: unverified`) and a maintainer copies the spec JSON + runs `/benchmark verify <name>` (see "How to graduate to verified" at end of doc). Until then, `policy-generator` will not see this benchmark via MCP.
 3. Render the same content as a Markdown table inside the `<!-- BEGIN OBS_ACTION_SPEC -->` … `<!-- END OBS_ACTION_SPEC -->` sentinel block in `<repo>/benchmark.md` (idempotent: replace, don't append, on re-run).
 
 **What is captured** (and what is NOT): `obs_spec` records *only* the robot interface — camera image keys (kind ∈ image_*) and keys matching `^robot\d*[_-]` (e.g. `robot0_eef_pos`, `robot0_joint_pos`, `robot0_proprio-state`). Per-object pose keys are **task-dependent** and filtered out — they appear under `dropped_task_specific_keys` for audit only.
@@ -359,11 +359,8 @@ Six worked references (annotated diffs + validated smoke snippets): `${CLAUDE_PL
 
 ## How to graduate to verified
 
-This subagent stops after Step 7. It cannot make `/benchmark` show your entry — that takes a maintainer-only manual flow. Tell the user:
+This subagent stops after Step 7. To list the entry under `/benchmark`, the user runs `/benchmark submit` (interactive: name, GitHub user, repo URL, image, category, notes), which appends an entry with `status: unverified` to `mcp/nautilus/data/benchmarks.yaml` and prints the `git checkout / commit / push / gh pr create` block they must run. A maintainer then runs `/benchmark verify <name>` on the merged branch, which auto-fills `image_id` + `size` from `docker image inspect`, flips status to `verified`, and prints the final `git add / git commit` commands.
 
-> The benchmark image has been built and smoke-tested locally. To get it listed in `/benchmark` (and to make `policy-generator` see this benchmark when matching policies), a maintainer of the nautilus plugin needs to:
-> 1. (IL only) Copy `<repo>/.nautilus/benchmark-spec.json` into the plugin repo at `mcp/nautilus/specs/benchmarks/<name>.json`.
-> 2. Append a new entry to `mcp/nautilus/data/benchmarks.yaml` (`name`, `image`, `image_id`, `size`, `github`, `category`, `status: verified`, `verified_at`, `notes`).
-> 3. `git commit` and cut a new plugin release.
->
-> Until that happens, your local `docker compose -f docker/docker-compose.headless.yaml up -d` works exactly the same — the registry is purely an index for shared discovery.
+For IL benchmarks, the maintainer also copies `<repo>/.nautilus/benchmark-spec.json` to `mcp/nautilus/specs/benchmarks/<name>.json` so `policy-generator`'s Phase 2/4 can read obs/action layout via MCP. The submit/verify scripts do not move the spec JSON — that step remains a manual copy in the same PR.
+
+Until the verify step runs, the user's local `docker compose -f docker/docker-compose.headless.yaml up -d` works exactly the same; the registry is an index for shared discovery, not a runtime dependency.

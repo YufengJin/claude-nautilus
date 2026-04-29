@@ -12,7 +12,7 @@ count_entries() {
     local f="$1"
     [ -f "$f" ] || { echo 0; return; }
     local n
-    n=$(grep -c '^[[:space:]]*-[[:space:]]*name:' "$f" 2>/dev/null) || n=0
+    n=$(grep -c '^[[:space:]]*status:[[:space:]]*verified[[:space:]]*$' "$f" 2>/dev/null) || n=0
     echo "${n:-0}"
 }
 

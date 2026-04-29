@@ -129,7 +129,7 @@ def list_benchmarks(status: str | None = "verified", category: str | None = None
         if (status is None or b.get("status") == status)
         and (category is None or b.get("category") == category)
     ]
-    headers = ["name", "image", "category", "status", "verified_at", "github"]
+    headers = ["name", "user_id", "image", "category", "status", "verified_at", "github"]
     rows = [[b.get(h, "") for h in headers] for b in filtered]
     return {
         "count": len(filtered),
@@ -168,12 +168,13 @@ def list_policies(status: str | None = "verified", compatible_benchmark: str | N
         if (status is None or p.get("status") == status)
         and (compatible_benchmark is None or compatible_benchmark in (p.get("compatible_benchmarks") or []))
     ]
-    headers = ["name", "image", "compatible_benchmarks", "status", "verified_at", "github"]
+    headers = ["name", "user_id", "image", "compatible_benchmarks", "status", "verified_at", "github"]
     rows = []
     for p in filtered:
         row = [p.get(h, "") for h in headers]
-        if isinstance(row[2], list):
-            row[2] = ",".join(row[2])
+        cb_idx = headers.index("compatible_benchmarks")
+        if isinstance(row[cb_idx], list):
+            row[cb_idx] = ",".join(row[cb_idx])
         rows.append(row)
     return {
         "count": len(filtered),
