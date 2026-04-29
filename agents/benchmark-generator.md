@@ -174,9 +174,10 @@ Step 3 templates (pick by category, all under `${CLAUDE_PLUGIN_ROOT}/shared/temp
 - `archive-base/docker-compose.{headless,x11}.yaml.template`
 - `archive-base/README.md.template`
 - **IL**: `scripts/run_demo.py.template`, `scripts/run_eval.py.il.template`, `tests/test_random_policy_server.py.template`
-- **RL (dispatcher)**: above two + `scripts/run_eval.py.rl.template` + `scripts/train_rl_policy.py.dispatcher.template`
-- **RL (sb3)**: swap dispatcher template for `scripts/train_rl_policy.py.sb3.template` + ship `scripts/conf/{ppo,sac,td3}.yaml.template`; add `RUN uv pip install "stable-baselines3[extra]"` to Dockerfile
-- **IsaacGym (`IS_ISAACGYM=1`)**: above docker/compose/entrypoint (with IsaacGym conditional blocks active) + `setup.sh.template` **instead of** run_demo/run_eval/train_rl_policy
+- **RL (dispatcher)**: above two + `scripts/run_eval.py.rl.template` + `scripts/train_rl_policy.py.dispatcher.template` + `scripts/train_rl_policy_sb3.py.template` (parallel sb3 baseline, see below) + `scripts/conf/{ppo,sac,td3}.yaml.template` + add `RUN uv pip install "stable-baselines3[extra]"` to Dockerfile
+- **RL (sb3)**: above two + `scripts/run_eval.py.rl.template` + `scripts/train_rl_policy_sb3.py.template` (no dispatcher template — sb3 IS the primary path) + `scripts/conf/{ppo,sac,td3}.yaml.template`; add `RUN uv pip install "stable-baselines3[extra]"` to Dockerfile
+- **RL (any non-IsaacGym mode) — DataLogger**: in addition to the script render, run `python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_data_logger.py" --backend both --features scalar,text --output <repo>/utils/data_logger.py`. This is the unified TB+W&B logging utility that `train_rl_policy_sb3.py` imports as `from utils.data_logger import DataLogger`. After rendering, validate via `python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/verify_data_logger.py" --path <repo>/utils/data_logger.py` — fail loudly if it errors.
+- **IsaacGym (`IS_ISAACGYM=1`)**: above docker/compose/entrypoint (with IsaacGym conditional blocks active) + `setup.sh.template` **instead of** run_demo/run_eval/train_rl_policy/sb3 (sb3 not viable on IsaacGym — uses its own train.py)
 - **Always**: `install.md.template` + `history.md.template` + `benchmark.md.template` (rendered to `<repo>/install.md`, `<repo>/history.md`, `<repo>/benchmark.md` — repo root, not `docker/`)
 
 Step 4 — extend base via the helper script:
@@ -194,7 +195,9 @@ Step 6 smoke test (four tiers — L3 is category-gated):
 | L1 | All | `docker exec <ctr> python -c "<SMOKE_ENV_BUILD>; env.reset(); [env.step(<SMOKE_ACTION_EXPR>) for _ in range(10)]; print('L1 OK')"` | `L1 OK` |
 | L2 | All | same as L1 but assert `reward is not None and np.isfinite(reward)`; print `L2 OK: reward={reward}` | `L2 OK: reward=<float>` |
 | **L3_IL** | **IL only** | bring up `tests/test_random_policy_server.py --port 8000` in the container (detached), poll the port via `python -c "socket.connect(...)"` (NOT `ss` / `nc` — minimal cuda:*-runtime has neither), then `run_demo.py --policy_server_addr localhost:8000 --n-steps N` + `run_eval.py --policy_server_addr localhost:8000 --n-episodes 1`, then `kill $(cat /tmp/policy_server_8000.pid 2>/dev/null) 2>/dev/null \|\| pkill -f test_random_policy_server` (PID-file first; pkill fallback for legacy renders without PID file) | `L3_IL OK` (both exit 0, handshake metadata printed) — **headless required**, `--gui` is forbidden |
-| **L3_RL** | **RL only** | `docker exec <ctr> python scripts/train_rl_policy.py --algo <first> total_timesteps=5000 wandb=null` | `L3_RL OK: train_rl_policy completed` (warning only on fail — image still ships) |
+| **L3_RL** | **RL sb3 mode** | `docker exec <ctr> python scripts/train_rl_policy_sb3.py --algo ppo total_timesteps=5000 wandb=null` | `L3_RL OK: train_rl_policy_sb3 completed` (warning only on fail — image still ships) |
+| **L3_RL** | **RL dispatcher mode** | `docker exec <ctr> python scripts/train_rl_policy.py --algo <first> total_timesteps=5000` (Hydra overrides as the upstream `experiment.py` expects) | `L3_RL OK: train_rl_policy completed` (warning only on fail) |
+| **L3_RL_sb3** | **RL dispatcher mode (parallel sanity)** | `docker exec <ctr> python scripts/train_rl_policy_sb3.py --algo ppo total_timesteps=5000 wandb=null` | `L3_RL_sb3 OK` (warning only on fail — pure reference) |
 
 Full contract, selection rules, anti-patterns: `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/smoke-test-contract.md`.
 

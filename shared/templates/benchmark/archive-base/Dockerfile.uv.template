@@ -108,7 +108,7 @@ RUN uv sync --frozen --no-install-project
 # ---------------------------------------------------------
 # Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
 # ---------------------------------------------------------
-RUN uv pip install wandb tensorboard
+RUN uv pip install wandb tensorboard tensorboardX
 
 {{#THIRD_PARTY_SIM}}
 # ---------------------------------------------------------

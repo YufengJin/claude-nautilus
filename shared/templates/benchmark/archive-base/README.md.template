@@ -132,13 +132,17 @@ python scripts/run_demo.py --{{TASK_FLAG}} {{TASK_EXAMPLE}} --policy_server_addr
 ### Train / eval an RL policy
 
 ```bash
-# List available algorithms
-python scripts/train_rl_policy.py --list-algos
+# Available algorithms (sb3 baseline): ppo / sac / td3 / ddpg / dqn / a2c
+# Available algorithms (this benchmark): {{RL_ALGO_LIST}} (baselines mode: {{BASELINES_MODE}})
+# Dispatcher mode also exposes `python scripts/train_rl_policy.py --list-algos`.
 
-# Train (Hydra overrides). `wandb=null` disables W&B; `wandb=<project>` enables
-# (sb3 mode is auto-wired with sync_tensorboard=True; dispatcher mode follows upstream).
-# Tensorboard is always written to ./tb/<algo>.
-python scripts/train_rl_policy.py --algo {{RL_DEFAULT_ALGO}} total_timesteps=1_000_000 wandb=null
+# Train via the unified sb3 baseline (uses utils/data_logger.py — TB always on,
+# W&B opt-in via `wandb=<project>`; null disables for offline / smoke runs).
+# Tensorboard logs land at <log_dir>/tb/ (default ./logs/<algo>/tb/).
+python scripts/train_rl_policy_sb3.py --algo {{RL_DEFAULT_ALGO}} total_timesteps=1_000_000 wandb=null
+
+# Dispatcher mode only: run the upstream-tuned native algorithms instead.
+# python scripts/train_rl_policy.py --algo {{RL_DEFAULT_ALGO}} total_timesteps=1_000_000
 
 # Evaluate a saved checkpoint
 python scripts/run_eval.py --checkpoint_path /workspace/.sb3_checkpoints/{{RL_DEFAULT_ALGO}}/{{RL_DEFAULT_ALGO}}_1000000.zip --n-episodes 10

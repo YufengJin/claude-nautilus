@@ -9,6 +9,6 @@
 RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
 
 # Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
-RUN uv pip install wandb tensorboard
+RUN uv pip install wandb tensorboard tensorboardX
 
 EXPOSE 8000

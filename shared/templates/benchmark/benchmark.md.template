@@ -98,7 +98,20 @@ For behavior cloning on this benchmark you will typically:
 The skill does **not** generate a training script for IL benchmarks — BC training code is benchmark-specific and upstream usually ships its own. See `{{TRAINING_REFERENCE}}` for the official training entry point.
 {{/IS_IL}}{{#IS_RL}}{{^IS_ISAACGYM}}### 3. Train a policy
 
+The unified path is `scripts/train_rl_policy_sb3.py` (sb3 PPO/SAC/TD3/...
+with TB+W&B logging via `utils/data_logger.py`). Available for both
+dispatcher and sb3 modes.
+
 ```bash
+python scripts/train_rl_policy_sb3.py --algo {{RL_DEFAULT_ALGO}} \
+    total_timesteps=1_000_000
+```
+
+Dispatcher mode also ships `scripts/train_rl_policy.py` which delegates to
+the benchmark's own upstream-tuned implementations:
+
+```bash
+# Dispatcher mode only:
 python scripts/train_rl_policy.py --algo {{RL_DEFAULT_ALGO}} \
     total_timesteps=1_000_000
 ```
@@ -110,7 +123,7 @@ For a fast smoke check (≤ 1 minute):
 ```bash
 # wandb=null keeps this offline. Use `wandb=<project_name>` for live W&B logging
 # (sb3 mode is auto-wired). Tensorboard logs always go to ./tb/<algo>.
-python scripts/train_rl_policy.py --algo {{RL_DEFAULT_ALGO}} \
+python scripts/train_rl_policy_sb3.py --algo {{RL_DEFAULT_ALGO}} \
     total_timesteps=5000 wandb=null
 ```
 
