@@ -127,8 +127,10 @@ nautilus/
 ├── README.md
 │
 ├── skills/
-│   ├── benchmark/SKILL.md                     ← /benchmark command
-│   ├── policy/SKILL.md                        ← /policy command
+│   ├── nautilus/SKILL.md                      ← /nautilus overview / help
+│   ├── benchmark/SKILL.md                     ← /benchmark (list / submit / verify)
+│   ├── policy/SKILL.md                        ← /policy    (list / submit / verify)
+│   ├── add-data-logger/SKILL.md               ← /add-data-logger
 │   └── karpathy-guidelines/SKILL.md           ← coding guidelines
 │
 ├── agents/

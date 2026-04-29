@@ -12,8 +12,11 @@ Team-internal scope.
 
 ## Where things live
 
+- `skills/nautilus/` — `/nautilus` plugin overview / help (slash commands, agents, MCP tools, hooks)
 - `skills/karpathy-guidelines/` — coding behavior guide (auto-loaded)
-- `skills/{benchmark,policy}/` — `/benchmark` & `/policy` slash commands (thin wrappers around MCP tools)
+- `skills/{benchmark,policy}/` — `/benchmark` & `/policy` slash commands; each dispatches `list / submit / verify` sub-actions
+- `skills/add-data-logger/` — `/add-data-logger` for dropping a parameterized DataLogger into a project
+- `skills/model-finetune/` — finetune any PyTorch / JAX network (full / LoRA / freeze backbone) with single-GPU + DDP/FSDP2 / jax.Mesh templates
 - `agents/*.md` — heavy workflows (env-generator, benchmark-generator, policy-generator, robot-generator)
 - `mcp/nautilus/` — single source of truth for benchmark + policy registries
 - `hooks/` — SessionStart summary, PostToolUse truncate (heavy Bash), Stop / SubagentStop audit

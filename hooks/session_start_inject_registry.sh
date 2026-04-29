@@ -30,7 +30,7 @@ cat <<EOF
 {
   "hookSpecificOutput": {
     "hookEventName": "SessionStart",
-    "additionalContext": "[nautilus] benchmarks=$BENCH_COUNT verified | policies=$POLICY_COUNT verified | last update=$LAST_UPDATE\nTools: /benchmark, /policy. Heavy work via Skill('env-generator')."
+    "additionalContext": "[nautilus] benchmarks=$BENCH_COUNT verified | policies=$POLICY_COUNT verified | last update=$LAST_UPDATE\nTools: /nautilus (full surface), /benchmark, /policy. Heavy work via Skill('env-generator')."
   }
 }
 EOF
