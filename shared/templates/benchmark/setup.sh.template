@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-shot setup for {{PROJECT_NAME}} (IsaacGym benchmark) Docker environment.
-# Generated from benchmark-env-generator skill; only rendered when IS_ISAACGYM=1.
+# Generated from benchmark-generator skill; only rendered when IS_ISAACGYM=1.
 # Idempotent: safe to re-run.
 #
 # Usage (from anywhere):

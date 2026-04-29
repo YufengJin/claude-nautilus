@@ -20,7 +20,7 @@ For benchmark obs/action layout: call `mcp__nautilus__get_benchmark_spec` with `
 Adding to `/benchmark` is a manual git workflow — no agent can do it for you. The MCP server is read-only at runtime.
 
 Steps for a plugin maintainer:
-1. Run `env-generator` (then `benchmark-env-generator`) on the benchmark repo. The agent produces a local artifact at `<repo>/.nautilus/benchmark-spec.json` (IL only) and builds the docker image.
+1. Run `env-generator` (then `benchmark-generator`) on the benchmark repo. The agent produces a local artifact at `<repo>/.nautilus/benchmark-spec.json` (IL only) and builds the docker image.
 2. Copy that JSON into this plugin repo: `mcp/nautilus/specs/benchmarks/<name>.json`.
 3. Append a row to `mcp/nautilus/data/benchmarks.yaml` (`name`, `image`, `image_id`, `size`, `github`, `category`, `status: verified`, `verified_at`, `notes`).
 4. `git commit` and cut a new plugin release.

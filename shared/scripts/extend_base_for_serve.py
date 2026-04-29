@@ -20,8 +20,8 @@ from typing import List
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 DOCKERFILE_ANCHOR = "# <<<EXTENSION_INSERT_ABOVE>>>"
-OPEN = "# --- policy-env-generator extensions (BEGIN) ---"
-CLOSE = "# --- policy-env-generator extensions (END) ---"
+OPEN = "# --- policy-generator extensions (BEGIN) ---"
+CLOSE = "# --- policy-generator extensions (END) ---"
 
 
 def _read(path: Path) -> str:

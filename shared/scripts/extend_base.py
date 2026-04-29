@@ -37,8 +37,8 @@ COMPOSE_VOLUME_ANCHOR = "# <<<EXTENSION_VOLUME_INSERT_ABOVE>>>"
 ENTRYPOINT_ANCHOR = "# <<<EXTENSION_ENTRYPOINT_INSERT_ABOVE>>>"
 
 # Sentinel to mark our own insertion block — lets us re-run idempotently.
-OPEN = "# --- benchmark-env-generator extensions (BEGIN) ---"
-CLOSE = "# --- benchmark-env-generator extensions (END) ---"
+OPEN = "# --- benchmark-generator extensions (BEGIN) ---"
+CLOSE = "# --- benchmark-generator extensions (END) ---"
 
 
 def _insert_before_anchor(text: str, anchor: str, block: List[str]) -> str:

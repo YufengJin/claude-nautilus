@@ -21,7 +21,7 @@ To filter by which benchmark a policy can talk to: call `list_policies` with `{c
 Adding to `/policy` is a manual git workflow — no agent can do it for you. The MCP server is read-only at runtime.
 
 Steps for a plugin maintainer:
-1. Run `env-generator` (then `policy-env-generator`) on the policy repo. The agent runs through 7 phases and produces a local artifact at `<repo>/.nautilus/policy-spec.json`, plus a buildable WebSocket server image.
+1. Run `env-generator` (then `policy-generator`) on the policy repo. The agent runs through 7 phases and produces a local artifact at `<repo>/.nautilus/policy-spec.json`, plus a buildable WebSocket server image.
 2. Copy that JSON into this plugin repo: `mcp/nautilus/specs/policies/<name>.json`.
 3. Append a row to `mcp/nautilus/data/policies.yaml` (`name`, `image`, `image_id`, `size`, `github`, `spec_path`, `compatible_benchmarks`, `status: verified`, `verified_at`, `notes`).
 4. `git commit` and cut a new plugin release.

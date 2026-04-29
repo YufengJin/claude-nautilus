@@ -1,12 +1,12 @@
 ---
-name: robot-env-generator
+name: robot-generator
 description: |
   STUB — reserved slot for ROS / Franka / Realsense extension. NOT YET IMPLEMENTED. When env-generator classifies a repo as "robot", main thread invokes this agent which currently just prints a notice and exits. Future implementation will add ROS apt sources, udev passthrough, privileged mode, launch_real_robot.py.
 tools: [Read, Bash]
 model: sonnet
 ---
 
-# Robot Env Generator (STUB)
+# Robot Generator (STUB)
 
 This agent is a **reserved slot** in the env-generator orchestrator chain. It is **not yet implemented**.
 
@@ -15,7 +15,7 @@ This agent is a **reserved slot** in the env-generator orchestrator chain. It is
 Print to the user:
 
 ```
-robot classification reserved; base docker/ left as final output. Hardware passthrough is manual until robot-env-generator is implemented.
+robot classification reserved; base docker/ left as final output. Hardware passthrough is manual until robot-generator is implemented.
 
 Roadmap (from PRD):
 - ROS / ROS2 apt sources, realsense SDK, libusb/serial libs

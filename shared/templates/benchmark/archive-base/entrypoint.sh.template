@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Entrypoint for {{PROJECT_NAME}} container.
-# Generated from benchmark-env-generator skill.
+# Generated from benchmark-generator skill.
 set -e
 
 {{#IS_ISAACGYM}}

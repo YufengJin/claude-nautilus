@@ -11,7 +11,7 @@ And per-item specs:
 The registry is **read-only** at runtime. Adding a new verified entry is a
 maintainer-only flow: hand-edit the YAML and drop a spec JSON in this plugin
 repo, then `git commit` + plugin release. Agents (env-generator /
-benchmark-env-generator / policy-env-generator) only produce repo-local
+benchmark-generator / policy-generator) only produce repo-local
 artifacts (e.g. `<repo>/.nautilus/policy-spec.json`); they cannot mutate
 this registry. See README.md "How to graduate to verified" for the curation
 flow.

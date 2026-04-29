@@ -1,6 +1,6 @@
 # =========================================================
 # {{PROJECT_NAME}} Dockerfile (Micromamba-based, GPU-ready{{#NEEDS_VULKAN}}, Vulkan{{/NEEDS_VULKAN}})
-# Generated from benchmark-env-generator skill.
+# Generated from benchmark-generator skill.
 # Use this flavor only when uv is insufficient (e.g. SAPIEN + strict setuptools pin,
 # or upstream ships only environment.yml).
 # =========================================================

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://anthropic.com/claude-skills/benchmark-env-generator/registry/_schema.json",
+  "$id": "https://anthropic.com/claude-skills/benchmark-generator/registry/_schema.json",
   "title": "Benchmark obs/action spec",
   "type": "object",
   "required": [

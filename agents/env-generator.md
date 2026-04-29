@@ -10,7 +10,7 @@ model: sonnet
 
 Generates `docker/` for a Python + uv project: `Dockerfile` (uv venv, nvidia/cuda base), `entrypoint.sh` (editable install), `check_prereqs.sh` (host-side Docker + NVIDIA driver/toolkit verification), `docker-compose.{headless,x11}.yaml` (NVIDIA runtime), `README.md`.
 
-**Subagent role:** entry point of the env-generator chain. After base `docker/` is built and smoke-tested, classify the repo and return classification to main thread. Do NOT dispatch to a sub-subagent yourself — the main thread will invoke `benchmark-env-generator` / `policy-env-generator` / `robot-env-generator` based on the classification field in your output.
+**Subagent role:** entry point of the env-generator chain. After base `docker/` is built and smoke-tested, classify the repo and return classification to main thread. Do NOT dispatch to a sub-subagent yourself — the main thread will invoke `benchmark-generator` / `policy-generator` / `robot-generator` based on the classification field in your output.
 
 ## Inputs
 
@@ -25,7 +25,7 @@ Generates `docker/` for a Python + uv project: `Dockerfile` (uv venv, nvidia/cud
   "base_dir": "<repo>/docker/",
   "base_smoke": "pass|fail|skipped",
   "build_log_tail": "<last 50 lines or ''>",
-  "next_action": "Skill('benchmark-env-generator')|Skill('policy-env-generator')|Skill('robot-env-generator')|none",
+  "next_action": "Skill('benchmark-generator')|Skill('policy-generator')|Skill('robot-generator')|none",
   "verified_match": {"kind": "benchmark|policy", "name": "<slug>", "image": "yufengjin/<...>"},
   "quick_start": "<bash snippet shown to user when classification=already_verified>",
   "install_md_path": "<repo>/install.md",
@@ -158,9 +158,9 @@ After the base `docker/` is generated and imports pass, classify the repo:
 | Signal | Classification | Main thread next action |
 |--------|---------------|-------------|
 | Step 0 lookup hit (repo is in verified registry) | **already_verified** | Print `quick_start` to user; do nothing else. |
-| Imports `mujoco` / `sapien` / `mani_skill` / `libero` / `robocasa` / `robosuite` / `isaacgym` / `brax` / `mujoco-mjx` | **benchmark** | `Skill(benchmark-env-generator)` |
-| Imports `openpi` / `lerobot` / `diffusion_policy` / `policy_websocket`; or has a deploy / inference / serve script wrapping a checkpoint; no sim markers | **policy** | `Skill(policy-env-generator)` |
-| Imports `rospy` / `rclpy` / `franka_interface` / `pyrealsense2` | **robot** | `Skill(robot-env-generator)` (currently stub) |
+| Imports `mujoco` / `sapien` / `mani_skill` / `libero` / `robocasa` / `robosuite` / `isaacgym` / `brax` / `mujoco-mjx` | **benchmark** | `Skill(benchmark-generator)` |
+| Imports `openpi` / `lerobot` / `diffusion_policy` / `policy_websocket`; or has a deploy / inference / serve script wrapping a checkpoint; no sim markers | **policy** | `Skill(policy-generator)` |
+| Imports `rospy` / `rclpy` / `franka_interface` / `pyrealsense2` | **robot** | `Skill(robot-generator)` (currently stub) |
 | None of the above | **plain** | No further dispatch. This subagent owns the receipt step (see below). |
 
 Write the classification to `<repo>/docker/.classification` as a single word (`benchmark` / `policy` / `robot` / `plain`) so re-runs know what happened last time.

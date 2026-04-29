@@ -6,8 +6,8 @@ The user has explicitly chosen this policy — this skill never blocks the run.
 
 Inputs:
 - `recon.json` (from `recon_policy.py`, see `recon-spec.md`)
-- `~/.claude/skills/benchmark-env-generator/registry/<bench>.json` (the captured benchmark spec)
-- `~/.claude/skills/policy-env-generator/registry/<model>.json` if present (else degraded mode — only repo/README signals are diffed)
+- `~/.claude/skills/benchmark-generator/registry/<bench>.json` (the captured benchmark spec)
+- `~/.claude/skills/policy-generator/registry/<model>.json` if present (else degraded mode — only repo/README signals are diffed)
 
 ## Severity tiers
 
@@ -19,11 +19,11 @@ Inputs:
 | benchmark not in trained_on | `recon.trained_on_benchmarks` ∋ `<bench>`? | repo only ships LIBERO docs but user picks ALOHA |
 | no released checkpoints for this benchmark | `recon.released_checkpoints` filtered by benchmark | training-only repo, or wrong benchmark |
 
-### 🟡 YELLOW — adapter-handleable disagreement (verify policy-env-generator output)
+### 🟡 YELLOW — adapter-handleable disagreement (verify policy-generator output)
 
 | rule | comparison | what should happen |
 |------|------------|-------------------|
-| image-key set / shape diff | `kind=image_*` keys in both | policy-env-generator's obs adapter renames + resizes |
+| image-key set / shape diff | `kind=image_*` keys in both | policy-generator's obs adapter renames + resizes |
 | proprio total dim diff | `sum(shape) of proprio_*` | adapter concatenates / projects (e.g. eef_pos+quat→8) |
 | gripper convention reversed | `policy.gripper_convention.{open,close}` ≠ benchmark's | adapter injects remap into postprocess_action_for_env() |
 | is_chunk + execute horizon misalignment | `policy.is_chunk` true | adapter wraps in ActionChunkBroker(execute_steps_default) |
@@ -38,7 +38,7 @@ Inputs:
 | torch version pin | `recon.torch_version` | confirm container's `torch.__version__` |
 | custom git pip ref | `recon.custom_pip` items with `git+` / `.git` | env-generator should bake into Dockerfile RUN layer |
 | local GPU shortfall | `recon.gpu_mem_required_gb` vs `--gpu-mem-local-gb` | smaller checkpoint or quantize |
-| benchmark spec missing | no `benchmark-env-generator/registry/<bench>.json` | run `capture_spec.py` for the benchmark first |
+| benchmark spec missing | no `benchmark-generator/registry/<bench>.json` | run `capture_spec.py` for the benchmark first |
 | canonical-cmd special flags | tokens like `--center_crop`, `--temporal_ensembling`, `--horizon` | A9 must auto-pipe; do NOT silently drop |
 
 ## What it deliberately does NOT flag

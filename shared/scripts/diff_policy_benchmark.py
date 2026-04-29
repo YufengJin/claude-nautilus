@@ -3,11 +3,11 @@
 
 Inputs:
   - recon.json               (from recon_policy.py)
-  - benchmark name           (used to load benchmark-env-generator/registry/<name>.json)
+  - benchmark name           (used to load benchmark-generator/registry/<name>.json)
 
 Optional:
-  - --policy-spec PATH       explicit path to policy-env-generator spec
-                             (default: ~/.claude/skills/policy-env-generator/registry/<repo_basename>.json)
+  - --policy-spec PATH       explicit path to policy-generator spec
+                             (default: ~/.claude/skills/policy-generator/registry/<repo_basename>.json)
   - --gpu-mem-local-gb N     local GPU memory in GB (used to flag undersize)
 
 Severity tiers (ALL emit warnings; NONE abort — per user policy):
@@ -30,8 +30,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
-BENCHMARK_REGISTRY = SKILLS_ROOT / "benchmark-env-generator" / "registry"
-POLICY_REGISTRY = SKILLS_ROOT / "policy-env-generator" / "registry"
+BENCHMARK_REGISTRY = SKILLS_ROOT / "benchmark-generator" / "registry"
+POLICY_REGISTRY = SKILLS_ROOT / "policy-generator" / "registry"
 BENCH_REGISTRY_YAML = SKILLS_ROOT / "benchmark" / "registry.yaml"
 
 
@@ -140,7 +140,7 @@ def _diff_image_keys(policy: Optional[Dict], bench: Dict) -> List[Tuple[str, str
                 "YELLOW",
                 f"`{kind}` key/shape disagree: policy expects `{pks[0]} @ {pshape}`, "
                 f"benchmark provides `{bks[0]} @ {bshape}`. "
-                "policy-env-generator's obs adapter will rename + (if shapes differ) resize.",
+                "policy-generator's obs adapter will rename + (if shapes differ) resize.",
             ))
         elif pks and not bks:
             issues.append(("YELLOW", f"Policy needs `{kind}` (`{pks[0]}`) but benchmark exposes none."))
@@ -164,7 +164,7 @@ def _diff_proprio(policy: Optional[Dict], bench: Dict) -> List[Tuple[str, str]]:
         return [(
             "YELLOW",
             f"Proprio total dim policy={p_dim} vs benchmark={b_dim}. "
-            "policy-env-generator's adapter must concatenate / project (e.g. eef_pos+quat→8) "
+            "policy-generator's adapter must concatenate / project (e.g. eef_pos+quat→8) "
             "— verify the rendered prepare_obs_from_<bench>() does the right thing.",
         )]
     return []
@@ -183,7 +183,7 @@ def _diff_gripper(policy: Optional[Dict], bench: Dict) -> Optional[Tuple[str, st
         "YELLOW",
         f"Gripper convention reversed: policy `open={p.get('open')}, close={p.get('close')}` vs "
         f"benchmark `open={b.get('open')}, close={b.get('close')}`. "
-        "policy-env-generator injects a remap into postprocess_action_for_env() — verify it's there.",
+        "policy-generator injects a remap into postprocess_action_for_env() — verify it's there.",
     )
 
 
@@ -195,7 +195,7 @@ def _diff_chunk(policy: Optional[Dict], bench: Dict) -> Optional[Tuple[str, str]
     horizon = policy["action_output"].get("chunk_horizon") or 0
     return (
         "YELLOW",
-        f"Policy outputs action chunks (horizon={horizon}). policy-env-generator wraps in "
+        f"Policy outputs action chunks (horizon={horizon}). policy-generator wraps in "
         "ActionChunkBroker — confirm the rendered server uses execute_steps_default and that "
         "it doesn't desync with benchmark step rate.",
     )
@@ -291,7 +291,7 @@ def diff(recon: Dict, bench_name: str, policy_spec: Optional[Dict],
     bench_spec_path = BENCHMARK_REGISTRY / f"{bench_name}.json"
     if not bench_spec_path.is_file():
         return [("BLUE", f"No benchmark spec at {bench_spec_path}; mismatch analysis degraded. "
-                          f"Run benchmark-env-generator's capture_spec.py for `{bench_name}` first.")]
+                          f"Run benchmark-generator's capture_spec.py for `{bench_name}` first.")]
     bench = _load_json(bench_spec_path)
 
     findings: List[Tuple[str, str]] = []
@@ -327,7 +327,7 @@ def render_md(findings: List[Tuple[str, str]], recon: Dict, bench_name: str) -> 
     lines.append(f"# mismatch — {recon.get('model_class', '?')} × {bench_name}")
     lines.append("")
     if not findings:
-        lines.append("✅ No mismatches detected. policy-env-generator's adapter should produce "
+        lines.append("✅ No mismatches detected. policy-generator's adapter should produce "
                      "a working server straight away.")
         return "\n".join(lines) + "\n"
 

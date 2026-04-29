@@ -1,6 +1,6 @@
 # =========================================================
 # {{PROJECT_NAME}} Dockerfile (uv-based, GPU-ready)
-# Generated from benchmark-env-generator skill.
+# Generated from benchmark-generator skill.
 # =========================================================
 FROM {{BASE_IMAGE}}
 

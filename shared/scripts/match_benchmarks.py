@@ -2,7 +2,7 @@
 """Phase 2 — auto-derive `compatible_benchmarks` for a policy spec.
 
 Reads a `<name>.{draft.,}json` policy spec and the local benchmark spec
-registry (`~/.claude/skills/benchmark-env-generator/registry/*.json`).
+registry (`~/.claude/skills/benchmark-generator/registry/*.json`).
 Returns a list of benchmark names whose obs/action contracts are compatible
 with the policy, by three hard rules. The user reviews this list at Phase 3
 (rename .draft.json → .json) and may add/remove manually.
@@ -26,7 +26,7 @@ already emits the right adapter logic.
 
 Usage:
     match_benchmarks.py <policy_spec.json>
-        [--registry ~/.claude/skills/benchmark-env-generator/registry]
+        [--registry ~/.claude/skills/benchmark-generator/registry]
         [--write]                # patch compatible_benchmarks back into the spec
         [--report mismatch.md]   # write a human-readable diff per benchmark
 
@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 
-DEFAULT_BENCH_REGISTRY = Path("~/.claude/skills/benchmark-env-generator/registry").expanduser()
+DEFAULT_BENCH_REGISTRY = Path("~/.claude/skills/benchmark-generator/registry").expanduser()
 
 
 def _shape_matches(policy_shape: List[int], bench_shape: List[int]) -> bool:
@@ -149,7 +149,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("policy_spec", type=Path)
     p.add_argument("--registry", type=Path, default=DEFAULT_BENCH_REGISTRY,
-                   help="benchmark-env-generator/registry directory")
+                   help="benchmark-generator/registry directory")
     p.add_argument("--write", action="store_true",
                    help="patch derived compatible_benchmarks into policy_spec in place")
     p.add_argument("--report", type=Path, default=None,

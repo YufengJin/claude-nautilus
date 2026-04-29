@@ -4,7 +4,7 @@
 This script is BEST-EFFORT — it does not import the repo. It reads files
 and applies grep heuristics to surface candidate inference modules /
 callables / checkpoint defaults. The output is a JSON file at
-`~/.claude/skills/policy-env-generator/registry/<name>.draft.json` that
+`~/.claude/skills/policy-generator/registry/<name>.draft.json` that
 the SKILL.md workflow then surfaces to the user for review and editing.
 
 The renderer (render_policy_server.py) refuses to load `.draft.json`
@@ -14,7 +14,7 @@ renamed to `<name>.json`.
 Usage:
     python extract_inference.py /home/yjin/repos/openvla-oft \\
         --model-name openvla-oft \\
-        [--registry-dir ~/.claude/skills/policy-env-generator/registry]
+        [--registry-dir ~/.claude/skills/policy-generator/registry]
 """
 from __future__ import annotations
 
@@ -278,7 +278,7 @@ def main() -> int:
     p.add_argument("repo", type=Path)
     p.add_argument("--model-name", required=True)
     p.add_argument("--registry-dir",
-                   default=Path("~/.claude/skills/policy-env-generator/registry").expanduser(),
+                   default=Path("~/.claude/skills/policy-generator/registry").expanduser(),
                    type=Path)
     p.add_argument("--print", dest="print_only", action="store_true",
                    help="print draft to stdout instead of writing to registry")

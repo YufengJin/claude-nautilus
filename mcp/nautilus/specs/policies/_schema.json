@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://anthropic.com/claude-skills/policy-env-generator/registry/_schema.json",
+  "$id": "https://anthropic.com/claude-skills/policy-generator/registry/_schema.json",
   "title": "Model / policy deployment spec",
   "type": "object",
   "required": [
@@ -128,7 +128,7 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9_]*$"
       },
-      "description": "Historical fact: which benchmarks the policy was trained on. Distinct from compatible_benchmarks (runtime serving capability) — a model may be trained on libero alone yet compatible with libero+robocasa via shared OSC interface. Lowercase identifiers, matching benchmark-env-generator/registry/<name>.json filename stems where applicable. Auto-extracted from BENCH.md anchor docs (LIBERO.md / ALOHA.md / DROID.md / etc.) at repo root + checkpoint URL infix matching."
+      "description": "Historical fact: which benchmarks the policy was trained on. Distinct from compatible_benchmarks (runtime serving capability) — a model may be trained on libero alone yet compatible with libero+robocasa via shared OSC interface. Lowercase identifiers, matching benchmark-generator/registry/<name>.json filename stems where applicable. Auto-extracted from BENCH.md anchor docs (LIBERO.md / ALOHA.md / DROID.md / etc.) at repo root + checkpoint URL infix matching."
     },
     "released_checkpoints": {
       "type": "array",
@@ -142,7 +142,7 @@
           "url":       {"type": "string", "description": "HF org/model, gs:// URI, http URL, or local path."},
           "benchmark": {
             "type": "string", "pattern": "^[a-z][a-z0-9_]*$",
-            "description": "Optional: which trained_on_benchmarks entry this checkpoint corresponds to (inferred from URL infix when present). Use the MCP registry name (e.g. 'act' for ALOHA-trained ckpts, since 'act' is the simulator repo name in the benchmark registry); see BENCH_ALIASES in policy-env-generator.md."
+            "description": "Optional: which trained_on_benchmarks entry this checkpoint corresponds to (inferred from URL infix when present). Use the MCP registry name (e.g. 'act' for ALOHA-trained ckpts, since 'act' is the simulator repo name in the benchmark registry); see BENCH_ALIASES in policy-generator.md."
           },
           "task":      {"type": "string", "description": "Optional task variant, e.g. 'libero_spatial', 'aloha_towel'."},
           "format":    {"type": "string", "enum": ["huggingface", "gcs", "http", "local", "<UNKNOWN>"]},

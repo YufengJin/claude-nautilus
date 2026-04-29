@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A2 — policy repo recon. Shallow-clones (or reads existing dir), produces recon.json.
 
-Reuses ~/.claude/skills/policy-env-generator/scripts/extract_inference.py for the
+Reuses ~/.claude/skills/policy-generator/scripts/extract_inference.py for the
 inference / checkpoint / trained_on_benchmarks fields. Adds:
   - canonical_eval_cmd (first fenced bash under Evaluation/Inference)
   - special_flags (e.g. --center_crop True)
@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
-PEG_SCRIPTS = SKILLS_ROOT / "policy-env-generator" / "scripts"
+PEG_SCRIPTS = SKILLS_ROOT / "policy-generator" / "scripts"
 BENCH_DOCS = {
     "libero":   "LIBERO.md",
     "aloha":    "ALOHA.md",

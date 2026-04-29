@@ -86,7 +86,7 @@ robosuite OSC_POSE puts it at index 6 of a 7-D action, which is `-1`).
 | Failure | Cause | Fix |
 |---------|-------|-----|
 | `Compatible benchmarks disagree on gripper_convention` | Two benchmark specs claim different conventions but you marked them `compatible` together. | Re-capture the offending one (it likely had a stale controller assumption); or split into two `<model>.json` entries with single-benchmark compatibility lists and render twice. |
-| `compatible benchmark X has no registry entry` | The model spec lists `X` but `~/.claude/skills/benchmark-env-generator/registry/X.json` does not exist. | Run benchmark-env-generator on the X repo first (its L1 smoke test will populate the registry). |
+| `compatible benchmark X has no registry entry` | The model spec lists `X` but `~/.claude/skills/benchmark-generator/registry/X.json` does not exist. | Run benchmark-generator on the X repo first (its L1 smoke test will populate the registry). |
 | `refusing to render from draft spec` | You passed `<name>.draft.json` to render. | Review and edit the draft, fill every `<UNKNOWN>` and `<UNKNOWN_*>`, then `mv <name>.draft.json <name>.json`. |
 | `Unresolved placeholders` | A template placeholder is not in the renderer's substitution map (likely a template edit got out of sync). | Add the missing key to `subs` in `render_policy_server.py` or revert the template edit. |
 

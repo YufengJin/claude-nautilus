@@ -1,7 +1,7 @@
 # `policy_websocket` cross-skill protocol
 
-Shared contract between `benchmark-env-generator` (producer of clients —
-`scripts/run_demo.py` / `scripts/run_eval.py`) and `policy-env-generator`
+Shared contract between `benchmark-generator` (producer of clients —
+`scripts/run_demo.py` / `scripts/run_eval.py`) and `policy-generator`
 (producer of the server — `scripts/policy_server.py`). Both ends import
 the [`policy_websocket`](https://github.com/YufengJin/policy_websocket)
 pip package, so wire format and `BasePolicy` API are pinned by the
@@ -25,7 +25,7 @@ The **envelope** below rides inside the obs dict on every client request.
 
 ## `obs["__meta__"]` envelope (v=1)
 
-The benchmark-env-generator client injects this on **every** step; the
+The benchmark-generator client injects this on **every** step; the
 server reads `meta["benchmark"]` to dispatch the matching obs adapter and
 `meta["phase"]` to short-circuit the init handshake.
 
@@ -59,7 +59,7 @@ obs["__meta__"] = {
   and have no enforced schema there.
 - **Envelope is back-compatible.** `tests/test_random_policy_server.py`
   ignores `__meta__` entirely — adding it never breaks the smoke loop.
-  Real policy servers (`policy-env-generator` output) do
+  Real policy servers (`policy-generator` output) do
   `meta = obs.pop("__meta__", {})` and fall back to image-key sniffing
   if the envelope is absent (legacy clients pre-2026-04 still work).
 
@@ -79,7 +79,7 @@ infer(obs):
     return {"actions": actions[: cfg.execute_steps]}
 ```
 
-`policy-env-generator`'s renderer wires this layout automatically — see
+`policy-generator`'s renderer wires this layout automatically — see
 [obs-action-mapping-guide.md](obs-action-mapping-guide.md) for the
 gripper-convention diff that drives `POSTPROCESS_DISPATCH` body
 generation.
@@ -114,6 +114,6 @@ References (in `policy_websocket/examples/`):
 
 ## Links
 
-- Producer: [benchmark-env-generator SKILL.md → IL `__meta__` envelope rule](../../benchmark-env-generator/SKILL.md)
-- Consumer: [policy-env-generator SKILL.md → Key Rules → Per-benchmark postprocess dispatch](../SKILL.md)
+- Producer: [benchmark-generator SKILL.md → IL `__meta__` envelope rule](../../benchmark-generator/SKILL.md)
+- Consumer: [policy-generator SKILL.md → Key Rules → Per-benchmark postprocess dispatch](../SKILL.md)
 - Wire format library: [policy_websocket](https://github.com/YufengJin/policy_websocket)

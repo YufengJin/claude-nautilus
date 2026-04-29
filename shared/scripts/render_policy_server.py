@@ -2,8 +2,8 @@
 """Render <repo>/scripts/policy_server.py from a model spec + benchmark specs.
 
 Reads:
-  - one model spec  (~/.claude/skills/policy-env-generator/registry/<model>.json)
-  - one or more benchmark specs (~/.claude/skills/benchmark-env-generator/registry/<bench>.json),
+  - one model spec  (~/.claude/skills/policy-generator/registry/<model>.json)
+  - one or more benchmark specs (~/.claude/skills/benchmark-generator/registry/<bench>.json),
     one per `compatible_benchmarks` entry on the model spec.
 
 Writes:
@@ -25,7 +25,7 @@ Design choices (all settled in the plan, kept here as docstrings for readers):
 
 Usage:
     python render_policy_server.py \\
-        --model-spec ~/.claude/skills/policy-env-generator/registry/openvla-oft.json \\
+        --model-spec ~/.claude/skills/policy-generator/registry/openvla-oft.json \\
         --repo /home/yjin/repos/openvla-oft \\
         --output scripts/policy_server.py
 """
@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Tuple
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATE_PATH = SKILL_DIR / "templates" / "policy" / "policy_server.py.template"
 DEFAULT_BENCH_REGISTRY = (
-    Path("~/.claude/skills/benchmark-env-generator/registry").expanduser()
+    Path("~/.claude/skills/benchmark-generator/registry").expanduser()
 )
 
 
@@ -323,7 +323,7 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
         if not spec_path.is_file():
             raise FileNotFoundError(
                 f"compatible benchmark {bench_name!r} has no registry entry at "
-                f"{spec_path}. Run benchmark-env-generator on that benchmark first."
+                f"{spec_path}. Run benchmark-generator on that benchmark first."
             )
         bspec = _load_json(spec_path)
         bench_specs.append(bspec)
