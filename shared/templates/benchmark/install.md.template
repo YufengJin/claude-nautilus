@@ -123,6 +123,10 @@ docker exec {{PROJECT_NAME}}_container pkill -f test_random_policy_server
 The random policy never solves the task — a zero success rate plus a clean exit is the expected outcome.
 {{/IS_IL}}{{#IS_RL}}{{^IS_ISAACGYM}}### RL: short training run
 
+`wandb=null` keeps this run offline. Replace with `wandb=<project_name>` for
+live W&B logging (sb3 mode is auto-wired). Tensorboard logs are always written
+to `./tb/<algo>` inside the container.
+
 ```bash
 docker exec {{PROJECT_NAME}}_container python scripts/train_rl_policy.py \
     --algo {{RL_DEFAULT_ALGO}} total_timesteps=5000 wandb=null

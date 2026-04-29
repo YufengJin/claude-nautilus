@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Type
 
@@ -22,6 +23,13 @@ from omegaconf import DictConfig, OmegaConf
 from stable_baselines3 import PPO, SAC, TD3, DDPG, DQN, A2C
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+
+try:
+    import wandb
+    from wandb.integration.sb3 import WandbCallback
+    _HAS_WANDB = True
+except ImportError:
+    _HAS_WANDB = False
 
 
 SB3_CLASS_MAP: dict[str, Type[BaseAlgorithm]] = {
@@ -55,11 +63,31 @@ def main(cfg: DictConfig):
         k: v for k, v in OmegaConf.to_container(cfg, resolve=True).items()
         if k not in {"algo", "env_id", "n_envs", "total_timesteps", "checkpoint_dir", "wandb"}
     }
+    # Always enable tensorboard logging (cheap, no credentials).
+    model_kwargs.setdefault("tensorboard_log", f"./tb/{algo}")
     model = algo_cls(env=vec_env, verbose=1, **model_kwargs)
 
+    # Optional W&B integration. Set `wandb=<project_name>` to enable; default is
+    # null (disabled) so smoke tests don't block on `wandb login`.
+    wandb_project = cfg.get("wandb")
+    use_wandb = wandb_project not in (None, "null", "None", "")
+    callbacks = []
+    if use_wandb:
+        if not _HAS_WANDB:
+            print("[warn] wandb requested but not installed; install with: uv pip install wandb", file=sys.stderr)
+        else:
+            wandb.init(
+                project=str(wandb_project),
+                name=f"{algo}-{int(time.time())}",
+                config=OmegaConf.to_container(cfg, resolve=True),
+                sync_tensorboard=True,
+                monitor_gym=True,
+            )
+            callbacks.append(WandbCallback())
+
     total_timesteps = int(cfg.get("total_timesteps", 1_000_000))
-    print(f"[train] algo={algo} n_envs={n_envs} total_timesteps={total_timesteps}", flush=True)
-    model.learn(total_timesteps=total_timesteps)
+    print(f"[train] algo={algo} n_envs={n_envs} total_timesteps={total_timesteps} wandb={'on' if use_wandb and _HAS_WANDB else 'off'}", flush=True)
+    model.learn(total_timesteps=total_timesteps, callback=callbacks if callbacks else None)
 
     ckpt_dir = Path(cfg.get("checkpoint_dir", f"/workspace/.sb3_checkpoints/{algo}"))
     ckpt_dir.mkdir(parents=True, exist_ok=True)

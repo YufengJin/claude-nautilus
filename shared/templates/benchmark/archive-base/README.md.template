@@ -135,7 +135,9 @@ python scripts/run_demo.py --{{TASK_FLAG}} {{TASK_EXAMPLE}} --policy_server_addr
 # List available algorithms
 python scripts/train_rl_policy.py --list-algos
 
-# Train (Hydra overrides; use `wandb=null` to disable W&B logging)
+# Train (Hydra overrides). `wandb=null` disables W&B; `wandb=<project>` enables
+# (sb3 mode is auto-wired with sync_tensorboard=True; dispatcher mode follows upstream).
+# Tensorboard is always written to ./tb/<algo>.
 python scripts/train_rl_policy.py --algo {{RL_DEFAULT_ALGO}} total_timesteps=1_000_000 wandb=null
 
 # Evaluate a saved checkpoint

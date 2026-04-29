@@ -105,6 +105,11 @@ RUN uv sync --frozen --no-install-project
 {{/NO_UV_LOCK}}
 {{/IS_ISAACGYM}}
 
+# ---------------------------------------------------------
+# Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
+# ---------------------------------------------------------
+RUN uv pip install wandb tensorboard
+
 {{#THIRD_PARTY_SIM}}
 # ---------------------------------------------------------
 # Third-party simulator (pinned)

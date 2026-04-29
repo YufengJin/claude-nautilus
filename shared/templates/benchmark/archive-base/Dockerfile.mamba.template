@@ -98,6 +98,11 @@ RUN micromamba run -n {{ENV_NAME}} python -m pip install torch
 RUN micromamba run -n {{ENV_NAME}} python -m pip install {{EXTRA_PIP_INSTALLS}}
 {{/EXTRA_PIP_INSTALLS}}
 
+# ---------------------------------------------------------
+# Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
+# ---------------------------------------------------------
+RUN micromamba run -n {{ENV_NAME}} python -m pip install wandb tensorboard
+
 {{#IS_IL}}
 # ---------------------------------------------------------
 # Policy WebSocket library (shared by run_demo.py, run_eval.py,
