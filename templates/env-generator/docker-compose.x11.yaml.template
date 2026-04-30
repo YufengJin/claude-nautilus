@@ -11,9 +11,9 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    # Default image points at the verified Docker Hub tag. Override with `IMAGE=...`
-    # to use a locally-built tag during development.
-    image: ${IMAGE:-yufengjin/{{PROJECT_NAME}}:latest}
+    # Default image tag for local from-scratch builds. Override with `IMAGE=...`
+    # to point at a registry tag (e.g. `IMAGE=yufengjin/{{IMAGE_NAME}}:latest docker compose up`).
+    image: ${IMAGE:-{{IMAGE_NAME}}:local}
     container_name: {{CONTAINER_NAME}}-gui
     restart: unless-stopped
     tty: true
