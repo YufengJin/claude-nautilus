@@ -10,8 +10,8 @@ benchmarks:
   status: verified
   verified_at: 2026-04-27
   notes: ''
-- name: dexterousnhands
-  image: yufengjin/dexterousnhands:latest
+- name: dexteroushands
+  image: yufengjin/dexteroushands:latest
   image_id: 19ce11c60a4e
   size: 8.36GB
   github: https://github.com/YufengJin/DexterousHands

@@ -93,6 +93,18 @@ If both lookups miss, fall through directly (no question — nothing to confirm)
 
 ## Workflow (when registry pre-flight missed)
 
+### Default `image:` field — DO NOT post-edit on the from-scratch path
+
+The base compose template renders to:
+
+```yaml
+image: ${IMAGE:-{{PROJECT_NAME}}:local}     # → resolves to <slug>:local
+```
+
+This is the **from-scratch default**. **Do NOT rewrite the `image:` line to `yufengjin/<name>:latest` or any other Hub URL** — that's the verified-registry default and only applies on Step 0 hit (which short-circuits before render). If you find yourself wanting to put a Hub URL in a freshly-rendered compose, you are committing **meta-bug L1-0** and will silently break the from-scratch reproduction path: subsequent `docker compose up -d` (without `--build`) will pull a Hub image instead of using the local build, and `<slug>:local` may even **overwrite** an already-pulled Hub image tag locally.
+
+`render_base.py` enforces this with `_audit_rendered_compose()` which raises `AUDIT FAIL` if any rendered `docker-compose.*.yaml` has an `image:` line starting with `${IMAGE:-yufengjin/`.
+
 ```bash
 # Probe (dry-run, no writes)
 python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_base.py" <repo> --dry-run
