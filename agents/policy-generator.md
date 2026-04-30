@@ -68,11 +68,11 @@ if result["found"]:
 
 Load these via Read as needed:
 
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/policy-server-contract.md` — server contract
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/policy-websocket-protocol.md` — wire format + `__meta__` envelope (shared with benchmark side)
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/obs-action-mapping-guide.md` — adapter generation rules
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/recon-spec.md` — Phase 1 recon spec details
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/mismatch-rules.md` — Phase 2 hard-rule definitions
+- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-server-contract.md` — server contract
+- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-websocket-protocol.md` — wire format + `__meta__` envelope (shared with benchmark side)
+- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/obs-action-mapping-guide.md` — adapter generation rules
+- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/recon-spec.md` — Phase 1 recon spec details
+- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/mismatch-rules.md` — Phase 2 hard-rule definitions
 
 ## Workflow (7 phases)
 
@@ -98,7 +98,7 @@ Best-effort scan of common script locations (`scripts/*serve*.py`, `vla-scripts/
 
 ```bash
 DRAFT_PATH="/tmp/<slug>.draft.json"
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/extract_inference.py" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/policy-generator/extract_inference.py" \
     "$(pwd)" --model-name <slug> --output "$DRAFT_PATH"
 ```
 
@@ -274,7 +274,7 @@ The directory `.nautilus/` is owned by this subagent; create it on first run. Re
 
 ```bash
 SPEC_PATH="$(pwd)/.nautilus/policy-spec.json"
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_policy_server.py" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/policy-generator/render_policy_server.py" \
     --model-spec "$SPEC_PATH" \
     --benchmark-spec-dir "${CLAUDE_PLUGIN_ROOT}/mcp/nautilus/specs/benchmarks" \
     --repo "$(pwd)" \
@@ -295,7 +295,7 @@ Gripper conventions can disagree across compatible benchmarks (e.g. LIBERO `open
 ### Phase 5 — Extend docker/
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/extend_base_for_serve.py" "$(pwd)"
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/policy-generator/extend_base_for_serve.py" "$(pwd)"
 ```
 
 Inserts above `# <<<EXTENSION_INSERT_ABOVE>>>` in `docker/Dockerfile`:
@@ -311,7 +311,7 @@ Idempotent — own sentinel `# --- policy-generator extensions (BEGIN/END) ---` 
 
 ### Phase 6 — install.md / history.md
 
-Render `${CLAUDE_PLUGIN_ROOT}/shared/templates/policy/install.md.template` and `history.md.template` at the **target repo root** (NOT under `docker/`). English-only by contract; overwritten on every re-run.
+Render `${CLAUDE_PLUGIN_ROOT}/templates/policy-generator/install.md.template` and `history.md.template` at the **target repo root** (NOT under `docker/`). English-only by contract; overwritten on every re-run.
 
 ### Phase 7 — Smoke test
 
@@ -352,7 +352,7 @@ If a compatible benchmark image is also up, run that repo's `scripts/run_eval.py
 - **Refuse to render from `<name>.draft.json`** — forces the user-confirmation step where unknowns get filled. After confirmation, the spec is written to `<repo>/.nautilus/policy-spec.json` (use the `Write` tool) and the renderer reads from that path.
 - **One server per repo, multiple benchmarks per server.** A repo with two unrelated checkpoints (e.g. one fine-tuned for LIBERO, one for ALOHA) needs two `<model>.json` registry entries and two render runs writing to different output paths (`scripts/policy_server_libero.py`, etc).
 - **Do not vendor `policy_websocket`** — it is a pip-install line in the Dockerfile, same as benchmark-generator does on the client side. Both ends speak the same wire format because they import the same library.
-- **Wire format + `obs["__meta__"]` envelope** are a shared cross-subagent contract — see `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/policy-websocket-protocol.md`. The benchmark client (run_demo.py / run_eval.py rendered by `benchmark-generator`) injects `__meta__` on every step; this server reads it to short-circuit the init handshake.
+- **Wire format + `obs["__meta__"]` envelope** are a shared cross-subagent contract — see `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-websocket-protocol.md`. The benchmark client (run_demo.py / run_eval.py rendered by `benchmark-generator`) injects `__meta__` on every step; this server reads it to short-circuit the init handshake.
 - **Per-benchmark postprocess dispatch.** For each compatible benchmark the renderer emits one `_postprocess_for_<bench>(action)` function plus a module-level `POSTPROCESS_DISPATCH = {"libero": ..., "maniskill": ...}` dict. `infer()` calls `model_obs, _bench = remap_obs_to_model(obs)` then `POSTPROCESS_DISPATCH[_bench](action)`. Gripper conventions can disagree across compatible benchmarks without the renderer hard-failing.
 - **Source mounting unchanged** — `extend_base_for_serve.py` does not change the base `..:/workspace/<project>` mount. The serve compose just adds a command line that runs `scripts/policy_server.py`.
 - **Receipt parity** — like `benchmark-generator`, this subagent renders `install.md` + `history.md` at the repo root (not under `docker/`), and overwrites on re-run. `env-generator` only renders receipts for plain classification, so as long as `docker/.classification == policy` the policy receipts are safe.

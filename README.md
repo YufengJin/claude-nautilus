@@ -21,7 +21,7 @@ You also need a working **NVIDIA driver** (`nvidia-smi` should print your GPU). 
 ```bash
 git clone https://github.com/YufengJin/claude-nautilus.git ~/claude-nautilus
 cd ~/claude-nautilus
-sudo ./scripts/install_prerequisites.sh
+sudo ./scripts/install/install_prerequisites.sh
 ```
 
 That installs uv, Docker, and the NVIDIA Container Toolkit in order, skipping anything already present. Use `--skip-uv` / `--skip-docker` / `--skip-toolkit` to do only the parts you want; `--help` prints details.
@@ -36,11 +36,11 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 exec $SHELL                                                          # reload PATH
 
 # 2. Docker — Ubuntu/Debian (or follow https://docs.docker.com/engine/install/)
-sudo ./scripts/install_docker.sh
+sudo ./scripts/install/install_docker.sh
 sudo usermod -aG docker $USER                                        # log out / back in
 
 # 3. NVIDIA Container Toolkit
-sudo ./scripts/install_nvidia_toolkit.sh
+sudo ./scripts/install/install_nvidia_toolkit.sh
 
 # 4. Verify the full chain
 uv --version                                                         # uv on PATH
@@ -67,13 +67,19 @@ In Claude Code:
 
 | Surface | Use it for |
 |---|---|
-| `/benchmark` slash command | List the maintainer-curated table of verified benchmark Docker images (LIBERO, ManiSkill, robocasa, RoboTwin, loco-mujoco, DexterousHands, …). |
-| `/policy` slash command | List verified policy server images (`yufengjin/<name>-serve:latest`). |
+| `/nautilus:help` | Plugin overview — slash commands, agents, MCP tools, hooks, plus live registry counts. |
+| `/nautilus:benchmark` | List the maintainer-curated table of verified benchmark Docker images (LIBERO, ManiSkill, robocasa, RoboTwin, loco-mujoco, DexterousHands, …). Sub-actions: `list / submit / verify`. |
+| `/nautilus:policy` | List verified policy server images (`yufengjin/<name>-serve:latest`). Sub-actions: `list / submit / verify`. |
+| `/nautilus:robot` | Stub for ROS / Franka / RealSense workflows (not implemented). |
+| `/nautilus:check policy=A benchmark=B` | Quick obs/action cross-validation between a verified policy and benchmark using only registry data — no docker. |
+| `add-data-logger` skill | Drops a parameterized `data_logger.py` (TensorBoard / W&B) into a Python project. Auto-loaded by description; ask the user once for backend + log dir. |
+| `karpathy-guidelines` skill | Code-writing rules; auto-loaded whenever code is written or reviewed. |
 | `env-generator` sub-agent | Entry point for *any* Python GPU repo. Probes deps, renders base `docker/`, builds + smoke tests, classifies the repo, returns to main thread. |
 | `benchmark-generator` sub-agent | Extends base `docker/` with simulation specifics (MuJoCo / SAPIEN / IsaacGym / robosuite). Renders `scripts/run_demo.py`, `scripts/run_eval.py`, `tests/test_random_policy_server.py`. Runs 4-tier smoke (L1, L2, L3_IL or L3_RL). |
 | `policy-generator` sub-agent | Wraps any IL / VLA model satisfying `action = model(obs)` as a WebSocket policy server (`scripts/policy_server.py` + `docker/docker-compose.serve.yaml`). 7-phase workflow: extract inference → 3-bucket benchmark classification (native / zero-shot / incompatible) → user-confirm spec → render → extend docker → render receipts → smoke test. |
+| `model-finetune` sub-agent | Writes LoRA / freeze-backbone / full-finetune training script + smoke test for an existing repo. Asks framework + dataset + mode, then renders into `<repo>/train_lib/` (PyTorch) or `train_lib_jax/` (JAX). |
 | MCP server `nautilus` | Read-only registry tools: `list_benchmarks`, `lookup_benchmark`, `get_benchmark_spec`, `list_policies`, `lookup_policy`, `get_policy_spec`. |
-| Lifecycle hooks | `SessionStart` injects a one-line registry summary; `PostToolUse` truncates long docker / pytest output; `Stop` writes an audit log to `~/.claude/audit/<date>.jsonl`. |
+| Lifecycle hooks | `SessionStart` injects a one-line registry summary; `PreToolUse(Bash)` refuses destructive patterns; `PostToolUse` truncates long docker / pytest output; `Stop` / `SubagentStop` write a one-line audit entry to `~/.claude/audit/<date>.jsonl`. |
 
 ## Two paths: reproduce vs. curate
 
@@ -117,31 +123,66 @@ You get a working image (`yufengjin/<name>:latest` tag) and a complete spec JSON
 
 ## Layout
 
+The harness follows a 6-layer mental model (see `CLAUDE.md` for full description).
+Top-level directories map directly to layers:
+
 ```
 nautilus/
 ├── .claude-plugin/
 │   ├── plugin.json
 │   └── marketplace.json
-├── .mcp.json                                  ← MCP server registration
-├── CLAUDE.md
+├── .mcp.json                                ← MCP server registration
+├── CLAUDE.md                                 ← architecture + 6-layer model
 ├── README.md
 │
-├── skills/
-│   ├── nautilus/SKILL.md                      ← /nautilus overview / help
-│   ├── benchmark/SKILL.md                     ← /benchmark (list / submit / verify)
-│   ├── policy/SKILL.md                        ← /policy    (list / submit / verify)
-│   ├── add-data-logger/SKILL.md               ← /add-data-logger
-│   └── karpathy-guidelines/SKILL.md           ← coding guidelines
+├── commands/                                 ← L2 entry points: explicit /nautilus:<name>
+│   ├── help.md
+│   ├── benchmark.md
+│   ├── policy.md
+│   ├── robot.md
+│   └── check.md
 │
-├── agents/
-│   ├── env-generator.md                       ← entry point
+├── skills/                                   ← L2 entry points: description auto-load
+│   ├── karpathy-guidelines/SKILL.md
+│   └── add-data-logger/                      ← skill self-contains its scripts/templates/tests
+│       ├── SKILL.md
+│       ├── scripts/                            render_data_logger.py, verify_data_logger.py
+│       ├── templates/                          data_logger.py.template
+│       └── tests/                              test_render_data_logger.py
+│
+├── agents/                                   ← L3 subagents (flat .md files)
+│   ├── env-generator.md
 │   ├── benchmark-generator.md
 │   ├── policy-generator.md
-│   └── robot-generator.md                 ← stub for ROS / Franka / Realsense
+│   ├── robot-generator.md
+│   └── model-finetune.md
+│
+├── scripts/                                  ← L4 deterministic CLIs, per-owner subdirs
+│   ├── env-generator/                          render_base.py, classify.py
+│   ├── benchmark-generator/                    extend_base.py, capture_spec.py
+│   ├── policy-generator/                       extract_inference, recon_policy, match_benchmarks,
+│   │                                           render_policy_server, extend_base_for_serve
+│   ├── registry/                               registry_submit.py, registry_verify.py
+│   ├── audit/                                  audit_render.py
+│   ├── install/                                install_prerequisites + uv/docker/nvidia_toolkit
+│   └── common/                                 diff_policy_benchmark.py (policy-gen + /nautilus:check)
+│
+├── templates/                                ← L5 read-only knowledge: rendered into target repos
+│   ├── env-generator/                          Dockerfile, compose, entrypoint, install/history
+│   ├── benchmark-generator/                    setup, archive-base, scripts, tests
+│   ├── policy-generator/                       Dockerfile.serve, policy_server.py.template, install
+│   └── model-finetune/                         pytorch/, jax/  (LoRA / DDP / FSDP modules)
+│
+├── references/                               ← L5 read-only knowledge: agent decision aids
+│   ├── benchmark-generator/                    il-vs-rl-guide, decision-matrix, smoke-test-contract
+│   ├── policy-generator/                       policy-server-contract, websocket-protocol, mismatch-rules
+│   ├── model-finetune/                         pitfalls, distillation, api_mapping
+│   └── troubleshoot/                           TS-001..TS-030 (29 fix recipes) + INDEX.md + data/
 │
 ├── hooks/
 │   ├── hooks.json
 │   ├── session_start_inject_registry.sh
+│   ├── pretool_safety_check.sh                 (refuses rm -rf /, fork bomb, etc.)
 │   ├── post_tool_truncate.sh
 │   └── stop_audit_log.sh
 │
@@ -155,17 +196,13 @@ nautilus/
 │       ├── benchmarks/<name>.json
 │       └── policies/<name>.json
 │
-├── scripts/                                   ← host-side prerequisite installers
-│   ├── install_prerequisites.sh               ← orchestrator (uv + docker + nvidia toolkit)
-│   ├── install_uv.sh
-│   ├── install_docker.sh
-│   └── install_nvidia_toolkit.sh
-│
-└── shared/
-    ├── templates/{base,benchmark,policy}/     ← Dockerfile / compose / scripts templates
-    ├── scripts/                               ← classify.py, render_*.py, capture_spec.py
-    └── references/{benchmark,policy}/         ← decision matrices, smoke contracts
+└── harness-refactor/                          ← historical (untracked): B0-B2 logs + deprecated B2 artifacts
 ```
+
+Per-run workspace state (L6a / L6b) lives inside the **target** repo, not the plugin:
+
+- `<repo>/.nautilus/run-log/NN-<task>.md` — append-only process log (Layer 6a)
+- `<repo>/{install,history,benchmark}.md` — end-of-run user receipts (Layer 6b)
 
 ## MCP server (read-only)
 
@@ -199,7 +236,7 @@ After PR review, a maintainer pulls the branch and runs `/benchmark verify <name
 
 If the docker image is not pulled locally, verify exits with a `docker pull <tag>` hint. To skip docker (e.g. release-time verification on a non-GPU host) use `--no-docker --image-id ... --size ...`.
 
-**Why this design**: the MCP server stays read-only — all writes are git diffs produced by `shared/scripts/registry_submit.py` and `registry_verify.py`. The verified registry remains an artifact of the maintainer's git history; unverified entries live in the same yaml under a distinct `status` value, so the existing MCP filtering (`list_benchmarks(status="verified")`) is unchanged.
+**Why this design**: the MCP server stays read-only — all writes are git diffs produced by `scripts/registry/registry_submit.py` and `scripts/registry/registry_verify.py`. The verified registry remains an artifact of the maintainer's git history; unverified entries live in the same yaml under a distinct `status` value, so the existing MCP filtering (`list_benchmarks(status="verified")`) is unchanged.
 
 ## Constraints (also in CLAUDE.md)
 

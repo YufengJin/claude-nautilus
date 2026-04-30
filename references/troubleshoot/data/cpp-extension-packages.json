@@ -1,0 +1,14 @@
+[
+  "curobo",
+  "flash-attn",
+  "apex",
+  "xformers",
+  "bitsandbytes",
+  "mamba-ssm",
+  "causal-conv1d",
+  "deepspeed",
+  "torch-scatter",
+  "torch-sparse",
+  "torch-cluster",
+  "fused-ssim"
+]

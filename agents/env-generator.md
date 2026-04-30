@@ -107,10 +107,10 @@ This is the **from-scratch default**. **Do NOT rewrite the `image:` line to `yuf
 
 ```bash
 # Probe (dry-run, no writes)
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_base.py" <repo> --dry-run
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/env-generator/render_base.py" <repo> --dry-run
 
 # Generate (always GPU — nvidia/cuda base)
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_base.py" <repo> [--force]
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/env-generator/render_base.py" <repo> [--force]
 
 # Verify host first (Docker, compose plugin, NVIDIA driver + Container Toolkit)
 bash <repo>/docker/check_prereqs.sh
@@ -124,7 +124,7 @@ docker exec -it <name>-headless python -c "import <pkg>; print(<pkg>.__file__)"
 # Path must be /workspace/<project>/...
 
 # Classify (writes docker/.classification)
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/classify.py" <repo>
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/env-generator/classify.py" <repo>
 ```
 
 Manual probe (skip the script):
@@ -135,7 +135,7 @@ grep -Eo 'torch[^"]*\+cu[0-9]+' requirements.txt pyproject.toml uv.lock 2>/dev/n
 grep -E 'flash-attn|mujoco|robosuite|gymnasium' pyproject.toml requirements.txt 2>/dev/null
 ```
 
-Manual fallback: `cp "${CLAUDE_PLUGIN_ROOT}/shared/templates/base/"*.template <repo>/docker/` and substitute per Placeholder Registry.
+Manual fallback: `cp "${CLAUDE_PLUGIN_ROOT}/templates/env-generator/"*.template <repo>/docker/` and substitute per Placeholder Registry.
 
 ## Dependency Install Tree
 
@@ -203,8 +203,8 @@ Prerequisites: Build and runtime verify must have passed. Skip silently if eithe
 
 Render two markdown files at the **target repo root** (NOT under `docker/`):
 
-- `install.md` — minimum reproducibility recipe. Template: `${CLAUDE_PLUGIN_ROOT}/shared/templates/base/install.md.template`.
-- `history.md` — one-shot record of this run. Template: `${CLAUDE_PLUGIN_ROOT}/shared/templates/base/history.md.template`.
+- `install.md` — minimum reproducibility recipe. Template: `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/install.md.template`.
+- `history.md` — one-shot record of this run. Template: `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/history.md.template`.
 
 Both files are **English-only by contract** and are **regenerated on every re-run** (overwritten, not appended). Generated markdown content must not contain Chinese or any other non-English language, regardless of the user's chat-language preference.
 
@@ -223,7 +223,7 @@ Inherits all placeholders above. Additions:
 
 ## Templates
 
-All under `${CLAUDE_PLUGIN_ROOT}/shared/templates/base/`:
+All under `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/`:
 - `Dockerfile.template`
 - `entrypoint.sh.template`
 - `check_prereqs.sh.template` — host-side Docker/GPU verification

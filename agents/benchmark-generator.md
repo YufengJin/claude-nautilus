@@ -68,11 +68,11 @@ If it fails, stop and tell the user to invoke `env-generator` first. Do not atte
 
 Load these via Read as needed (do NOT load them all upfront — pick by step):
 
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/decision-matrix.md` — Step 2 template selection
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/il-vs-rl-guide.md` — Step 1 classification probes + 8 aux signals
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/smoke-test-contract.md` — Step 6 four-tier protocol
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/case-studies.md` — six annotated worked examples
-- `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/receipt-generation.md` — Step 7 receipt placeholders + failure handling
+- `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/decision-matrix.md` — Step 2 template selection
+- `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/il-vs-rl-guide.md` — Step 1 classification probes + 8 aux signals
+- `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/smoke-test-contract.md` — Step 6 four-tier protocol
+- `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/case-studies.md` — six annotated worked examples
+- `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/receipt-generation.md` — Step 7 receipt placeholders + failure handling
 
 ## Probe the Benchmark
 
@@ -143,7 +143,7 @@ Map each feature to a template flag:
 | RL + `<pkg>/algorithms/` or `examples/training_examples/*/experiment.py` | `BASELINES_MODE=dispatcher` |
 | RL + neither | `BASELINES_MODE=sb3`, `NEEDS_SB3=1` |
 
-Full classifier details + 8 aux signals + edge cases: `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/il-vs-rl-guide.md`.
+Full classifier details + 8 aux signals + edge cases: `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/il-vs-rl-guide.md`.
 
 ## Template Workflow
 
@@ -164,9 +164,9 @@ Copy this checklist and track it:
 - [ ] Step 7: Render install.md + history.md + benchmark.md at repo root (no MCP write — registry is maintainer-only)
 ```
 
-Step 2 decision: see `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/decision-matrix.md`.
+Step 2 decision: see `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/decision-matrix.md`.
 
-Step 3 templates (pick by category, all under `${CLAUDE_PLUGIN_ROOT}/shared/templates/benchmark/`):
+Step 3 templates (pick by category, all under `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/`):
 
 - `archive-base/Dockerfile.uv.template` — LIBERO/robocasa/RoboTwin/loco-mujoco style
 - `archive-base/Dockerfile.mamba.template` — ManiSkill/SAPIEN style
@@ -176,14 +176,14 @@ Step 3 templates (pick by category, all under `${CLAUDE_PLUGIN_ROOT}/shared/temp
 - **IL**: `scripts/run_demo.py.template`, `scripts/run_eval.py.il.template`, `tests/test_random_policy_server.py.template`
 - **RL (dispatcher)**: above two + `scripts/run_eval.py.rl.template` + `scripts/train_rl_policy.py.dispatcher.template` + `scripts/train_rl_policy_sb3.py.template` (parallel sb3 baseline, see below) + `scripts/conf/{ppo,sac,td3}.yaml.template` + add `RUN uv pip install "stable-baselines3[extra]"` to Dockerfile
 - **RL (sb3)**: above two + `scripts/run_eval.py.rl.template` + `scripts/train_rl_policy_sb3.py.template` (no dispatcher template — sb3 IS the primary path) + `scripts/conf/{ppo,sac,td3}.yaml.template`; add `RUN uv pip install "stable-baselines3[extra]"` to Dockerfile
-- **RL (any non-IsaacGym mode) — DataLogger**: in addition to the script render, run `python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_data_logger.py" --backend both --features scalar,text --output <repo>/utils/data_logger.py`. This is the unified TB+W&B logging utility that `train_rl_policy_sb3.py` imports as `from utils.data_logger import DataLogger`. After rendering, validate via `python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/verify_data_logger.py" --path <repo>/utils/data_logger.py` — fail loudly if it errors.
+- **RL (any non-IsaacGym mode) — DataLogger**: in addition to the script render, run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/add-data-logger/scripts/render_data_logger.py" --backend both --features scalar,text --output <repo>/utils/data_logger.py`. This is the unified TB+W&B logging utility that `train_rl_policy_sb3.py` imports as `from utils.data_logger import DataLogger`. After rendering, validate via `python3 "${CLAUDE_PLUGIN_ROOT}/skills/add-data-logger/scripts/verify_data_logger.py" --path <repo>/utils/data_logger.py` — fail loudly if it errors.
 - **IsaacGym (`IS_ISAACGYM=1`)**: above docker/compose/entrypoint (with IsaacGym conditional blocks active) + `setup.sh.template` **instead of** run_demo/run_eval/train_rl_policy/sb3 (sb3 not viable on IsaacGym — uses its own train.py)
 - **Always**: `install.md.template` + `history.md.template` + `benchmark.md.template` (rendered to `<repo>/install.md`, `<repo>/history.md`, `<repo>/benchmark.md` — repo root, not `docker/`)
 
 Step 4 — extend base via the helper script:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/extend_base.py" <repo> \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/benchmark-generator/extend_base.py" <repo> \
     [--is-il] [--needs-vulkan] [--cuda-ext] [--needs-sb3] \
     [--third-party-sim-mount HOST:CONTAINER] [--third-party-sim-env KEY=VAL]
 ```
@@ -199,7 +199,7 @@ Step 6 smoke test (four tiers — L3 is category-gated):
 | **L3_RL** | **RL dispatcher mode** | `docker exec <ctr> python scripts/train_rl_policy.py --algo <first> total_timesteps=5000` (Hydra overrides as the upstream `experiment.py` expects) | `L3_RL OK: train_rl_policy completed` (warning only on fail) |
 | **L3_RL_sb3** | **RL dispatcher mode (parallel sanity)** | `docker exec <ctr> python scripts/train_rl_policy_sb3.py --algo ppo total_timesteps=5000 wandb=null` | `L3_RL_sb3 OK` (warning only on fail — pure reference) |
 
-Full contract, selection rules, anti-patterns: `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/smoke-test-contract.md`.
+Full contract, selection rules, anti-patterns: `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/smoke-test-contract.md`.
 
 ## Step 6.5 — Capture obs/action spec (IL only)
 
@@ -208,7 +208,7 @@ Full contract, selection rules, anti-patterns: `${CLAUDE_PLUGIN_ROOT}/shared/ref
 **IL benchmarks** (after Step 6 L1 passes; L2/L3 fails do not block this step):
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/capture_spec.py" \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/benchmark-generator/capture_spec.py" \
     --repo-path "$(pwd)" \
     --benchmark-name <lowercase_family>           # e.g. libero, robocasa, maniskill
     --env-id        "{{SMOKE_ENV_ID}}" \
@@ -239,7 +239,7 @@ After the script writes `/tmp/<benchmark>_spec.json`:
 | lerobot   | `^observation\.state` |
 | robotwin  | `^(robot\d*[_-]\|proprioception\.)` |
 
-Unregistered families default to `^robot\d*[_-]` alone with a stderr warning — register the new family in `BENCHMARK_PROPRIO_REGEX` (top of `capture_spec.py`) for permanent support, or pass `--include-keys-regex` ad hoc. The `obs["__meta__"]` envelope schema lives in `${CLAUDE_PLUGIN_ROOT}/shared/references/policy/policy-websocket-protocol.md`.
+Unregistered families default to `^robot\d*[_-]` alone with a stderr warning — register the new family in `BENCHMARK_PROPRIO_REGEX` (top of `capture_spec.py`) for permanent support, or pass `--include-keys-regex` ad hoc. The `obs["__meta__"]` envelope schema lives in `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-websocket-protocol.md`.
 
 **Cross-task verify is mandatory.** Pass `--verify-make-expr` referencing a *different* task; the script re-introspects, applies the same filter, and diffs `action_spec` + filtered `obs_spec`. Any disagreement aborts with exit 3 and prints the exact mismatching field.
 
@@ -254,11 +254,11 @@ Exit codes:
 
 This subagent does not write to the plugin registry. The only Step 7 work is rendering three files at the target repo root:
 
-- `install.md` — reproducibility recipe (host prereqs, build, compose up, category-specific smoke run). Template: `${CLAUDE_PLUGIN_ROOT}/shared/templates/benchmark/install.md.template`.
-- `history.md` — one-shot record of this run: probe flags with evidence, classifier main criterion + aux score, generated files table, smoke-tier results + last-5 stdout captures, capability probes, final report. Template: `${CLAUDE_PLUGIN_ROOT}/shared/templates/benchmark/history.md.template`.
-- `benchmark.md` — static benchmark guide: short "About" paragraph, complete task inventory table, action/obs/reward summary, and a numbered "How to use" walk-through. Generated for **both IL and RL**. Template: `${CLAUDE_PLUGIN_ROOT}/shared/templates/benchmark/benchmark.md.template`.
+- `install.md` — reproducibility recipe (host prereqs, build, compose up, category-specific smoke run). Template: `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/install.md.template`.
+- `history.md` — one-shot record of this run: probe flags with evidence, classifier main criterion + aux score, generated files table, smoke-tier results + last-5 stdout captures, capability probes, final report. Template: `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/history.md.template`.
+- `benchmark.md` — static benchmark guide: short "About" paragraph, complete task inventory table, action/obs/reward summary, and a numbered "How to use" walk-through. Generated for **both IL and RL**. Template: `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/benchmark.md.template`.
 
-All three files are **English-only by contract** and **regenerated on every re-run** (overwritten, not appended). Never render under `docker/`, never merge into fewer files. Full placeholder schema + rationalization + failure handling: `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/receipt-generation.md`.
+All three files are **English-only by contract** and **regenerated on every re-run** (overwritten, not appended). Never render under `docker/`, never merge into fewer files. Full placeholder schema + rationalization + failure handling: `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/receipt-generation.md`.
 
 Mandatory header convention for every Python file this subagent generates: the module docstring MUST contain a `Purpose` section (1–3 sentences) and an `Example` section with a copy-pasteable command.
 
@@ -348,7 +348,7 @@ Generic placeholders inherited from `env-generator`; benchmark-specific ones bel
 
 ## Case Studies
 
-Six worked references (annotated diffs + validated smoke snippets): `${CLAUDE_PLUGIN_ROOT}/shared/references/benchmark/case-studies.md`.
+Six worked references (annotated diffs + validated smoke snippets): `${CLAUDE_PLUGIN_ROOT}/references/benchmark-generator/case-studies.md`.
 
 - **LIBERO** (`Category: IL`) — uv + MuJoCo + `config.yaml` init + dataset prompt
 - **robocasa** (`Category: IL`) — uv + MuJoCo + `robosuite@v1.5.2` + kitchen assets + `macros_private`

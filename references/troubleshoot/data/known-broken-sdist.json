@@ -1,0 +1,26 @@
+[
+  {
+    "package_spec": "gym==0.21.x",
+    "symptom": "wheel.vendored.packaging._tokenizer.ParserSyntaxError on extras_require trailing dot ('opencv-python>=3.')",
+    "prelude": [
+      "uv pip install \"pip==23.3.1\" \"setuptools==59.8.0\" \"wheel==0.37.1\"",
+      "python -m pip install \"gym==0.21.0\" --no-deps"
+    ]
+  },
+  {
+    "package_spec": "mujoco-py==2.1.x",
+    "symptom": "RuntimeError: MUJOCO_PATH environment variable is not set during sdist build",
+    "prelude": [
+      "uv pip install \"mujoco>=2.3,<3\"",
+      "echo 'mujoco-py is legacy; prefer modern mujoco wheel'"
+    ]
+  },
+  {
+    "package_spec": "isaacgym==1.0rc4",
+    "symptom": "Closed-source tarball; sdist not on PyPI; must sibling-mount /opt/isaacgym",
+    "prelude": [
+      "test -f /opt/isaacgym/python/setup.py || (echo 'IsaacGym not mounted'; exit 1)",
+      "uv pip install -e /opt/isaacgym/python"
+    ]
+  }
+]

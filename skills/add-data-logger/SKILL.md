@@ -54,20 +54,20 @@ For Q2, build the `--features` arg as `scalar` plus any of `image`, `text` selec
 ### Step 2 — Render the file
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/render_data_logger.py" \
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/add-data-logger/scripts/render_data_logger.py" \
     --backend  <backend> \
     --features <features> \
     --output   <abs_path>
 ```
 
-The render script applies mustache substitution to `shared/templates/logger/data_logger.py.template`, strips out blocks for unselected features, and writes the result. It also prints the `pip install` line for the dependencies the user needs.
+The render script applies mustache substitution to `skills/add-data-logger/templates/data_logger.py.template`, strips out blocks for unselected features, and writes the result. It also prints the `pip install` line for the dependencies the user needs.
 
 ### Step 2.5 — Verify the rendered file (mandatory)
 
 Immediately after Step 2, smoke-test the generated file under mocked backends to catch any template / mustache regression before handing control back to the user:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/shared/scripts/verify_data_logger.py" --path <abs_path>
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/add-data-logger/scripts/verify_data_logger.py" --path <abs_path>
 ```
 
 This script:

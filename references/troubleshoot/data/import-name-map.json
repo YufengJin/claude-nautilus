@@ -1,0 +1,15 @@
+{
+  "mujoco-mjx": "mujoco.mjx",
+  "mujoco-warp": "mujoco_warp",
+  "opencv-python": "cv2",
+  "opencv-python-headless": "cv2",
+  "pillow": "PIL",
+  "scikit-learn": "sklearn",
+  "scikit-image": "skimage",
+  "pyyaml": "yaml",
+  "beautifulsoup4": "bs4",
+  "dm-control": "dm_control",
+  "orbax-checkpoint": "orbax.checkpoint",
+  "torch-geometric": "torch_geometric",
+  "stable-baselines3": "stable_baselines3"
+}

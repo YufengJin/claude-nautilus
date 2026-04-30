@@ -1,0 +1,155 @@
+# =========================================================
+# {{PROJECT_NAME}} Dockerfile (uv-based, GPU-ready)
+# Generated from benchmark-generator skill.
+# =========================================================
+FROM {{BASE_IMAGE}}
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+ENV UV_LINK_MODE=copy
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python
+ENV VIRTUAL_ENV=/opt/venv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+ENV PATH=/opt/venv/bin:/root/.local/bin:$PATH
+{{#NEEDS_VULKAN}}
+ENV NVIDIA_DRIVER_CAPABILITIES=all
+{{/NEEDS_VULKAN}}
+{{#CUDA_EXT_BUILD}}
+ENV CUDA_HOME=/usr/local/cuda
+# docker build has no GPU; cpp_extension needs explicit arch list or compilation fails with "arch_list is empty".
+ENV TORCH_CUDA_ARCH_LIST="{{TORCH_CUDA_ARCH_LIST}}"
+{{/CUDA_EXT_BUILD}}
+
+# ---------------------------------------------------------
+# System dependencies
+# ---------------------------------------------------------
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    bzip2 \
+    ca-certificates \
+    git \
+    build-essential \
+    lsof \
+    psmisc \
+    tmux \
+    vim \
+    x11-apps \
+    ffmpeg \
+    libgl1 \
+    libglib2.0-0 \
+    libx11-6 \
+    libxext6 \
+    libxrender1 \
+    libsm6 \
+    libegl1 \
+    libosmesa6 \
+{{#NEEDS_VULKAN}}
+    libvulkan1 \
+    vulkan-tools \
+    libjpeg-dev \
+    libpng-dev \
+    xvfb \
+    libxrandr2 \
+    libxcursor1 \
+    libxdamage1 \
+    libxi6 \
+    libxtst6 \
+{{/NEEDS_VULKAN}}
+{{#CUDA_EXT_BUILD}}
+    cmake \
+    ninja-build \
+    git-lfs \
+    unzip \
+{{/CUDA_EXT_BUILD}}
+ && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------
+# Install uv (static binary from official image)
+# ---------------------------------------------------------
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+# ---------------------------------------------------------
+# Create Python venv managed by uv
+# ---------------------------------------------------------
+RUN uv venv /opt/venv --python {{PYTHON_VERSION}}
+
+# ---------------------------------------------------------
+# Pre-install project dependencies (cached unless lock changes)
+# ---------------------------------------------------------
+WORKDIR /workspace
+{{#IS_ISAACGYM}}
+# IsaacGym benchmarks commonly have setup.py + requirements.txt but no uv.lock.
+# Install requirements explicitly; editable install of the benchmark and of
+# isaacgym itself happens at container start via entrypoint.sh.
+COPY requirements.txt ./
+RUN uv pip install -r requirements.txt \
+ && uv pip install "numpy==1.23.0"
+# numpy pin rationale: requirements.txt may omit numpy (uv will resolve to 1.24+),
+# but setup.py of benchmarks like DexterousHands require numpy==1.23.0.
+# Pinning here avoids an entrypoint-time downgrade that burns a cache layer.
+{{/IS_ISAACGYM}}
+{{^IS_ISAACGYM}}
+{{#NO_UV_LOCK}}
+COPY requirements.txt ./
+RUN uv pip install -r requirements.txt
+{{/NO_UV_LOCK}}
+{{^NO_UV_LOCK}}
+COPY pyproject.toml uv.lock ./
+{{#CUDA_EXT_BUILD}}
+RUN git lfs install \
+ && uv sync --frozen --no-install-project
+{{/CUDA_EXT_BUILD}}
+{{^CUDA_EXT_BUILD}}
+RUN uv sync --frozen --no-install-project
+{{/CUDA_EXT_BUILD}}
+{{/NO_UV_LOCK}}
+{{/IS_ISAACGYM}}
+
+# ---------------------------------------------------------
+# Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
+# ---------------------------------------------------------
+RUN uv pip install wandb tensorboard tensorboardX hydra-core omegaconf
+
+{{#THIRD_PARTY_SIM}}
+# ---------------------------------------------------------
+# Third-party simulator (pinned)
+# ---------------------------------------------------------
+RUN mkdir -p /opt/third_party \
+ && git clone {{SIM_REPO}} /opt/third_party/{{SIM_NAME}} \
+ && cd /opt/third_party/{{SIM_NAME}} \
+ && git checkout {{SIM_COMMIT}} \
+ && uv pip install -e .
+
+{{/THIRD_PARTY_SIM}}
+{{#NEEDS_SB3}}
+# ---------------------------------------------------------
+# Stable-Baselines3 (RL benchmark without in-tree baselines)
+# ---------------------------------------------------------
+RUN uv pip install "stable-baselines3[extra]"
+
+{{/NEEDS_SB3}}
+{{#IS_IL}}
+# ---------------------------------------------------------
+# Policy WebSocket library (shared by run_demo.py, run_eval.py,
+# and tests/test_random_policy_server.py)
+# ---------------------------------------------------------
+RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
+
+{{/IS_IL}}
+{{#NEEDS_VULKAN}}
+# ---------------------------------------------------------
+# Vulkan ICD config (required for GPU rendering in container)
+# https://github.com/haosulab/ManiSkill/issues/9
+# ---------------------------------------------------------
+COPY docker/nvidia_icd.json /usr/share/vulkan/icd.d/nvidia_icd.json
+COPY docker/nvidia_layers.json /etc/vulkan/implicit_layer.d/nvidia_layers.json
+
+{{/NEEDS_VULKAN}}
+# ---------------------------------------------------------
+# Entrypoint ({{PROJECT_NAME}} is installed editable at container start from the mounted workspace)
+# ---------------------------------------------------------
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["bash"]

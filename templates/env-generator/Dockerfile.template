@@ -1,0 +1,107 @@
+# =============================================================================
+# {{PROJECT_NAME}} Docker image (uv-managed Python environment)
+# Build from repo root:  docker build -f docker/Dockerfile .
+# =============================================================================
+
+FROM {{BASE_IMAGE}}
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV LC_ALL=C.UTF-8
+ENV LANG=C.UTF-8
+
+# -----------------------------------------------------------------------------
+# 1. System dependencies
+# -----------------------------------------------------------------------------
+RUN apt-get update && apt-get install -y \
+    curl wget tar procps bzip2 ca-certificates git build-essential cmake unzip tmux \
+    ffmpeg libgl1-mesa-glx libglib2.0-0 \
+    {{EXTRA_APT_PACKAGES}} \
+    && rm -rf /var/lib/apt/lists/*
+
+# {{CONDITIONAL_RENDERING_LIBS}}
+# Uncomment if project needs MuJoCo / robosuite / EGL rendering:
+# RUN apt-get update && apt-get install -y --no-install-recommends \
+#     libx11-6 libxext6 libxrender1 libsm6 libegl1 libosmesa6 \
+#     && rm -rf /var/lib/apt/lists/*
+
+# -----------------------------------------------------------------------------
+# 2. uv (fast Python package manager)
+# -----------------------------------------------------------------------------
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:$PATH"
+# Alternative (faster, always latest):
+# COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+# -----------------------------------------------------------------------------
+# 3. Python venv via uv
+# -----------------------------------------------------------------------------
+RUN uv venv --python {{PYTHON_VERSION}} /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+ENV VIRTUAL_ENV="/opt/venv"
+
+# -----------------------------------------------------------------------------
+# 4. Non-Python / make-based third-party dependencies → /opt
+# -----------------------------------------------------------------------------
+# {{THIRD_PARTY_DEPS}}
+# Example:
+# WORKDIR /opt/third_party
+# RUN git clone https://github.com/<org>/<repo>.git && \
+#     cd <repo> && git checkout <commit> && \
+#     mkdir build && cd build && cmake .. && make -j$(nproc) && make install
+#
+# If the dep has Python bindings:
+# RUN uv pip install -e /opt/third_party/<repo>
+
+# -----------------------------------------------------------------------------
+# 5. Locked runtime dependencies via uv sync
+#
+# NOTE: Every `uv sync` / `uv pip install` line below carries
+#     --index-strategy unsafe-best-match
+#
+# uv defaults to a "first-index-wins" strategy: once any extra index (e.g. the
+# PyTorch CUDA wheel index, https://download.pytorch.org/whl/cuXXX) mentions
+# a package name, uv treats that index as the SOLE source for that package
+# and refuses to consult PyPI for a better version. This breaks common pins
+# like `packaging==23.0` because the PyTorch index ships partial mirrors of
+# pure-PyPI packages at different versions.
+#
+# `unsafe-best-match` tells uv to consider all indexes and pick the best
+# version match, which is what users intuitively expect. The flag is harmless
+# when no extra-index is configured — leave it on to defeat the failure mode
+# preemptively. See: https://docs.astral.sh/uv/concepts/indexes/
+# -----------------------------------------------------------------------------
+# --- Option A: uv.lock exists (preferred) ---
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+# If workspace members exist, copy their pyproject.toml too:
+# COPY packages/<pkg>/pyproject.toml packages/<pkg>/
+RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match
+
+# --- Option B: requirements.txt only ---
+# COPY requirements.txt /tmp/requirements.txt
+# RUN uv pip install -r /tmp/requirements.txt --index-strategy unsafe-best-match
+
+# --- Option C: pyproject.toml without lock (less reproducible) ---
+# COPY pyproject.toml ./
+# RUN uv pip install --no-deps -r pyproject.toml --index-strategy unsafe-best-match
+
+# {{EXTRA_PIP_INSTALLS}}
+# Example: flash-attn needs special handling
+# RUN uv pip install packaging ninja --index-strategy unsafe-best-match
+# RUN uv pip install "flash-attn==2.5.5" --no-build-isolation --index-strategy unsafe-best-match
+
+# -----------------------------------------------------------------------------
+# 6. Extension point for sub-skills (benchmark / policy / robot env-generator)
+# -----------------------------------------------------------------------------
+# Sub-skills insert RUN lines ABOVE this marker via their extend_base.py script.
+# Do NOT remove the marker line — it is how downstream tooling locates the insertion point.
+# <<<EXTENSION_INSERT_ABOVE>>>
+
+# -----------------------------------------------------------------------------
+# 7. Workspace (project source mounted at runtime, not copied)
+# -----------------------------------------------------------------------------
+WORKDIR /workspace/{{PROJECT_NAME}}
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["/bin/bash"]
