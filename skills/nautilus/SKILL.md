@@ -36,7 +36,7 @@ The user wants a tour of everything this plugin offers. **Print the static block
 
 ## Subagents (heavy, multi-step work)
 
-Invoke via `Skill('<agent-name>')`. Main thread orchestrates — subagents do not nest-dispatch.
+Invoke via the `Task` tool with `subagent_type='<agent-name>'`. Main thread orchestrates — subagents do not nest-dispatch.
 
 | Agent | Purpose |
 |---|---|
