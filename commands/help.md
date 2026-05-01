@@ -81,8 +81,7 @@ The MCP server has **no write API**. Registry mutation goes through `scripts/reg
 - `README.md` — architecture, layout, prerequisites, contribution flow.
 - `CLAUDE.md` — 6-layer mental model + "where things live".
 - `agents/<name>.md` — each subagent's contract, phase breakdown, exit-code semantics.
-- `references/{benchmark,policy}-generator/` — decision matrices and smoke-test contracts.
-- `references/troubleshoot/` — TS-001 ~ TS-030 lazy-loaded fix recipes.
+- `references/{env,benchmark,policy}-generator/` — decision matrices, smoke contracts, install-plan schema, decision protocol.
 - `mcp/nautilus/data/{benchmarks,policies}.yaml` — the live registry (read via MCP, never `cat` directly).
 
 <!-- END STATIC -->

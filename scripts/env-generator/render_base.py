@@ -108,12 +108,12 @@ class Probe:
     # consumers (probe.json readers); new code should read `quirks` instead.
     has_flash_attn: bool = False
     needs_render_libs: bool = False
-    needs_setuptools_pin: bool = False  # TS-008
+    needs_setuptools_pin: bool = False  # sapien/mujoco-py/robosuite need setuptools<81
     # Authoritative list of repo "quirks" that require renderer / install-plan
     # extractor to inject specific install steps. Possible values:
     #   has_flash_attn         — needs --no-build-isolation + devel base
     #   needs_render_libs      — MuJoCo/robosuite needs libegl/libosmesa
-    #   needs_setuptools_pin   — TS-008 sapien/mujoco-py/robosuite/rl-games/isaacgym
+    #   needs_setuptools_pin   — sapien/mujoco-py/robosuite/rl-games/isaacgym (pkg_resources users)
     #   needs_devel_base       — derived (cuda_variant == "devel")
     quirks: list = None  # populated by probe_repo to list[str]
     torch_cuda_detected: bool = False
@@ -268,7 +268,7 @@ def probe_repo(repo: Path) -> Probe:
         p.needs_render_libs = True
         p.quirks.append("needs_render_libs")
 
-    # TS-008: pkg_resources users break with setuptools>=81
+    # pkg_resources users break with setuptools>=81 (sapien/mujoco-py/robosuite/rl-games/isaacgym)
     if re.search(r"\bsapien\b|mujoco.?py|robosuite|rl.?games|isaacgym", dep_text, re.IGNORECASE):
         p.needs_setuptools_pin = True
         p.quirks.append("needs_setuptools_pin")
@@ -452,14 +452,14 @@ def _legacy_install_block(p: Probe) -> str:
     """Emit the install block using only structured probe (no install_plan).
 
     Equivalent to the pre-refactor Option A (uv.lock present) / Option C (no lock)
-    heuristic. Honors `needs_setuptools_pin` quirk (TS-008).
+    heuristic. Honors `needs_setuptools_pin` quirk.
     """
     lines: list[str] = []
     quirks = set(p.quirks or [])
 
     if "needs_setuptools_pin" in quirks:
         lines.append(
-            '# TS-008: pin setuptools<81 — sapien/robosuite/etc import pkg_resources '
+            '# pin setuptools<81 — sapien/robosuite/etc import pkg_resources '
             'which setuptools>=81 removed.'
         )
         lines.append(
@@ -706,7 +706,7 @@ COPY pyproject.toml ./
 RUN uv pip install . --index-strategy unsafe-best-match"""
 
 _SETUPTOOLS_PIN_LINE = (
-    "# TS-008: pin setuptools<81 — sapien/robosuite/etc import pkg_resources "
+    "# pin setuptools<81 — sapien/robosuite/etc import pkg_resources "
     "which setuptools>=81 removed.\n"
     "RUN uv pip install \"setuptools>=62.3,<81\" --index-strategy unsafe-best-match\n"
 )

@@ -26,17 +26,9 @@ You **never write a training loop from scratch**. You wire the user's `model + d
 
 ---
 
-## Pre-fix consultation (always before deriving any fix)
+## On failure
 
-Whenever a phase below errors, hangs, or otherwise misbehaves, **before deriving a fix from first principles**, query the troubleshoot library:
-
-```bash
-python "${CLAUDE_PLUGIN_ROOT}/scripts/troubleshoot/lookup.py" "<error excerpt or symptom keyword>" --show-fix
-```
-
-The library at `references/troubleshoot/TS-*.md` already contains 30+ recipes for recurring failure modes (CUDA driver mismatch, lerobot/diffusers re-resolving torch+numpy, init-time `input()` hangs, lowercase image tag, mujoco unpinned sdist, …). Each file has a structured `## Fix` section.
-
-If a TS-NNN matches: read it and apply the recipe verbatim. If `lookup.py` reports `no match`: derive a fix and **append a new `references/troubleshoot/TS-NNN-<slug>.md`** + update `INDEX.md` so the next agent doesn't re-derive it.
+When a phase errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (training script, config files, run logs). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Do not pattern-match against a recipe library — read the symptom and reason from context.
 
 ## Phase 0 — Pre-checks (always)
 

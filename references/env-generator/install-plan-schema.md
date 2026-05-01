@@ -60,7 +60,7 @@ Convenience wrapper. Equivalent to two `installation_steps`: a `git_clone` follo
 
 | Quirk | Auto-injected step (if README silent) |
 |-------|---------------------------------------|
-| `needs_setuptools_pin` | `uv_pip_install --no-deps "setuptools>=62.3,<81"` *before* any other install (TS-008) |
+| `needs_setuptools_pin` | `uv_pip_install --no-deps "setuptools>=62.3,<81"` *before* any other install |
 | `has_flash_attn` | `uv_pip_install --no-build-isolation flash-attn==<version-from-deps>` |
 | `needs_render_libs` | `apt_install libegl1 libosmesa6 libgl1 libglib2.0-0` |
 | `needs_devel_base` | (handled at base-image layer; no install step) |

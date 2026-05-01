@@ -103,7 +103,6 @@ references/
   policy-generator/      policy-server-contract, websocket-protocol,
                          obs-action-mapping-guide, recon-spec, mismatch-rules
   model-finetune/        pitfalls, distillation, api_mapping, tests-readme
-  troubleshoot/          TS-001 ~ TS-030 (29 fix recipes) + INDEX.md + data/*.json
 
 mcp/nautilus/data/       benchmarks.yaml, policies.yaml  (live registry)
 mcp/nautilus/specs/      benchmarks/<name>.json, policies/<name>.json

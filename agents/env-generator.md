@@ -67,15 +67,9 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
 - Incremental updates to an existing `docker/`
 - Production multi-stage images (templates are dev-focused)
 
-## Pre-fix consultation (always before deriving any fix)
+## On failure
 
-Whenever a step below errors, hangs, or otherwise misbehaves, **before deriving a fix from first principles**, query the troubleshoot library:
-
-```bash
-python "${CLAUDE_PLUGIN_ROOT}/scripts/troubleshoot/lookup.py" "<error excerpt or symptom keyword>" --show-fix
-```
-
-The library at `references/troubleshoot/TS-*.md` contains 30+ recipes. Each TS file has a structured `## Fix` section. If a TS-NNN matches: read it and apply the recipe verbatim. If `lookup.py` reports `no match`: derive a fix from scratch, then **append a new `references/troubleshoot/TS-NNN-<slug>.md`** + update `INDEX.md` so the next agent doesn't re-derive it.
+When a step errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (Dockerfile, `install_plan.json`, `entrypoint.sh`, source files). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Do not pattern-match against a recipe library — read the symptom and reason from context.
 
 ## References to load on demand
 
@@ -127,7 +121,7 @@ The `quirks` list (authoritative source for all "this repo needs fix X" decision
 |-------|---------|
 | `has_flash_attn` | dep files mention `flash-attn` |
 | `needs_render_libs` | mujoco / robosuite / gymnasium / panda3d in deps |
-| `needs_setuptools_pin` | TS-008: sapien / mujoco-py / robosuite / rl-games / isaacgym (pkg_resources users) |
+| `needs_setuptools_pin` | sapien / mujoco-py / robosuite / rl-games / isaacgym (pkg_resources users; need setuptools<81) |
 | `needs_devel_base` | flash-attn / apex / mamba-ssm requires CUDA `devel` variant |
 
 Manual probe (skip the script):
@@ -207,21 +201,15 @@ Emits a JSON object whose `smoke` field has the shape returned in this subagent'
 
 For any tier whose verdict is `fail` or `partial`:
 
-1. **TS lookup first** (do not derive a fix from scratch):
-   ```bash
-   python "${CLAUDE_PLUGIN_ROOT}/scripts/troubleshoot/lookup.py" "<failure excerpt>" --show-fix
-   ```
-   Use the most specific symptom string available — for tier 2 failures, the `imports_failed[].error` string from the JSON; for build, the last few lines of `build_log_tail`.
+1. **Diagnose from context**: read the failure excerpt from the JSON (`build_log_tail`, `tier1_basic_env.error`, `tier2.imports_failed[].error`), inspect the relevant file (Dockerfile / `install_plan.json` / `entrypoint.sh` / the failing source). Form a focused hypothesis from the actual symptom.
 
-2. **If a TS-NNN matches**: apply the recipe (edit Dockerfile / install_plan.json / entrypoint as the recipe says), re-run the failed tier once via:
+2. **Apply a fix and retry the failed tier once**:
    ```bash
    python "${CLAUDE_PLUGIN_ROOT}/scripts/env-generator/smoke_test.py" <repo>           # tier 1+2 only, container already up
    # or with --build if Dockerfile changed
    ```
 
-3. **If `lookup.py` reports `no match`**: derive a fix, then **append a new `references/troubleshoot/TS-NNN-<slug>.md`** + update INDEX so the next agent doesn't re-derive it.
-
-4. **Retry budget: ONE per tier**. If the second run still fails, record the verdict and move on — don't loop. Subsequent tiers still run if the failed tier is non-blocking (tier 2 partial is non-blocking; tier 1 fail blocks tier 2).
+3. **Retry budget: ONE per tier**. If the second run still fails, record the verdict and move on — don't loop. Subsequent tiers still run if the failed tier is non-blocking (tier 2 partial is non-blocking; tier 1 fail blocks tier 2).
 
 The structured `smoke` object is the authoritative success record. Copy it verbatim into this subagent's output JSON; do not collapse it back to a single `base_smoke` string.
 

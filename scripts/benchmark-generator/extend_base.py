@@ -86,7 +86,7 @@ def extend_dockerfile(repo: Path, flags) -> None:
         # even when the NVIDIA one cannot negotiate (e.g. ABI mismatch
         # between Ubuntu 22.04 vulkan-loader 1.3.204 and host driver 570+).
         #
-        # libegl1 / libegl-mesa0 / libosmesa6 (TS-041): WITHOUT these EGL
+        # libegl1 / libegl-mesa0 / libosmesa6: WITHOUT these EGL
         # userspace libs, libGLX_nvidia.so.0's
         # vk_icdNegotiateLoaderICDInterfaceVersion(7) returns
         # VK_ERROR_INCOMPATIBLE_DRIVER (-3), so the NVIDIA ICD is silently
@@ -118,11 +118,11 @@ def extend_dockerfile(repo: Path, flags) -> None:
         # `policy_websocket` pulls msgpack as a transitive dep, and msgpack's
         # build matrix sometimes resolves to an older numpy (e.g. 1.26.x) that
         # downgrades the base image's numpy and breaks repos that pin
-        # `numpy==2.x` (robocasa hits this; see TS-034). Capture the existing
+        # `numpy==2.x` (robocasa hits this). Capture the existing
         # numpy version BEFORE the install, and reassert it AFTER.
         block.append(
             '# Capture base numpy version so we can restore it if msgpack\n'
-            '# transitively downgrades it (see TS-034).\n'
+            '# transitively downgrades it.\n'
             'RUN python -c "import numpy; print(numpy.__version__)" > /tmp/numpy.frozen 2>/dev/null || true\n'
             '# Policy WebSocket (run_demo, run_eval, test_random_policy_server)\n'
             f'RUN uv pip install {POLICY_WEBSOCKET_GIT_URL}\n'

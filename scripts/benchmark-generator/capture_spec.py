@@ -68,7 +68,7 @@ BENCHMARK_PROPRIO_REGEX = {
     # are TASK-specific in ManiSkill — they vary across PickCube / PushCube /
     # StackCube etc., so cross-task verify fails if we treat them as proprio.
     # Only `agent.*` (robot proprio) and `sensor_data.*` (cameras / depth /
-    # segmentation) are task-invariant. See TS-036.
+    # segmentation) are task-invariant.
     "maniskill": r"^(agent|sensor_data)\.",
     "lerobot":   r"^observation\.state",
     "robotwin":  r"^(robot\d*[_-]|proprioception\.)",
@@ -267,7 +267,6 @@ else:
 #   1. legacy robosuite: env.robots[0].controller.<name|control_type|input_type>
 #   2. robosuite >= 1.5: env.robots[0].composite_controller.part_controllers (dict)
 #   3. ManiSkill 3.x:    env.agent.controller.controllers (dict of part → controller)
-# See TS-037.
 controller = "<UNKNOWN>"
 components_from_composite = None
 # Stable iteration order — known parts first, unknown last. Covers robosuite

@@ -176,8 +176,7 @@ nautilus/
 ├── references/                               ← L5 read-only knowledge: agent decision aids
 │   ├── benchmark-generator/                    il-vs-rl-guide, decision-matrix, smoke-test-contract
 │   ├── policy-generator/                       policy-server-contract, websocket-protocol, mismatch-rules
-│   ├── model-finetune/                         pitfalls, distillation, api_mapping
-│   └── troubleshoot/                           TS-001..TS-030 (29 fix recipes) + INDEX.md + data/
+│   └── model-finetune/                         pitfalls, distillation, api_mapping
 │
 ├── hooks/
 │   ├── hooks.json

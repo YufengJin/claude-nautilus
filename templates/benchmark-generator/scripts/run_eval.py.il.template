@@ -51,7 +51,7 @@ from typing import Optional
 # `<repo>/<pkg>/<pkg>/...` where the editable install puts the inner pkg on
 # the path but `python /workspace/<repo>/scripts/run_eval.py` sets sys.path[0]
 # to the scripts dir, missing the repo root. Inserting <repo>/ ensures
-# `import <pkg>` works regardless of how the script is launched. See TS-038.
+# `import <pkg>` works regardless of how the script is launched.
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
