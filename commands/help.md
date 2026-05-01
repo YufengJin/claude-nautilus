@@ -60,10 +60,10 @@ Server: `mcp/nautilus/server.py`. Exposed under the `mcp__plugin_nautilus_nautil
 | Tool | Returns |
 |---|---|
 | `list_benchmarks(status?, category?)` | `{count, benchmarks, formatted_table}`. Default `status="verified"`; pass `null` for all. |
-| `lookup_benchmark(name)` | `{found, benchmark?}`. |
+| `lookup_benchmark(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, benchmark?, match_type?}`. |
 | `get_benchmark_spec(name)` | obs / action layout JSON (consumed by `policy-generator` and `/nautilus:check`). |
 | `list_policies(status?, compatible_benchmark?)` | `{count, policies, formatted_table}`. |
-| `lookup_policy(name_or_url)` | by name **or** github URL. |
+| `lookup_policy(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, policy?, match_type?}`. |
 | `get_policy_spec(name)` | released-checkpoint info + expected obs / action layout. |
 
 The MCP server has **no write API**. Registry mutation goes through `scripts/registry/registry_submit.py` and `registry_verify.py`, which produce yaml diffs reviewed in git.

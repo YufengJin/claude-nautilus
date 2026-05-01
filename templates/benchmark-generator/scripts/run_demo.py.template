@@ -17,10 +17,10 @@ after the fact without reaching for a full eval pipeline.
 Example
 -------
     # Terminal A — start the companion random-policy server
-    python tests/test_random_policy_server.py --port 8000
+    python tests/test_random_policy_server.py --port 8765
 
     # Terminal B — run a single episode against it
-    python scripts/run_demo.py --policy_server_addr localhost:8000 \\
+    python scripts/run_demo.py --policy_server_addr localhost:8765 \\
         --{{TASK_FLAG}} {{TASK_EXAMPLE}} --n-steps 20
 
     # Inspect the per-run directory afterwards

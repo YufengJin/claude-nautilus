@@ -18,6 +18,8 @@ RUN apt-get update && apt-get install -y \
     {{EXTRA_APT_PACKAGES}} \
     && rm -rf /var/lib/apt/lists/*
 
+{{VULKAN_BLOCK}}
+
 # {{CONDITIONAL_RENDERING_LIBS}}
 # Uncomment if project needs MuJoCo / robosuite / EGL rendering:
 # RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -38,6 +40,8 @@ ENV PATH="/root/.local/bin:$PATH"
 RUN uv venv --python {{PYTHON_VERSION}} /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 ENV VIRTUAL_ENV="/opt/venv"
+
+{{TORCH_CUDA_ARCH_BLOCK}}
 
 # -----------------------------------------------------------------------------
 # 4. Non-Python / make-based third-party dependencies → /opt

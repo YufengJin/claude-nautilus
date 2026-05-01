@@ -1,6 +1,7 @@
 ---
 name: model-finetune
-description: Write a finetune training script (LoRA / freeze-backbone / full) for an existing PyTorch or JAX/Flax NNX repo. Dispatch when the user asks "add finetune code to this repo", "write a LoRA training script for X on dataset Y", "set up DDP/FSDP training", or any task that needs picking optimizer + LR schedule + distributed strategy + checkpoint format together. Covers ResNet, Transformers, VLAs, anything trainable. Templates live at templates/model-finetune/{pytorch,jax}/. Pre-checks: confirm dataset + finetune mode (full / freeze / lora) + framework (PyTorch / JAX) with the user before writing files.
+description: |
+  Write a finetune training script (LoRA / freeze-backbone / full) for an existing PyTorch or JAX/Flax NNX repo. Dispatch when the user asks "add finetune code to this repo", "write a LoRA training script for X on dataset Y", "set up DDP/FSDP training", or any task that needs picking optimizer + LR schedule + distributed strategy + checkpoint format together. Covers ResNet, Transformers, VLAs, anything trainable. Templates live at templates/model-finetune/{pytorch,jax}/. Pre-checks - confirm dataset + finetune mode (full / freeze / lora) + framework (PyTorch / JAX) with the user before writing files.
 tools: Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion
 model: sonnet
 ---

@@ -158,8 +158,8 @@ nautilus/
 │   └── model-finetune.md
 │
 ├── scripts/                                  ← L4 deterministic CLIs, per-owner subdirs
-│   ├── env-generator/                          render_base.py
-│   ├── benchmark-generator/                    extend_base.py, capture_spec.py
+│   ├── env-generator/                          render_base.py, smoke_test.py
+│   ├── benchmark-generator/                    capture_spec.py
 │   ├── policy-generator/                       extract_inference, recon_policy, match_benchmarks,
 │   │                                           render_policy_server, extend_base_for_serve
 │   ├── registry/                               registry_submit.py, registry_verify.py
@@ -168,8 +168,9 @@ nautilus/
 │   └── common/                                 diff_policy_benchmark.py (policy-gen + /nautilus:check)
 │
 ├── templates/                                ← L5 read-only knowledge: rendered into target repos
-│   ├── env-generator/                          Dockerfile, compose, entrypoint, install/history
-│   ├── benchmark-generator/                    setup, archive-base, scripts, tests
+│   ├── env-generator/                          Dockerfile, compose, entrypoint, install/history,
+│   │                                           setup.sh.isaacgym, vulkan/ (NVIDIA ICD JSONs)
+│   ├── benchmark-generator/                    benchmark.md, history.md, scripts/, tests/
 │   ├── policy-generator/                       Dockerfile.serve, policy_server.py.template, install
 │   └── model-finetune/                         pytorch/, jax/  (LoRA / DDP / FSDP modules)
 │
@@ -208,10 +209,10 @@ Per-run workspace state (L6a / L6b) lives inside the **target** repo, not the pl
 | Tool | Purpose |
 |---|---|
 | `list_benchmarks` | Filter by status / category. Returns `{count, benchmarks, formatted_table}`. |
-| `lookup_benchmark` | By name. |
+| `lookup_benchmark` | By name or github URL (fork-tolerant fuzzy match). |
 | `get_benchmark_spec` | obs / action layout. Consumed by `policy-generator` Phase 2 / 4. |
 | `list_policies` | Filter by status / `compatible_benchmark`. |
-| `lookup_policy` | By name OR github URL. |
+| `lookup_policy` | By name or github URL (fork-tolerant fuzzy match). |
 | `get_policy_spec` | Released checkpoints + expected obs + action_output. |
 
 The server is **read-only at runtime** — agents and Claude have no MCP write API. Registry entries are added via local CLI scripts that produce yaml diffs reviewed and committed in git (see below).

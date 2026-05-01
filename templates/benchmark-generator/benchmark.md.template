@@ -63,7 +63,7 @@ Any identifier from the task table above is a valid value for `--{{TASK_FLAG}}`.
 For a smoke test, use the companion random-policy server (ships with the image):
 
 ```bash
-python tests/test_random_policy_server.py --port 8000
+python tests/test_random_policy_server.py --port 8765
 ```
 
 For real evaluation, replace it with any server that speaks the `policy_websocket` protocol and advertises `action_dim={{ACTION_DIM}}` in its metadata handshake — the client's guard in `scripts/run_eval.py` enforces the match.
@@ -71,7 +71,7 @@ For real evaluation, replace it with any server that speaks the `policy_websocke
 ### 4. Run a single-episode demo
 
 ```bash
-python scripts/run_demo.py --policy_server_addr localhost:8000 \
+python scripts/run_demo.py --policy_server_addr localhost:8765 \
     --{{TASK_FLAG}} {{TASK_EXAMPLE}} --n-steps 20
 ```
 
@@ -80,7 +80,7 @@ This is the "show me one rollout" entry point — per-step reward log, no aggreg
 ### 5. Run multi-episode eval
 
 ```bash
-python scripts/run_eval.py --policy_server_addr localhost:8000 \
+python scripts/run_eval.py --policy_server_addr localhost:8765 \
     --{{TASK_FLAG}} {{TASK_EXAMPLE}} --n-episodes 10 --max-steps 200
 ```
 

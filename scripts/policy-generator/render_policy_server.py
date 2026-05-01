@@ -39,13 +39,17 @@ from typing import Any, Dict, List, Tuple
 
 
 SKILL_DIR = Path(__file__).resolve().parent.parent.parent
-TEMPLATE_PATH = SKILL_DIR / "templates" / "policy-generator" / "policy_server.py.template"
+TEMPLATE_DIR = SKILL_DIR / "templates" / "policy-generator"
+TEMPLATE_PATH = TEMPLATE_DIR / "policy_server.py.template"
+NAIVE_TEMPLATE_PATH = TEMPLATE_DIR / "policy_server_naive.py.template"
 if not TEMPLATE_PATH.is_file():
     raise SystemExit(
         f"render_policy_server.py: TEMPLATE_PATH not found: {TEMPLATE_PATH}\n"
         f"  Expected layout: <claude-nautilus>/templates/policy-generator/policy_server.py.template"
     )
 DEFAULT_BENCH_REGISTRY = SKILL_DIR / "mcp" / "nautilus" / "specs" / "benchmarks"
+DEFAULT_NAIVE_OUTPUT = Path("scripts/policy_server_naive.py")
+DEFAULT_OUTPUT = Path("scripts/policy_server.py")
 
 
 # ---------------------------------------------------------------------------
@@ -307,8 +311,126 @@ def _gen_inference_blocks(model_spec: Dict[str, Any]) -> Tuple[str, str]:
 # Top-level render
 # ---------------------------------------------------------------------------
 
+def render_naive(model_spec_path: Path, repo: Path, output_rel: Path) -> Path:
+    """Render scripts/policy_server_naive.py — no benchmark adapters.
+
+    The model spec is the only input. ``compatible_benchmarks`` is ignored
+    (may be absent or empty). Per-benchmark prepare/postprocess blocks and
+    POSTPROCESS_DISPATCH are not emitted.
+    """
+    if not NAIVE_TEMPLATE_PATH.is_file():
+        raise SystemExit(
+            f"render_policy_server.py: naive template missing: {NAIVE_TEMPLATE_PATH}"
+        )
+    model_spec = _load_json(model_spec_path)
+    if model_spec_path.name.endswith(".draft.json"):
+        raise RuntimeError(
+            f"refusing to render from draft spec {model_spec_path.name}; "
+            "rename to <model>.json after agent confirmation."
+        )
+
+    init_block, call_block = _gen_inference_blocks(model_spec)
+
+    action_output = model_spec["action_output"]
+    is_chunk = bool(action_output.get("is_chunk", False))
+    chunk_horizon = int(action_output.get("chunk_horizon", 1))
+    execute_default = int(action_output.get("execute_steps_default", chunk_horizon if is_chunk else 1))
+    action_dim = int(action_output["shape"][0])
+
+    expected_obs = model_spec.get("expected_obs", {}) or {}
+    # Native obs keys: every key the model expects, except text fields
+    # (text doesn't trip the handshake heuristic — empty string is valid).
+    native_keys = [
+        k for k, v in expected_obs.items()
+        if not (isinstance(v, dict) and v.get("kind") == "task_text")
+    ]
+    if not native_keys:
+        # No expected_obs declared — fall back to the literal keys present in
+        # the spec so the validator at least rejects empty payloads.
+        native_keys = list(expected_obs.keys())
+
+    native_keys_repr = ", ".join(repr(k) for k in native_keys) + (
+        "," if len(native_keys) == 1 else ""
+    )
+    native_keys_doc = (
+        ", ".join(f"`{k}`" for k in native_keys) if native_keys else "(none declared)"
+    )
+
+    template = NAIVE_TEMPLATE_PATH.read_text()
+    multi_line_subs = {
+        "INFERENCE_INIT_BLOCK": init_block,
+        "INFERENCE_CALL_BLOCK": call_block,
+    }
+    for k, v in multi_line_subs.items():
+        template = _indent_aware_sub(template, k, v)
+
+    subs: Dict[str, str] = {
+        "POLICY_SERVER_DOCSTRING_TITLE":
+            f"{model_spec['model_name']} naive policy server (model-native obs/action)",
+        "POLICY_NAME": model_spec["model_name"],
+        "INFERENCE_MODULE": model_spec["inference_entry"]["module"],
+        "INFERENCE_CALLABLE": model_spec["inference_entry"]["callable"],
+        "ACTION_SHAPE": str(action_output["shape"]),
+        "ACTION_CONTROLLER": str(action_output.get("controller", "<unspecified>")),
+        "ACTION_DIM": str(action_dim),
+        "IS_CHUNK_BOOL": "True" if is_chunk else "False",
+        "EXECUTE_STEPS_DEFAULT": str(execute_default),
+        "CHECKPOINT_DEFAULT":
+            (model_spec.get("captured_from", {}).get("checkpoint_default") or ""),
+        "MODEL_NATIVE_OBS_KEYS": native_keys_repr or "''",
+        "MODEL_NATIVE_OBS_KEYS_DOC": native_keys_doc,
+    }
+    rendered = template
+    for k, v in subs.items():
+        rendered = rendered.replace("{{" + k + "}}", str(v))
+
+    leftover = []
+    for line_no, line in enumerate(rendered.splitlines(), 1):
+        if "{{" in line and "}}" in line:
+            leftover.append((line_no, line))
+    if leftover:
+        msg = "Unresolved placeholders in naive render:\n" + "\n".join(
+            f"  L{n}: {l}" for n, l in leftover
+        )
+        raise RuntimeError(msg)
+
+    out_path = repo / output_rel
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(rendered)
+    print(f"✓ wrote {out_path} ({len(rendered)} bytes, naive)")
+    return out_path
+
+
+# Indent-aware multi-line substitution helper (shared by both render paths).
+def _indent_aware_sub(text: str, name: str, body: str) -> str:
+    token = "{{" + name + "}}"
+    out_lines: List[str] = []
+    for line in text.splitlines(keepends=False):
+        if line.strip() == token:
+            indent = line[: len(line) - len(line.lstrip())]
+            body_lines = body.splitlines() or [""]
+            for body_line in body_lines:
+                out_lines.append(indent + body_line if body_line else "")
+        else:
+            out_lines.append(line.replace(token, body))
+    return "\n".join(out_lines) + ("\n" if text.endswith("\n") else "")
+
+
 def render(model_spec_path: Path, repo: Path, output_rel: Path,
-           bench_registry: Path) -> Path:
+           bench_registry: Path,
+           single_benchmark: str | None = None,
+           benchmark_spec_file: Path | None = None) -> Path:
+    """Render scripts/policy_server.py with per-benchmark obs/action adapters.
+
+    Modes:
+      * Default: iterate over ``model_spec["compatible_benchmarks"]``, look up
+        each spec in ``bench_registry/<name>.json``.
+      * ``single_benchmark`` set: render adapter for ONLY that one benchmark.
+        Looks up the spec at ``benchmark_spec_file`` (if given) or falls back
+        to ``bench_registry/<single_benchmark>.json``. Used by /nautilus:eval
+        when the policy spec was produced by the naive policy-generator and
+        does not carry compatible_benchmarks.
+    """
     model_spec = _load_json(model_spec_path)
     if model_spec_path.name.endswith(".draft.json"):
         raise RuntimeError(
@@ -316,17 +438,35 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
             "rename to <model>.json after user confirmation."
         )
 
+    if single_benchmark is not None:
+        bench_targets = [(single_benchmark, benchmark_spec_file)]
+    else:
+        bench_targets = [
+            (n, bench_registry / f"{n}.json")
+            for n in model_spec.get("compatible_benchmarks", [])
+        ]
+        if not bench_targets:
+            raise RuntimeError(
+                "model spec has empty compatible_benchmarks and --single-benchmark "
+                "was not given; nothing to render. Use --naive for a benchmark-agnostic "
+                "server, or pass --single-benchmark <name> for cross-eval."
+            )
+
     bench_specs: List[Dict[str, Any]] = []
     per_bench_meta: List[Dict[str, Any]] = []
     block_sources: List[str] = []
     image_keys_all: List[str] = []
     required_all: List[str] = []
-    for bench_name in model_spec["compatible_benchmarks"]:
-        spec_path = bench_registry / f"{bench_name}.json"
+    for bench_name, spec_path in bench_targets:
+        spec_path = (
+            spec_path if spec_path is not None
+            else bench_registry / f"{bench_name}.json"
+        )
         if not spec_path.is_file():
             raise FileNotFoundError(
-                f"compatible benchmark {bench_name!r} has no registry entry at "
-                f"{spec_path}. Run benchmark-generator on that benchmark first."
+                f"benchmark {bench_name!r} spec not found at {spec_path}. "
+                "Run benchmark-generator on that benchmark first, or pass "
+                "--benchmark-spec-file pointing at <bench-repo>/.nautilus/benchmark-spec.json."
             )
         bspec = _load_json(spec_path)
         bench_specs.append(bspec)
@@ -360,21 +500,8 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
     template = TEMPLATE_PATH.read_text()
 
     # Indent-aware multi-line substitutions: the template has bare-token lines
-    # like `    {{NAME}}` indented to the target column; the renderer prepends
-    # that line's leading whitespace to every line of the supplied block.
-    def _indent_aware_sub(text: str, name: str, body: str) -> str:
-        token = "{{" + name + "}}"
-        out_lines: List[str] = []
-        for line in text.splitlines(keepends=False):
-            if line.strip() == token:
-                indent = line[: len(line) - len(line.lstrip())]
-                body_lines = body.splitlines() or [""]
-                for body_line in body_lines:
-                    out_lines.append(indent + body_line if body_line else "")
-            else:
-                out_lines.append(line.replace(token, body))
-        return "\n".join(out_lines) + ("\n" if text.endswith("\n") else "")
-
+    # like `    {{NAME}}` indented to the target column; ``_indent_aware_sub``
+    # (module level) prepends that leading whitespace to every body line.
     multi_line_subs = {
         "PER_BENCHMARK_PREPARE_BLOCKS": "\n\n\n".join(block_sources),
         "OBS_FORMAT_DETECTION": detection_block,
@@ -386,12 +513,16 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
     for k, v in multi_line_subs.items():
         template = _indent_aware_sub(template, k, v)
 
+    # In single-benchmark (cross-eval) mode the model spec may not carry
+    # compatible_benchmarks at all (naive policy-gen drops the field). Use the
+    # resolved bench list — same as what the renderer actually emitted.
+    bench_names_resolved = [name for name, _ in bench_targets]
     subs: Dict[str, str] = {
         "POLICY_SERVER_DOCSTRING_TITLE":
             f"{model_spec['model_name']} policy server (multi-benchmark, WebSocket)",
         "POLICY_NAME": model_spec["model_name"],
-        "COMPATIBLE_BENCHMARKS_CSV": ", ".join(model_spec["compatible_benchmarks"]),
-        "COMPATIBLE_BENCHMARKS_PYLIST": json.dumps(model_spec["compatible_benchmarks"]),
+        "COMPATIBLE_BENCHMARKS_CSV": ", ".join(bench_names_resolved),
+        "COMPATIBLE_BENCHMARKS_PYLIST": json.dumps(bench_names_resolved),
         "INFERENCE_MODULE": model_spec["inference_entry"]["module"],
         "INFERENCE_CALLABLE": model_spec["inference_entry"]["callable"],
         "ACTION_SHAPE": str(action_output["shape"]),
@@ -429,15 +560,40 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--model-spec", required=True, type=Path)
     p.add_argument("--repo", required=True, type=Path)
-    p.add_argument("--output", default=Path("scripts/policy_server.py"), type=Path,
-                   help="output path relative to --repo")
+    p.add_argument("--output", default=None, type=Path,
+                   help="output path relative to --repo (default: scripts/policy_server_naive.py "
+                        "in --naive mode, scripts/policy_server.py otherwise)")
     p.add_argument("--bench-registry", default=DEFAULT_BENCH_REGISTRY, type=Path)
+    p.add_argument("--naive", action="store_true",
+                   help="Render the benchmark-agnostic naive server (no per-benchmark "
+                        "adapters, no POSTPROCESS_DISPATCH). Reads the naive template "
+                        "instead of the multi-benchmark template; ignores --bench-registry.")
+    p.add_argument("--single-benchmark", default=None,
+                   help="Render adapter for only this one benchmark (cross-eval mode). "
+                        "Overrides model spec compatible_benchmarks. Default output filename "
+                        "becomes scripts/policy_server_<name>.py.")
+    p.add_argument("--benchmark-spec-file", default=None, type=Path,
+                   help="Explicit path to the benchmark spec JSON (e.g. "
+                        "<bench-repo>/.nautilus/benchmark-spec.json). Used with "
+                        "--single-benchmark to bypass the registry lookup. "
+                        "Falls back to <bench-registry>/<name>.json if omitted.")
     args = p.parse_args()
 
     if not args.repo.is_dir():
         print(f"ERROR: --repo {args.repo} not a directory", file=sys.stderr)
         return 1
-    render(args.model_spec, args.repo, args.output, args.bench_registry)
+
+    if args.naive:
+        out_rel = args.output or DEFAULT_NAIVE_OUTPUT
+        render_naive(args.model_spec, args.repo, out_rel)
+    elif args.single_benchmark:
+        out_rel = args.output or Path(f"scripts/policy_server_{args.single_benchmark}.py")
+        render(args.model_spec, args.repo, out_rel, args.bench_registry,
+               single_benchmark=args.single_benchmark,
+               benchmark_spec_file=args.benchmark_spec_file)
+    else:
+        out_rel = args.output or DEFAULT_OUTPUT
+        render(args.model_spec, args.repo, out_rel, args.bench_registry)
     return 0
 
 

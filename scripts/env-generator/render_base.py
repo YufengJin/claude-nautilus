@@ -115,6 +115,10 @@ class Probe:
     #   needs_render_libs      — MuJoCo/robosuite needs libegl/libosmesa
     #   needs_setuptools_pin   — sapien/mujoco-py/robosuite/rl-games/isaacgym (pkg_resources users)
     #   needs_devel_base       — derived (cuda_variant == "devel")
+    #   needs_vulkan_icd       — sapien/mani_skill (renderer copies NVIDIA Vulkan ICD JSONs)
+    #   needs_torch_cuda_arch  — derived from needs_devel_base; sets TORCH_CUDA_ARCH_LIST
+    #   is_isaacgym            — IsaacGym repo; renderer overrides Python+CUDA, adds setup.sh + sibling mount
+    #   has_third_party_sim    — informational; signals install_plan extractor to consider runtime_mounts
     quirks: list = None  # populated by probe_repo to list[str]
     torch_cuda_detected: bool = False
     cuda_source: str = "default"  # "default" | "torch-pin" | "host-driver"
@@ -275,6 +279,42 @@ def probe_repo(repo: Path) -> Probe:
 
     if p.cuda_variant == "devel":
         p.quirks.append("needs_devel_base")
+        # CUDA C++ extension builds (flash-attn / apex / mamba-ssm / curobo / pytorch3d)
+        # need TORCH_CUDA_ARCH_LIST so PyTorch builds for the right SM.
+        p.quirks.append("needs_torch_cuda_arch")
+
+    # SAPIEN-family Vulkan rendering — needs NVIDIA ICD JSONs + libvulkan apt deps.
+    # ManiSkill3 verified against driver 570 / cuda:12.8-runtime; without these
+    # files SAPIEN's RenderSystem(cuda) raises 'Failed to find a supported physical
+    # device "cuda:0"' even though nvidia-smi works.
+    if re.search(r"\bsapien\b|mani.?skill", dep_text, re.IGNORECASE):
+        p.quirks.append("needs_vulkan_icd")
+
+    # IsaacGym Preview 4: closed-source sibling-mounted dep that locks the env stack.
+    # Renderer takes over the whole base-image / Python / mount chain when this fires.
+    if re.search(r"\bisaacgym\b", dep_text, re.IGNORECASE):
+        p.quirks.append("is_isaacgym")
+        # IsaacGym Preview 4 requires this exact stack — override anything we
+        # detected from pyproject. CLI overrides (--python / --cuda) still win.
+        p.python_version = "3.8"
+        p.cuda_version = "11.8"
+        p.cudnn_version = "cudnn8"
+        p.cuda_variant = "runtime"
+        p.ubuntu_version = "20.04"
+        # Drop needs_devel_base + needs_torch_cuda_arch if they were synthesised
+        # before is_isaacgym fired — IsaacGym ships pre-built wheels, no C++ ext build.
+        for q in ("needs_devel_base", "needs_torch_cuda_arch"):
+            if q in p.quirks:
+                p.quirks.remove(q)
+
+    # Third-party sim pinned via @rev (robosuite@v1.5.2, coppeliasim@..., etc.) —
+    # informational only; signals InstallationPlan extractor that this dep may
+    # need a runtime_mount rather than a build-time clone.
+    if re.search(
+        r"(robosuite|gymnasium-robotics|coppeliasim|robocasa)\s*@\s*[\w.]+",
+        dep_text, re.IGNORECASE,
+    ):
+        p.quirks.append("has_third_party_sim")
 
     return p
 
@@ -623,10 +663,58 @@ def _render_post_install_hook(plan: dict | None) -> str:
 # Template rendering
 # ============================================================================
 
+DEFAULT_ISAACGYM_COMMUNITY_IMAGE = "uvarc/isaacgym:1.0.preview4-cuda11"
+
+
+def _render_vulkan_block(p: Probe) -> str:
+    """Apt + ICD-JSON COPY block. Empty when needs_vulkan_icd quirk is absent.
+
+    The wide apt list (mesa-vulkan-drivers, libegl1, libosmesa6, ...) lets the
+    NVIDIA ICD's vk_icdNegotiateLoaderICDInterfaceVersion succeed against
+    Ubuntu 22.04 vulkan-loader 1.3.204 with host driver 570+. Verified:
+    ManiSkill3 + SAPIEN 3.0.x on cuda:12.8-runtime + driver 570.211.01.
+    """
+    if "needs_vulkan_icd" not in (p.quirks or []):
+        return ""
+    return (
+        "# -----------------------------------------------------------------------------\n"
+        "# Vulkan ICD: SAPIEN/ManiSkill family\n"
+        "# -----------------------------------------------------------------------------\n"
+        "RUN apt-get update && apt-get install -y --no-install-recommends \\\n"
+        "    libvulkan1 vulkan-tools libvulkan-dev mesa-vulkan-drivers \\\n"
+        "    libegl1 libegl-mesa0 libosmesa6 \\\n"
+        "    libjpeg-dev libpng-dev xvfb \\\n"
+        "    libxrandr2 libxcursor1 libxdamage1 libxi6 libxtst6 \\\n"
+        " && rm -rf /var/lib/apt/lists/*\n"
+        "COPY docker/nvidia_icd.json /usr/share/vulkan/icd.d/nvidia_icd.json\n"
+        "COPY docker/nvidia_layers.json /etc/vulkan/implicit_layer.d/nvidia_layers.json"
+    )
+
+
+def _render_torch_cuda_arch_block(p: Probe) -> str:
+    """ENV TORCH_CUDA_ARCH_LIST + CUDA_HOME. Empty when quirk absent.
+
+    Triggered by needs_torch_cuda_arch (auto-set when needs_devel_base fires).
+    Without this, JIT-compiled CUDA extensions (curobo / flash-attn / mamba-ssm)
+    fall back to the runtime card's compute capability and may emit warnings or
+    fail when re-deployed on a different SM.
+    """
+    if "needs_torch_cuda_arch" not in (p.quirks or []):
+        return ""
+    return (
+        "# CUDA C++ extension build environment (auto-set when devel base detected)\n"
+        "ENV CUDA_HOME=/usr/local/cuda\n"
+        'ENV TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0+PTX"'
+    )
+
+
 def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     text = template_text
 
     slug = _slug(p.project_name)
+    # Python import name: project slug with `-` → `_`. Used by install.md for
+    # the editable-install sanity check and by setup.sh for the post-up smoke.
+    import_name = re.sub(r"[^A-Za-z0-9]+", "_", p.project_name).strip("_") or slug.replace("-", "_")
 
     # Plan-driven slots (no-op if template lacks the placeholder)
     install_block = _render_install_block(plan, p)
@@ -639,6 +727,7 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
 
     replacements = {
         "{{PROJECT_NAME}}": slug,
+        "{{PYTHON_IMPORT_NAME}}": import_name,
         "{{BASE_IMAGE}}": _compute_base_image(p),
         "{{CUDA_VERSION}}": p.cuda_version,
         "{{CUDNN_VERSION}}": p.cudnn_version,
@@ -656,6 +745,9 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
         "{{EXTRA_ENTRYPOINT_STEPS}}": "",
         "{{INSTALL_BLOCK}}": install_block,
         "{{POST_INSTALL_HOOK}}": post_install_hook,
+        "{{VULKAN_BLOCK}}": _render_vulkan_block(p),
+        "{{TORCH_CUDA_ARCH_BLOCK}}": _render_torch_cuda_arch_block(p),
+        "{{ISAACGYM_COMMUNITY_IMAGE}}": DEFAULT_ISAACGYM_COMMUNITY_IMAGE,
     }
     for k, v in replacements.items():
         text = text.replace(k, v)
@@ -734,6 +826,60 @@ def _legacy_select_install_strategy(text: str, p: Probe) -> str:
 
 def find_unresolved(text: str) -> list[str]:
     return sorted(set(re.findall(r"\{\{[#/]?[A-Z_][A-Z0-9_]*\}\}", text)))
+
+
+_COMPOSE_ENV_ANCHOR = "# <<<EXTENSION_ENV_INSERT_ABOVE>>>"
+_COMPOSE_VOLUME_ANCHOR = "# <<<EXTENSION_VOLUME_INSERT_ABOVE>>>"
+
+
+def _insert_above_anchor(text: str, anchor: str, lines: list[str]) -> str:
+    """Insert lines (each indented by caller) immediately above an anchor comment.
+
+    Inserts at the *start of the anchor's line* — the anchor's own leading
+    whitespace stays attached to the anchor, and the inserted lines bring their
+    own indent. No-op if anchor not present or lines empty.
+    """
+    if not lines or anchor not in text:
+        return text
+    idx = text.index(anchor)
+    # Walk back to the previous newline so the anchor's indent stays with it.
+    line_start = text.rfind("\n", 0, idx) + 1  # +1 to step past the \n itself
+    block = "\n".join(lines) + "\n"
+    return text[:line_start] + block + text[line_start:]
+
+
+def _apply_runtime_mounts_and_env(text: str, p: Probe, plan: dict | None) -> str:
+    """Insert runtime mounts and env vars into compose yaml.
+
+    Sources, in order:
+    1. ``plan.runtime_mounts`` / ``plan.runtime_env_vars`` (agent-curated)
+    2. Quirk-driven defaults (e.g. ``is_isaacgym`` ⇒ sibling mount on
+       ``../../isaacgym:/workspace/isaacgym``). Quirk defaults are skipped if
+       the plan already declares an equivalent mount/env (host or key match).
+    """
+    quirks = set(p.quirks or [])
+    plan_mounts = list((plan or {}).get("runtime_mounts") or [])
+    plan_envs = list((plan or {}).get("runtime_env_vars") or [])
+
+    # Quirk-driven defaults
+    if "is_isaacgym" in quirks:
+        if not any(m.get("host") == "../../isaacgym" for m in plan_mounts):
+            plan_mounts.append({
+                "host": "../../isaacgym",
+                "container": "/workspace/isaacgym",
+                "ro": False,
+                "evidence": "auto: is_isaacgym quirk",
+            })
+
+    env_lines = [f"      - {e['key']}={e['value']}" for e in plan_envs]
+    mount_lines = []
+    for m in plan_mounts:
+        suffix = ":ro" if m.get("ro") else ""
+        mount_lines.append(f"      - {m['host']}:{m['container']}{suffix}")
+
+    text = _insert_above_anchor(text, _COMPOSE_ENV_ANCHOR, env_lines)
+    text = _insert_above_anchor(text, _COMPOSE_VOLUME_ANCHOR, mount_lines)
+    return text
 
 
 def _audit_rendered_compose(text: str, out_name: str) -> None:
@@ -835,6 +981,7 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
         sys.exit(f"\nerror: {out_dir} already exists. Pass --force to overwrite.")
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    quirks = set(p.quirks or [])
     all_unresolved: set[str] = set()
     print()
     for tpl_name, out_name in TEMPLATE_FILES:
@@ -842,16 +989,46 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
         if not tpl_path.is_file():
             sys.exit(f"error: template {tpl_path} missing")
         rendered = render_file(tpl_path.read_text(), p, plan=plan)
-        all_unresolved.update(find_unresolved(rendered))
 
         if out_name.startswith("docker-compose."):
+            rendered = _apply_runtime_mounts_and_env(rendered, p, plan)
             _audit_rendered_compose(rendered, out_name)
+
+        all_unresolved.update(find_unresolved(rendered))
 
         out_path = out_dir / out_name
         out_path.write_text(rendered)
         if out_name in EXECUTABLE_FILES:
             mode_bits = out_path.stat().st_mode
             out_path.chmod(mode_bits | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        print(f"  wrote {out_path}")
+
+    # Conditional file writes (driven by quirks):
+    #   needs_vulkan_icd → docker/nvidia_icd.json + nvidia_layers.json (static)
+    #   is_isaacgym       → docker/setup.sh (rendered from template)
+    if "needs_vulkan_icd" in quirks:
+        vulkan_dir = TEMPLATES_DIR / "vulkan"
+        for fname in ("nvidia_icd.json", "nvidia_layers.json"):
+            src = vulkan_dir / fname
+            if not src.is_file():
+                sys.exit(
+                    f"error: Vulkan template {src} missing — required by needs_vulkan_icd quirk"
+                )
+            dst = out_dir / fname
+            dst.write_text(src.read_text())
+            print(f"  wrote {dst}")
+
+    if "is_isaacgym" in quirks:
+        tpl = TEMPLATES_DIR / "setup.sh.isaacgym.template"
+        if not tpl.is_file():
+            sys.exit(
+                f"error: IsaacGym setup.sh template {tpl} missing — required by is_isaacgym quirk"
+            )
+        rendered_setup = render_file(tpl.read_text(), p, plan=plan)
+        all_unresolved.update(find_unresolved(rendered_setup))
+        out_path = out_dir / "setup.sh"
+        out_path.write_text(rendered_setup)
+        out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"  wrote {out_path}")
 
     if all_unresolved:

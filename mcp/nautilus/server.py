@@ -22,6 +22,7 @@ is `formatted_table`, used by thin slash skills `/benchmark` and `/policy`).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,69 @@ def _format_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+# ---------- fuzzy match helpers (shared by benchmark + policy lookup) ----------
+
+def _url_basename(s: str) -> str:
+    """Extract repo basename from a github URL.
+
+    'https://github.com/foo/bar.git'  → 'bar'
+    'git@github.com:foo/bar.git'      → 'bar'
+    'github.com/foo/bar'              → 'bar'
+    'bar' (no slashes)                → 'bar'
+    """
+    s = s.strip().rstrip("/")
+    # split on either '/' or ':' (to handle git@host:user/repo form)
+    last = re.split(r"[/:]", s)[-1]
+    if last.endswith(".git"):
+        last = last[:-4]
+    return last
+
+
+def _normalize(s: str) -> str:
+    """Aggressive normalization for fuzzy match.
+
+    - lowercase
+    - strip trailing digits ('ManiSkill3' → 'maniskill')
+    - drop non-alphanumeric ('mani-skill' → 'maniskill')
+    """
+    s = s.lower()
+    s = re.sub(r"\d+$", "", s)
+    s = re.sub(r"[^a-z0-9]", "", s)
+    return s
+
+
+def _match_entry(entry: dict, query: str) -> str | None:
+    """Try to match a registry entry against a query string.
+
+    Returns one of: 'exact_name' | 'exact_url' | 'fuzzy_basename' | 'fuzzy_normalized' | None.
+    Match types are listed in priority order (highest first).
+    """
+    name = entry.get("name", "") or ""
+    github = entry.get("github", "") or ""
+
+    # 1. exact name
+    if name and name == query:
+        return "exact_name"
+    # 2. exact github URL
+    if github and github == query:
+        return "exact_url"
+
+    basename = _url_basename(query)
+
+    # 3. URL basename matches entry name (case-insensitive, .git stripped)
+    if basename and name and basename.lower() == name.lower():
+        return "fuzzy_basename"
+
+    # 4. aggressive normalization on both sides — covers 'ManiSkill3' ≈ 'maniskill'
+    nq = _normalize(query)
+    nb = _normalize(basename) if basename else ""
+    nn = _normalize(name)
+    if nn and (nq == nn or nb == nn):
+        return "fuzzy_normalized"
+
+    return None
+
+
 # ---------- benchmark tools (read-only) ----------
 
 @mcp.tool()
@@ -139,12 +203,26 @@ def list_benchmarks(status: str | None = "verified", category: str | None = None
 
 
 @mcp.tool()
-def lookup_benchmark(name: str) -> dict:
-    """Look up one benchmark by name. Returns {found, benchmark?}."""
+def lookup_benchmark(name_or_url: str) -> dict:
+    """Look up one benchmark by name OR github URL (fork-tolerant, case-insensitive).
+
+    Match priority (returns first hit):
+      1. exact name           — `name_or_url == entry.name`
+      2. exact github URL     — `name_or_url == entry.github`
+      3. fuzzy URL basename   — `<repo>` from URL ≈ entry.name (case-insensitive)
+      4. fuzzy normalized     — lowercased + trailing-digits-stripped + alnum-only
+
+    Use case for fuzzy: a fork like `https://github.com/zhuoqun-chen/ManiSkill3`
+    matches verified `maniskill` via 'ManiSkill3' → 'maniskill' normalization.
+
+    Returns `{found, benchmark?, match_type?}` where `match_type` is one of
+    `exact_name | exact_url | fuzzy_basename | fuzzy_normalized`.
+    """
     _, items = _load(BENCH_YAML, "benchmarks")
     for b in items:
-        if b.get("name") == name:
-            return {"found": True, "benchmark": b}
+        mt = _match_entry(b, name_or_url)
+        if mt:
+            return {"found": True, "benchmark": b, "match_type": mt}
     return {"found": False}
 
 
@@ -185,11 +263,24 @@ def list_policies(status: str | None = "verified", compatible_benchmark: str | N
 
 @mcp.tool()
 def lookup_policy(name_or_url: str) -> dict:
-    """Look up policy by name OR github url. Returns {found, policy?}."""
+    """Look up one policy by name OR github URL (fork-tolerant, case-insensitive).
+
+    Match priority (returns first hit):
+      1. exact name           — `name_or_url == entry.name`
+      2. exact github URL     — `name_or_url == entry.github`
+      3. fuzzy URL basename   — `<repo>` from URL ≈ entry.name (case-insensitive)
+      4. fuzzy normalized     — lowercased + trailing-digits-stripped + alnum-only
+
+    Symmetric to `lookup_benchmark` so fork URLs of verified policies still hit.
+
+    Returns `{found, policy?, match_type?}` where `match_type` is one of
+    `exact_name | exact_url | fuzzy_basename | fuzzy_normalized`.
+    """
     _, items = _load(POLICY_YAML, "policies")
     for p in items:
-        if p.get("name") == name_or_url or p.get("github") == name_or_url:
-            return {"found": True, "policy": p}
+        mt = _match_entry(p, name_or_url)
+        if mt:
+            return {"found": True, "policy": p, "match_type": mt}
     return {"found": False}
 
 

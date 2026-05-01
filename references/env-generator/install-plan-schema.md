@@ -11,6 +11,8 @@
 | `third_party_clones` | `list[ThirdPartyClone]` | no | Repos cloned to `/opt/third_party/<name>`. See schema below. |
 | `installation_steps` | `list[InstallStep]` | yes | Ordered Dockerfile `RUN` lines. **The order is preserved verbatim.** |
 | `post_install_hooks` | `list[PostHook]` | no | Commands appended to `entrypoint.sh` under a first-run sentinel. |
+| `runtime_mounts` | `list[RuntimeMount]` | no | Compose volume mounts inserted into `docker-compose.{headless,x11}.yaml` above the `EXTENSION_VOLUME_INSERT_ABOVE` anchor. Used for sibling-mounted closed-source deps (IsaacGym, CoppeliaSim) that cannot be cloned at build time. |
+| `runtime_env_vars` | `list[RuntimeEnvVar]` | no | Compose environment vars inserted above the `EXTENSION_ENV_INSERT_ABOVE` anchor. |
 | `evidence` | `Evidence` | yes | Audit trail: README quotes + flagged ambiguities for AskUserQuestion. |
 
 ### `InstallStep`
@@ -43,6 +45,35 @@ Convenience wrapper. Equivalent to two `installation_steps`: a `git_clone` follo
 
 `first_run` is gated by `if [ ! -f /tmp/.nautilus.first-run ]; then ... ; touch /tmp/.nautilus.first-run; fi` in the rendered `entrypoint.sh`. `every_run` is unconditional.
 
+### `RuntimeMount`
+
+```json
+{"host": "../../isaacgym", "container": "/workspace/isaacgym", "ro": false, "evidence": "<README quote>"}
+```
+
+`host` is the path written into compose verbatim (relative paths are resolved
+against the docker-compose file's directory, so `../../isaacgym` is a sibling
+of the project root). `ro` defaults to false. Use this for deps that **must**
+be mounted at runtime rather than cloned at build time — IsaacGym Preview 4
+(closed-source, ToS), CoppeliaSim (binary tarball), local dataset directories.
+Do **not** use this for deps that can be `git clone`-d — those go in
+`third_party_clones` so the image is self-contained.
+
+The renderer auto-injects the IsaacGym sibling mount when `probe.json:quirks`
+contains `is_isaacgym`, so the agent does not need to write it explicitly. An
+explicit entry with the same `host` is treated as a duplicate and skipped.
+
+### `RuntimeEnvVar`
+
+```json
+{"key": "TORCH_CUDA_ARCH_LIST", "value": "7.0;7.5;8.0;8.6;8.9;9.0+PTX", "evidence": "auto: needs_devel_base quirk"}
+```
+
+Compose-level env vars (visible to the running container, in addition to
+Dockerfile `ENV` lines). Useful when the value should be tunable per-host
+without rebuilding the image — e.g. `WANDB_ENTITY`, `HUGGINGFACE_HUB_CACHE`,
+or `COPPELIASIM_ROOT` paired with a `runtime_mount`.
+
 ### `Evidence`
 
 ```json
@@ -64,6 +95,10 @@ Convenience wrapper. Equivalent to two `installation_steps`: a `git_clone` follo
 | `has_flash_attn` | `uv_pip_install --no-build-isolation flash-attn==<version-from-deps>` |
 | `needs_render_libs` | `apt_install libegl1 libosmesa6 libgl1 libglib2.0-0` |
 | `needs_devel_base` | (handled at base-image layer; no install step) |
+| `needs_torch_cuda_arch` | (handled at Dockerfile layer; renderer injects `ENV TORCH_CUDA_ARCH_LIST` and `ENV CUDA_HOME`) |
+| `needs_vulkan_icd` | (handled at Dockerfile layer; renderer injects libvulkan apt block + COPYs `nvidia_icd.json` / `nvidia_layers.json`) |
+| `is_isaacgym` | (handled at probe + renderer; locks Python 3.8 + CUDA 11.8 + ubuntu 20.04, renders `docker/setup.sh`, auto-adds sibling mount) |
+| `has_third_party_sim` | (informational; extractor should consider whether the dep needs `runtime_mounts` rather than `third_party_clones`) |
 
 ## Worked example 1 — pure uv.lock simple repo
 

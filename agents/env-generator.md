@@ -50,6 +50,8 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
   "install_plan_path": "<repo>/.nautilus/install_plan.json",
   "install_md_path": "<repo>/install.md",
   "history_md_path": "<repo>/history.md",
+  "quirks_resolved": ["has_uv_lock", "needs_vulkan_icd", "is_isaacgym", "..."],
+  "is_isaacgym": false,
   "pre_elect": "<see decision-protocol.md>",
   "install_plan_confidence": "<see decision-protocol.md>",
   "classification_confidence": "<see decision-protocol.md>",
@@ -57,7 +59,9 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
 }
 ```
 
-`verified_match` and `quick_start` are populated **only when classification == already_verified** (Step 0). `install_md_path` / `history_md_path` are populated **only when classification == plain**; for other classifications, the matching sub-subagent owns receipt rendering.
+`quirks_resolved` mirrors `<repo>/.nautilus/probe.json:quirks` verbatim — it is the authoritative list of which env-level decisions kicked in. Downstream sub-subagents (benchmark-generator, policy-generator) **read this field directly** rather than re-probing the repo (env-generator already saw everything env-level). `is_isaacgym` is a convenience flag = `"is_isaacgym" in quirks_resolved`.
+
+`verified_match` and `quick_start` are populated **only when classification == already_verified** (Step 0). `install_md_path` is populated **for all classifications except `already_verified`** — env-generator is the sole owner of `install.md` (the install recipe describes the *environment*, which is env-generator's domain). `history_md_path` is populated **only when classification == plain**; for benchmark / policy / robot the matching sub-subagent owns its own `history.md` (it has smoke-L3 / classifier evidence that env-generator never sees) plus optional domain receipts (`benchmark.md`, `policy.md`).
 
 ## When NOT to Use
 
@@ -82,15 +86,22 @@ When a step errors, hangs, or otherwise misbehaves: diagnose from the actual err
 
 ### Step 0 — Registry pre-flight
 
-Read the repo's git origin URL and check whether a maintainer has already curated this repo:
+Read the repo's git origin URL and check whether a maintainer has already curated this repo or any of its forks:
 
 ```python
 origin = bash("git -C {repo_path} config --get remote.origin.url").strip().removesuffix(".git")
-bench = mcp__plugin_nautilus_nautilus__lookup_benchmark({"name": "<derived from dir name>"})
+# Both lookups are fork-tolerant (case-insensitive + URL-basename + trailing-digit-stripped fuzzy match).
+# Pass the FULL origin URL — the lookup handles every form (exact name, exact URL, fork basename, normalized).
+bench = mcp__plugin_nautilus_nautilus__lookup_benchmark({"name_or_url": origin})
 poli  = mcp__plugin_nautilus_nautilus__lookup_policy({"name_or_url": origin})
 ```
 
 If either lookup hits, the maintainer has committed `docker/` to upstream and pushed a curated image to Docker Hub — no regeneration needed. The user can pull + compose up.
+
+Both lookups return `{found, <kind>?, match_type?}`. The `match_type` field tells you how strict the match was:
+- `exact_name` / `exact_url` — high confidence; treat as direct match
+- `fuzzy_basename` — URL basename (case-insensitive) matches the verified entry's name; high-medium confidence
+- `fuzzy_normalized` — aggressive normalization matched (e.g. dispatch URL `ManiSkill3` → verified `maniskill`); medium confidence — **always surface this in the AskUserQuestion text** so the user can sanity-check that this fork really is "the same project as X"
 
 **Decision:** see `references/env-generator/decision-protocol.md` Step 0 bindings. The three options are:
 - (a) Use verified image — fast: docker pull + compose up. Skips probe / build / classify.
@@ -117,12 +128,16 @@ Writes `<repo>/.nautilus/probe.json` with structured fields (Python version, CUD
 
 The `quirks` list (authoritative source for all "this repo needs fix X" decisions):
 
-| Quirk | Trigger |
-|-------|---------|
-| `has_flash_attn` | dep files mention `flash-attn` |
-| `needs_render_libs` | mujoco / robosuite / gymnasium / panda3d in deps |
-| `needs_setuptools_pin` | sapien / mujoco-py / robosuite / rl-games / isaacgym (pkg_resources users; need setuptools<81) |
-| `needs_devel_base` | flash-attn / apex / mamba-ssm requires CUDA `devel` variant |
+| Quirk | Trigger | Renderer effect |
+|-------|---------|-----------------|
+| `has_flash_attn` | dep files mention `flash-attn` | install plan extractor adds `--no-build-isolation` |
+| `needs_render_libs` | mujoco / robosuite / gymnasium / panda3d in deps | install plan extractor adds libegl1 / libosmesa6 |
+| `needs_setuptools_pin` | sapien / mujoco-py / robosuite / rl-games / isaacgym (pkg_resources users; need setuptools<81) | install plan extractor pins `setuptools>=62.3,<81` |
+| `needs_devel_base` | flash-attn / apex / mamba-ssm requires CUDA `devel` variant | base image variant flips to `devel` |
+| `needs_torch_cuda_arch` | derived from `needs_devel_base` | Dockerfile gains `ENV TORCH_CUDA_ARCH_LIST=...` + `ENV CUDA_HOME=/usr/local/cuda` |
+| `needs_vulkan_icd` | sapien / mani_skill / mani-skill in deps | Dockerfile gains libvulkan apt block + COPYs nvidia_icd.json / nvidia_layers.json |
+| `is_isaacgym` | dep files mention `isaacgym` | overrides Python→3.8, CUDA→11.8, ubuntu→20.04, runtime variant; renders `docker/setup.sh`; auto-adds `../../isaacgym:/workspace/isaacgym` to compose volumes |
+| `has_third_party_sim` | dep contains `<sim>@<rev>` (robosuite@v..., coppeliasim@..., robocasa@...) | informational; signals install plan extractor to consider `runtime_mounts` rather than `third_party_clones` |
 
 Manual probe (skip the script):
 
@@ -248,16 +263,18 @@ Step 2 already loaded all the markdown. Pick exactly one of `{benchmark, policy,
 
 Return the JSON output; main thread orchestrates the next hop. (See `## Constraints` — no sub-subagent dispatch.)
 
-### Step 9 — Receipt (plain only)
+### Step 9 — Receipts
 
-Run **only when `classification == plain`**. For benchmark / policy / robot, the matching sub-subagent owns receipt generation — do not duplicate.
+Always render `install.md` (env-generator owns the install recipe across all classifications). Additionally render `history.md` only when `classification == plain` — for benchmark / policy / robot, the matching sub-subagent renders `history.md` because it carries domain-specific evidence (smoke-L3 results, classifier rationale, etc.) that env-generator never captures.
 
 Prerequisites: Step 6 build + smoke must have passed. Skip silently if either failed and set `errors` field accordingly.
 
-Render two markdown files at the **target repo root** (NOT under `docker/`):
+Render at the **target repo root** (NOT under `docker/`):
 
-- `install.md` — minimum reproducibility recipe. Template: `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/install.md.template`.
-- `history.md` — one-shot record of this run. Template: `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/history.md.template`.
+| File | Render when | Template |
+|------|-------------|----------|
+| `install.md` | every classification except `already_verified` | `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/install.md.template` |
+| `history.md` | only when `classification == plain` | `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/history.md.template` |
 
 Both files are **English-only by contract** and **regenerated on every re-run** (overwritten, not appended). Generated markdown content must not contain Chinese or any other non-English language, regardless of the user's chat-language preference.
 
@@ -294,7 +311,11 @@ Used by `render_base.py render`. The InstallationPlan owns `{{INSTALL_BLOCK}}` a
 | `{{EXTRA_APT_PACKAGES}}` | `install_plan.system_apt_packages` joined by spaces |
 | `{{INSTALL_BLOCK}}` | rendered InstallationPlan steps; legacy Option A/C heuristic when plan absent |
 | `{{POST_INSTALL_HOOK}}` | `install_plan.post_install_hooks` wrapped in `/tmp/.nautilus.first-run` sentinel |
-| `{{CONDITIONAL_RENDERING_LIBS}}` / `{{THIRD_PARTY_DEPS}}` / `{{EXTRA_PIP_INSTALLS}}` / `{{EXTRA_ENTRYPOINT_STEPS}}` | Empty in base render; kept as anchors for downstream sub-skills' `extend_base.py`. |
+| `{{CONDITIONAL_RENDERING_LIBS}}` / `{{THIRD_PARTY_DEPS}}` / `{{EXTRA_PIP_INSTALLS}}` / `{{EXTRA_ENTRYPOINT_STEPS}}` | Empty in base render; kept as anchor comments so downstream sub-skills (benchmark-generator, policy-generator) can locate the insertion point and add their own `RUN` lines via the `Edit` tool. benchmark-generator's only env edits are at most two pip-install lines above `{{EXTRA_PIP_INSTALLS}}`. |
+| `{{VULKAN_BLOCK}}` | Apt + `COPY` of `nvidia_icd.json` / `nvidia_layers.json` when `needs_vulkan_icd` quirk is active; empty otherwise. |
+| `{{TORCH_CUDA_ARCH_BLOCK}}` | `ENV CUDA_HOME` + `ENV TORCH_CUDA_ARCH_LIST=...` when `needs_torch_cuda_arch` quirk fires (auto-set whenever `needs_devel_base` triggers); empty otherwise. |
+| `{{ISAACGYM_COMMUNITY_IMAGE}}` | `uvarc/isaacgym:1.0.preview4-cuda11` (used in `setup.sh.isaacgym.template`). |
+| `{{PYTHON_IMPORT_NAME}}` | `project_name` slug with non-alphanumerics → `_` (used by `install.md` smoke check and IsaacGym `setup.sh`). |
 
 ## Receipt placeholders (Step 9 templates)
 
@@ -335,11 +356,13 @@ Inherits the registry above. Additions:
 ## Templates
 
 All under `${CLAUDE_PLUGIN_ROOT}/templates/env-generator/`:
-- `Dockerfile.template` (uses `{{INSTALL_BLOCK}}`)
-- `entrypoint.sh.template` (uses `{{POST_INSTALL_HOOK}}`)
+- `Dockerfile.template` (uses `{{INSTALL_BLOCK}}`, `{{VULKAN_BLOCK}}`, `{{TORCH_CUDA_ARCH_BLOCK}}`)
+- `entrypoint.sh.template` (uses `{{POST_INSTALL_HOOK}}`; touches `/tmp/entrypoint_done` sentinel for IsaacGym setup.sh)
 - `check_prereqs.sh.template`
-- `docker-compose.headless.yaml.template`
-- `docker-compose.x11.yaml.template`
+- `docker-compose.headless.yaml.template` (renderer inserts plan.runtime_mounts + plan.runtime_env_vars above the EXTENSION anchors)
+- `docker-compose.x11.yaml.template` (same)
 - `README.md.template`
-- `install.md.template` (Step 9, plain only)
-- `history.md.template` (Step 9, plain only)
+- `install.md.template` (Step 9, **all classifications except already_verified**)
+- `history.md.template` (Step 9, **plain only** — benchmark/policy/robot have their own `history.md`)
+- `setup.sh.isaacgym.template` (rendered to `docker/setup.sh` only when `is_isaacgym` quirk fires)
+- `vulkan/nvidia_icd.json` + `vulkan/nvidia_layers.json` (copied to `docker/` only when `needs_vulkan_icd` quirk fires)

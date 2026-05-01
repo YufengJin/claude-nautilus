@@ -78,33 +78,66 @@ def extend_dockerfile(repo: Path) -> None:
         print(f"✓ extended {path}")
 
 
-def render_compose(repo: Path) -> None:
+def render_compose(repo: Path,
+                   server_script: str = "policy_server.py",
+                   compose_name: str = "docker-compose.serve.yaml") -> None:
     template_path = TEMPLATES_DIR / "docker-compose.serve.yaml.template"
-    out_path = repo / "docker" / "docker-compose.serve.yaml"
+    out_path = repo / "docker" / compose_name
     project_name = repo.name
     slug = _slug(project_name)
     text = template_path.read_text()
+    # Cross-eval composes need a distinct container_name to coexist with the
+    # naive serve container under the same docker daemon. The template renders
+    # `{{CONTAINER_NAME}}_serve{{CONTAINER_SUFFIX}}` — derive the suffix from
+    # the compose filename when it deviates from the default.
+    if compose_name == "docker-compose.serve.yaml":
+        container_suffix = ""
+    else:
+        # docker-compose.serve.<bench>.yaml → suffix `_<bench>` → final
+        # container_name `<slug>_serve_<bench>`.
+        stem = compose_name.replace("docker-compose.serve.", "").replace(".yaml", "")
+        container_suffix = ("_" + stem) if stem else ""
     subs = {
         "PROJECT_NAME": slug,
         "SERVICE_NAME": slug,
         "IMAGE_NAME": slug,
         "CONTAINER_NAME": slug.replace("-", "_"),
+        "CONTAINER_SUFFIX": container_suffix,
+        "SERVER_SCRIPT_NAME": server_script,
     }
     for k, v in subs.items():
         text = text.replace("{{" + k + "}}", v)
     out_path.write_text(text)
-    print(f"✓ wrote {out_path}")
+    print(f"✓ wrote {out_path} (server script: {server_script})")
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("repo", type=Path)
+    p.add_argument("--server-script", default="policy_server.py",
+                   help="Filename under scripts/ for the compose entrypoint "
+                        "(default: policy_server.py; use policy_server_naive.py "
+                        "for the naive policy-generator flow, or "
+                        "policy_server_<bench>.py for cross-eval)")
+    p.add_argument("--compose-name", default="docker-compose.serve.yaml",
+                   help="Output filename under docker/ for the compose file "
+                        "(default: docker-compose.serve.yaml; use "
+                        "docker-compose.serve.<bench>.yaml for cross-eval — "
+                        "container_name auto-suffixed to avoid collision)")
+    p.add_argument("--compose-only", action="store_true",
+                   help="Skip the Dockerfile pip patch (already applied by an "
+                        "earlier run) and only render the compose file. Used "
+                        "by /nautilus:eval to add a per-benchmark compose without "
+                        "double-patching the base Dockerfile.")
     args = p.parse_args()
     if not args.repo.is_dir():
         print(f"ERROR: {args.repo} not a directory", file=sys.stderr)
         return 1
-    extend_dockerfile(args.repo)
-    render_compose(args.repo)
+    if not args.compose_only:
+        extend_dockerfile(args.repo)
+    render_compose(args.repo,
+                   server_script=args.server_script,
+                   compose_name=args.compose_name)
     return 0
 
 

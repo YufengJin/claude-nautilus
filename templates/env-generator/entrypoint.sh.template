@@ -1,6 +1,10 @@
 #!/bin/bash
 set -e
 
+# Sync sentinel for setup.sh (IsaacGym workflow). Harmless when no setup.sh
+# is reading it — just an empty file in /tmp that gets touched at end.
+rm -f /tmp/entrypoint_done
+
 export PATH="/opt/venv/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
 export VIRTUAL_ENV="/opt/venv"
 
@@ -28,4 +32,5 @@ fi
 # <<<EXTENSION_ENTRYPOINT_INSERT_ABOVE>>> — sub-skills insert pre-exec hooks above this line
 
 echo ">> Ready."
+touch /tmp/entrypoint_done
 exec "$@"

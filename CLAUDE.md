@@ -10,6 +10,11 @@ Team-internal scope.
 3. Registry access is via MCP tools (`mcp__plugin_nautilus_nautilus__*`). Never `cat registry.yaml` directly.
 4. Subagents do not nest-dispatch. Main thread orchestrates `env-generator` → `(benchmark|policy|robot|model-finetune)-generator`.
 5. `<repo>/.nautilus/run-log/*.md` is the per-run process log (Layer 6a engineering convention); `<repo>/{install,history,benchmark}.md` are end-of-run user-facing receipts (Layer 6b). Don't mix them.
+6. Code style across main thread AND all subagents (full reference: `skills/karpathy-guidelines/SKILL.md`):
+   - **Think before coding** — state assumptions explicitly; if uncertain, ask. Don't pick silently between alternatives.
+   - **Simplicity first** — minimum code that solves the problem; no speculative features, abstractions, configurability, or error handling for impossible scenarios.
+   - **Surgical changes** — touch only what the task requires; don't "improve" adjacent code, refactor things that aren't broken, or remove pre-existing dead code unless asked.
+   - **Goal-driven execution** — define verifiable success criteria up front; loop until the verification check passes. Weak criteria like "make it work" are not acceptable.
 
 ---
 
@@ -57,6 +62,7 @@ L2 vs L3 are **not the same axis**:
 - `commands/policy.md` — `/nautilus:policy list / submit / verify`
 - `commands/robot.md` — `/nautilus:robot` (stub)
 - `commands/check.md` — `/nautilus:check policy=A benchmark=B` (registry-only quick cross-validation)
+- `commands/eval.md` — `/nautilus:eval policy=A benchmark=B` (end-to-end orchestrator: clone, env-gen x2, bench-gen + policy-gen naive, render adapter, 1-episode smoke)
 - `skills/karpathy-guidelines/` — coding behaviour rules; auto-loaded whenever code is written
 - `skills/add-data-logger/` — drop a parameterized `data_logger.py` (TensorBoard / W&B); auto-loaded when user mentions data logging
 
@@ -72,8 +78,8 @@ L2 vs L3 are **not the same axis**:
 
 ```
 scripts/
-  env-generator/      render_base.py
-  benchmark-generator/ extend_base.py, capture_spec.py
+  env-generator/      render_base.py, smoke_test.py
+  benchmark-generator/ capture_spec.py
   policy-generator/   extract_inference.py, recon_policy.py, match_benchmarks.py,
                       render_policy_server.py, extend_base_for_serve.py
   registry/           registry_submit.py, registry_verify.py
@@ -90,18 +96,27 @@ MCP functions (read-only): `list_benchmarks`, `lookup_benchmark`, `get_benchmark
 
 ```
 templates/
-  env-generator/         Dockerfile.template, compose, entrypoint, install/history templates
-  benchmark-generator/   benchmark/setup, archive-base, scripts, tests
-  policy-generator/      policy/Dockerfile.serve, policy_server.py.template, install/history
+  env-generator/         Dockerfile.template, compose, entrypoint, check_prereqs.sh.template,
+                         install/history templates, setup.sh.isaacgym.template,
+                         vulkan/{nvidia_icd,nvidia_layers}.json
+  benchmark-generator/   benchmark.md, history.md,
+                         scripts/{run_demo, run_eval.py.{il,rl}, train_rl_policy.py.dispatcher,
+                                  train_rl_policy_sb3, conf/{ppo,sac,td3}.yaml}.template, tests/
+  policy-generator/      Dockerfile.serve_extension, docker-compose.serve.yaml,
+                         policy_server.py.template (cross-eval),
+                         policy_server_naive.py.template (current naive flow),
+                         install.md{,.naive}.template, history.md{,.naive}.template
+  cross-eval/            cross-eval-report.md.template (end-of-run receipt for /nautilus:eval)
   model-finetune/        pytorch/, jax/
 
 skills/add-data-logger/templates/  data_logger.py.template
 
 references/
+  env-generator/         decision-protocol, install-plan-schema
   benchmark-generator/   il-vs-rl-guide, decision-matrix, smoke-test-contract,
                          receipt-generation, case-studies
-  policy-generator/      policy-server-contract, websocket-protocol,
-                         obs-action-mapping-guide, recon-spec, mismatch-rules
+  policy-generator/      policy-server-contract, policy-websocket-protocol, recon-spec,
+                         cross-eval-classification, obs-action-mapping-guide, mismatch-rules
   model-finetune/        pitfalls, distillation, api_mapping, tests-readme
 
 mcp/nautilus/data/       benchmarks.yaml, policies.yaml  (live registry)

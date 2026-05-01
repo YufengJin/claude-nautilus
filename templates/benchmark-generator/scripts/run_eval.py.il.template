@@ -27,10 +27,10 @@ live. Args are dumped to the log head for reproducibility.
 Example
 -------
     # Terminal A — start a policy server (random here; swap for a trained one in prod)
-    python tests/test_random_policy_server.py --port 8000
+    python tests/test_random_policy_server.py --port 8765
 
     # Terminal B — run eval against it
-    python scripts/run_eval.py --policy_server_addr localhost:8000 \\
+    python scripts/run_eval.py --policy_server_addr localhost:8765 \\
         --{{TASK_FLAG}} {{TASK_EXAMPLE}} --n-episodes 10 --max-steps 200
 
     # Grep the resulting log for failure modes
