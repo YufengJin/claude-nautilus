@@ -44,7 +44,7 @@ All output paths live inside the target repo. This subagent does not write to th
 
 ## On failure
 
-When a phase errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (Dockerfile, `policy_server.py`, smoke logs). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Do not pattern-match against a recipe library — read the symptom and reason from context.
+When a phase errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (Dockerfile, `policy_server.py`, smoke logs). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Reason from the actual symptom, not from precedent.
 
 ## Prerequisite check (Step 0)
 

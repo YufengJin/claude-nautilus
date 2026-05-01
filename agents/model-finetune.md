@@ -28,7 +28,7 @@ You **never write a training loop from scratch**. You wire the user's `model + d
 
 ## On failure
 
-When a phase errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (training script, config files, run logs). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Do not pattern-match against a recipe library — read the symptom and reason from context.
+When a phase errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (training script, config files, run logs). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Reason from the actual symptom, not from precedent.
 
 ## Phase 0 — Pre-checks (always)
 

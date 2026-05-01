@@ -69,7 +69,7 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
 
 ## On failure
 
-When a step errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (Dockerfile, `install_plan.json`, `entrypoint.sh`, source files). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Do not pattern-match against a recipe library — read the symptom and reason from context.
+When a step errors, hangs, or otherwise misbehaves: diagnose from the actual error output + the relevant file/config (Dockerfile, `install_plan.json`, `entrypoint.sh`, source files). Form a focused hypothesis, verify, apply a fix, retry. Use Read / Grep / Bash freely to inspect state. Reason from the actual symptom, not from precedent.
 
 ## References to load on demand
 
