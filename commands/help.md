@@ -43,7 +43,7 @@ The user wants a tour of everything this plugin offers. **Print the static block
 
 ## Subagents (heavy, multi-step work; main thread dispatches)
 
-Invoke via `Skill('<agent-name>')`. Subagents do not nest-dispatch — main thread orchestrates.
+Invoke via `Task('<agent-name>')`. Subagents do not nest-dispatch — main thread orchestrates.
 
 | Agent | Purpose |
 |---|---|
