@@ -38,11 +38,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
-TEMPLATE_PATH = SKILL_DIR / "templates" / "policy" / "policy_server.py.template"
-DEFAULT_BENCH_REGISTRY = (
-    Path("~/.claude/skills/benchmark-generator/registry").expanduser()
-)
+SKILL_DIR = Path(__file__).resolve().parent.parent.parent
+TEMPLATE_PATH = SKILL_DIR / "templates" / "policy-generator" / "policy_server.py.template"
+if not TEMPLATE_PATH.is_file():
+    raise SystemExit(
+        f"render_policy_server.py: TEMPLATE_PATH not found: {TEMPLATE_PATH}\n"
+        f"  Expected layout: <claude-nautilus>/templates/policy-generator/policy_server.py.template"
+    )
+DEFAULT_BENCH_REGISTRY = SKILL_DIR / "mcp" / "nautilus" / "specs" / "benchmarks"
 
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import List
 
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
+SKILL_DIR = Path(__file__).resolve().parent.parent.parent
+TEMPLATES_DIR = SKILL_DIR / "templates" / "policy-generator"
+if not TEMPLATES_DIR.is_dir():
+    raise SystemExit(
+        f"extend_base_for_serve.py: TEMPLATES_DIR not found: {TEMPLATES_DIR}\n"
+        f"  Expected layout: <claude-nautilus>/templates/policy-generator/"
+    )
 DOCKERFILE_ANCHOR = "# <<<EXTENSION_INSERT_ABOVE>>>"
 OPEN = "# --- policy-generator extensions (BEGIN) ---"
 CLOSE = "# --- policy-generator extensions (END) ---"
@@ -54,7 +60,7 @@ def extend_dockerfile(repo: Path) -> None:
     if not path.is_file():
         raise FileNotFoundError(
             f"{path} missing — base docker/ not generated; run env-generator first")
-    template = (SKILL_DIR / "templates" / "policy" / "Dockerfile.serve_extension.template").read_text()
+    template = (TEMPLATES_DIR / "Dockerfile.serve_extension.template").read_text()
     # Drop the leading template-meta comment block (everything before the first
     # blank line); keep what comes after as the actual insertion payload.
     payload_start = 0
@@ -73,7 +79,7 @@ def extend_dockerfile(repo: Path) -> None:
 
 
 def render_compose(repo: Path) -> None:
-    template_path = SKILL_DIR / "templates" / "policy" / "docker-compose.serve.yaml.template"
+    template_path = TEMPLATES_DIR / "docker-compose.serve.yaml.template"
     out_path = repo / "docker" / "docker-compose.serve.yaml"
     project_name = repo.name
     slug = _slug(project_name)

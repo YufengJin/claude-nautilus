@@ -5,17 +5,17 @@ English-only by contract; regenerated on every re-run.
 
 ## Quick start — verified prebuilt image (recommended)
 
-If this repo is in the nautilus verified registry (run `/policy` to check), skip the build entirely and pull the curated server image:
+If this repo is in the nautilus verified registry (run `/policy` to check), skip the build entirely and pull the curated server image. Substitute `<hub-user>` with the maintainer's Docker Hub username (the `image:` field in `policies.yaml` carries this):
 
 ```bash
 git clone <this repo>
 cd {{PROJECT_NAME}}
-docker pull yufengjin/{{PROJECT_NAME}}-serve:latest
-docker compose -f docker/docker-compose.serve.yaml up -d
+docker pull <hub-user>/{{PROJECT_NAME}}-serve:latest
+REGISTRY_USER=<hub-user> docker compose -f docker/docker-compose.serve.yaml up -d
 docker logs -f {{CONTAINER_NAME}}_serve   # wait for "Policy server on ws://..."
 ```
 
-The compose file's `image:` line defaults to the Hub tag — no env-var override needed. The HuggingFace cache mount (`${HOME}/.cache/huggingface`) keeps the {{CHECKPOINT_DEFAULT}} download from being repeated across container restarts.
+The compose file's `image:` defaults to `${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest`. Setting `REGISTRY_USER=<hub-user>` (or `IMAGE=<hub-user>/{{PROJECT_NAME}}-serve:latest`) makes compose use the pulled tag. The HuggingFace cache mount (`${HOME}/.cache/huggingface`) keeps the {{CHECKPOINT_DEFAULT}} download from being repeated across container restarts.
 
 If the repo is **not** registered, use the full build path below.
 

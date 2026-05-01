@@ -8,9 +8,10 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    # Default image points at the verified Docker Hub tag. Override with `IMAGE=...`
-    # to use a locally-built tag during development.
-    image: ${IMAGE:-yufengjin/{{PROJECT_NAME}}-serve:latest}
+    # Default tag = local from-scratch build. To pull a specific maintainer's
+    # verified image instead, set REGISTRY_USER (e.g. `REGISTRY_USER=yufengjin docker compose up`)
+    # or override the whole tag with `IMAGE=...`.
+    image: ${IMAGE:-${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest}
     container_name: {{CONTAINER_NAME}}_serve
     network_mode: host
     runtime: nvidia
@@ -20,16 +21,22 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
       - HF_HOME=/root/.cache/huggingface
+      # Pass-through hooks: PORT overrides --port (default 8000); MOCK_FLAG="--mock"
+      # bypasses HF model load for wire-protocol smoke tests. Examples:
+      #   docker compose -f docker/docker-compose.serve.yaml up -d
+      #   MOCK_FLAG=--mock docker compose -f docker/docker-compose.serve.yaml up -d
+      #   PORT=8001 docker compose -f docker/docker-compose.serve.yaml up -d
+      - PORT=${PORT:-8000}
+      - MOCK_FLAG=${MOCK_FLAG:-}
     volumes:
       - ..:/workspace/{{PROJECT_NAME}}
       - ${HOME}/.cache/huggingface:/root/.cache/huggingface
     ulimits:
       memlock: -1
       stack: 67108864
+    # Shell-form to let MOCK_FLAG / PORT env vars expand at container start.
+    # `exec python ...` makes python PID 1 so SIGTERM is forwarded correctly.
     command:
-      - python
-      - scripts/policy_server.py
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+      - sh
+      - -c
+      - 'exec python scripts/policy_server.py --host 0.0.0.0 --port "$$PORT" $$MOCK_FLAG'

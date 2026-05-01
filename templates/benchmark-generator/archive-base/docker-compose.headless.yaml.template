@@ -3,10 +3,10 @@ version: "3.9"
 services:
   {{SERVICE_NAME}}:
     container_name: {{CONTAINER_NAME}}
-    # Default image points at the verified Docker Hub tag (`yufengjin/<name>:latest`).
-    # Override with `IMAGE=...` for a locally-built tag. `docker compose build`
-    # will tag the build output as this image, matching what users `docker pull`.
-    image: ${IMAGE:-yufengjin/{{PROJECT_NAME}}:latest}
+    # Default tag = local from-scratch build. To pull a specific maintainer's
+    # verified image instead, set REGISTRY_USER (e.g. `REGISTRY_USER=yufengjin docker compose up`)
+    # or override the whole tag with `IMAGE=...`.
+    image: ${IMAGE:-${REGISTRY_USER:-local}/{{PROJECT_NAME}}:latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile

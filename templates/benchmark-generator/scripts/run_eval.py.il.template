@@ -44,7 +44,17 @@ import os
 import signal
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
+
+# sys.path bootstrap — repos like LIBERO use a nested layout
+# `<repo>/<pkg>/<pkg>/...` where the editable install puts the inner pkg on
+# the path but `python /workspace/<repo>/scripts/run_eval.py` sets sys.path[0]
+# to the scripts dir, missing the repo root. Inserting <repo>/ ensures
+# `import <pkg>` works regardless of how the script is launched. See TS-038.
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 import numpy as np
 
@@ -188,24 +198,27 @@ def main():
     returns, successes = [], []
     try:
         for ep in range(args.n_episodes):
+            # Capture obs from reset() — robosuite envs (robocasa, robomimic,
+            # mimicgen) have neither `get_observation()` nor `env.observation`,
+            # so we track `obs` across reset → step ourselves. gymnasium reset
+            # returns (obs, info); gym 0.21 / robosuite reset returns obs directly.
             try:
-                env.reset(seed=args.seed + ep)
+                reset_out = env.reset(seed=args.seed + ep)
             except TypeError:
-                env.reset()
+                reset_out = env.reset()
+            obs = reset_out[0] if isinstance(reset_out, tuple) and len(reset_out) == 2 else reset_out
             ep_return = 0.0
             success = False
             frames = []  # one RGB frame per step when --save_video
             task_description = getattr(args, "task_description", "") or ""
             for step in range(args.max_steps):
-                # Obtain observation (adapt to benchmark's API)
-                obs = env.get_observation() if hasattr(env, "get_observation") else env.observation
                 action = step_policy(client, args, obs, task_description)
                 step_out = env.step(action)
                 if len(step_out) == 5:
-                    _obs, reward, terminated, truncated, info = step_out
+                    obs, reward, terminated, truncated, info = step_out
                     done = terminated or truncated
                 else:
-                    _obs, reward, done, info = step_out
+                    obs, reward, done, info = step_out
                 ep_return += float(reward) if reward is not None else 0.0
                 if isinstance(info, dict) and info.get("success"):
                     success = True

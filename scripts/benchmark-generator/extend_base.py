@@ -26,9 +26,19 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import List
+
+
+# Where to pull the policy_websocket library from. Default points at YufengJin's
+# fork (the canonical at the time of writing); can be overridden via env var so
+# downstream forks/releases / private mirrors don't have to patch the source.
+POLICY_WEBSOCKET_GIT_URL = os.environ.get(
+    "POLICY_WEBSOCKET_GIT_URL",
+    "git+https://github.com/YufengJin/policy_websocket.git",
+)
 
 
 DOCKERFILE_ANCHOR = "# <<<EXTENSION_INSERT_ABOVE>>>"
@@ -71,9 +81,25 @@ def extend_dockerfile(repo: Path, flags) -> None:
             'ENV TORCH_CUDA_ARCH_LIST="7.0;7.5;8.0;8.6;8.9;9.0+PTX"')
 
     if flags.needs_vulkan:
+        # mesa-vulkan-drivers: provides lvp (Lavapipe CPU rasterizer) as the
+        # fallback ICD, so the Vulkan loader has at least one working ICD
+        # even when the NVIDIA one cannot negotiate (e.g. ABI mismatch
+        # between Ubuntu 22.04 vulkan-loader 1.3.204 and host driver 570+).
+        #
+        # libegl1 / libegl-mesa0 / libosmesa6 (TS-041): WITHOUT these EGL
+        # userspace libs, libGLX_nvidia.so.0's
+        # vk_icdNegotiateLoaderICDInterfaceVersion(7) returns
+        # VK_ERROR_INCOMPATIBLE_DRIVER (-3), so the NVIDIA ICD is silently
+        # skipped and SAPIEN's RenderSystem(cuda) only sees lvp -> raises
+        # `Failed to find a supported physical device "cuda:0"`. Installing
+        # them lets the negotiation succeed and the GPU appears as a Vulkan
+        # device. Verified against ManiSkill3 + SAPIEN 3.0.x on cuda:12.8
+        # runtime base + driver 570.211.01.
         block.append(
             'RUN apt-get update && apt-get install -y --no-install-recommends \\\n'
-            '    libvulkan1 vulkan-tools libjpeg-dev libpng-dev xvfb \\\n'
+            '    libvulkan1 vulkan-tools libvulkan-dev mesa-vulkan-drivers \\\n'
+            '    libegl1 libegl-mesa0 libosmesa6 \\\n'
+            '    libjpeg-dev libpng-dev xvfb \\\n'
             '    libxrandr2 libxcursor1 libxdamage1 libxi6 libxtst6 \\\n'
             ' && rm -rf /var/lib/apt/lists/*\n'
             'COPY docker/nvidia_icd.json /usr/share/vulkan/icd.d/nvidia_icd.json\n'
@@ -89,9 +115,23 @@ def extend_dockerfile(repo: Path, flags) -> None:
             'hydra-core omegaconf wandb tensorboardX')
 
     if flags.is_il:
+        # `policy_websocket` pulls msgpack as a transitive dep, and msgpack's
+        # build matrix sometimes resolves to an older numpy (e.g. 1.26.x) that
+        # downgrades the base image's numpy and breaks repos that pin
+        # `numpy==2.x` (robocasa hits this; see TS-034). Capture the existing
+        # numpy version BEFORE the install, and reassert it AFTER.
         block.append(
+            '# Capture base numpy version so we can restore it if msgpack\n'
+            '# transitively downgrades it (see TS-034).\n'
+            'RUN python -c "import numpy; print(numpy.__version__)" > /tmp/numpy.frozen 2>/dev/null || true\n'
             '# Policy WebSocket (run_demo, run_eval, test_random_policy_server)\n'
-            'RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git')
+            f'RUN uv pip install {POLICY_WEBSOCKET_GIT_URL}\n'
+            '# Reassert original numpy — undoes any silent downgrade from\n'
+            '# msgpack/policy_websocket transitive resolution.\n'
+            'RUN _NP=$(cat /tmp/numpy.frozen 2>/dev/null) && \\\n'
+            '    if [ -n "$_NP" ]; then \\\n'
+            '        uv pip install --force-reinstall "numpy==$_NP" --index-strategy unsafe-best-match; \\\n'
+            '    fi && rm -f /tmp/numpy.frozen')
 
     new = _insert_before_anchor(text, DOCKERFILE_ANCHOR, block)
     if new != text:

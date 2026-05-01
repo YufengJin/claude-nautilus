@@ -10,7 +10,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     # Default image tag for local from-scratch builds. Override with `IMAGE=...`
-    # to point at a registry tag (e.g. `IMAGE=yufengjin/libero:latest docker compose up`).
+    # to point at a registry tag (e.g. `IMAGE=<hub-user>/{{IMAGE_NAME}}:latest docker compose up`).
     # `docker compose build` will tag the build output with this local tag.
     image: ${IMAGE:-{{IMAGE_NAME}}:local}
     container_name: {{CONTAINER_NAME}}-headless

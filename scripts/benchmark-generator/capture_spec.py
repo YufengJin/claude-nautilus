@@ -64,7 +64,12 @@ CAMERA_KINDS = {"image_primary", "image_wrist", "image_other",
 BENCHMARK_PROPRIO_REGEX = {
     "libero":    r"^robot\d*[_-]",
     "robocasa":  r"^robot\d*[_-]",
-    "maniskill": r"^(agent|extra|sensor_data)\.",
+    # NOTE: `extra.*` keys (extra.is_grasped, extra.tcp_pose, extra.goal_pos, …)
+    # are TASK-specific in ManiSkill — they vary across PickCube / PushCube /
+    # StackCube etc., so cross-task verify fails if we treat them as proprio.
+    # Only `agent.*` (robot proprio) and `sensor_data.*` (cameras / depth /
+    # segmentation) are task-invariant. See TS-036.
+    "maniskill": r"^(agent|sensor_data)\.",
     "lerobot":   r"^observation\.state",
     "robotwin":  r"^(robot\d*[_-]|proprioception\.)",
 }
@@ -258,15 +263,20 @@ else:
     out["action_spec"].update({"shape": ["<UNKNOWN>"], "dtype": "<UNKNOWN>",
                                 "low": "<UNKNOWN>", "high": "<UNKNOWN>"})
 
-# Controller introspection (robosuite-style + 1.5.x composite_controller fallback)
+# Controller introspection — three branches:
+#   1. legacy robosuite: env.robots[0].controller.<name|control_type|input_type>
+#   2. robosuite >= 1.5: env.robots[0].composite_controller.part_controllers (dict)
+#   3. ManiSkill 3.x:    env.agent.controller.controllers (dict of part → controller)
+# See TS-037.
 controller = "<UNKNOWN>"
 components_from_composite = None
-# Prefer known robosuite parts to keep component naming reproducible across runs
-# regardless of dict iteration whim across versions / robot classes (PandaMobile,
-# Tiago, G1, etc.).
+# Stable iteration order — known parts first, unknown last. Covers robosuite
+# multi-arm naming (right/left/...) AND ManiSkill (arm/gripper/base/torso).
 PART_ORDER = ["right", "right_gripper", "left", "left_gripper",
+              "arm", "gripper",
               "base", "torso", "head"]
 try:
+    # Branch 1+2: robosuite-style — env.robots[0]
     bot = getattr(env, "robots", [None])[0]
     if bot is not None:
         ctrl = getattr(bot, "controller", None)
@@ -304,6 +314,43 @@ try:
                     components_from_composite = comps
 except Exception:
     pass
+
+# Branch 3: ManiSkill — env.agent.controller.controllers (only if branches 1/2
+# left controller as <UNKNOWN>). ManiSkill stores parts under
+# env.agent.controller.controllers["arm" | "gripper" | ...] where each entry
+# is a sub-controller like PDJointPosController / PDJointPosMimicController.
+if controller == "<UNKNOWN>":
+    try:
+        agent = getattr(env, "agent", None)
+        ms_ctrl = getattr(agent, "controller", None) if agent is not None else None
+        ms_parts = getattr(ms_ctrl, "controllers", None) if ms_ctrl is not None else None
+        if ms_parts:
+            ordered_keys = [p for p in PART_ORDER if p in ms_parts]
+            ordered_keys += [p for p in ms_parts if p not in PART_ORDER]
+            pieces = []
+            comps = []
+            for pname in ordered_keys:
+                pc = ms_parts[pname]
+                pcname = type(pc).__name__
+                pieces.append("{}={}".format(pname, pcname))
+                # ManiSkill controllers expose joint count via control_dim or
+                # by inspecting their action_space; control_dim is the modern path.
+                cd = int(getattr(pc, "control_dim", 0) or 0)
+                if cd == 0:
+                    aspace = getattr(pc, "action_space", None)
+                    cd = int(getattr(aspace, "shape", [0])[0]) if aspace is not None else 0
+                if cd > 0:
+                    if cd == 1:
+                        comps.append(pname)
+                    else:
+                        comps.extend(["{}_{}".format(pname, i) for i in range(cd)])
+            if pieces:
+                controller = "CombinedController(" + ", ".join(pieces) + ")"
+            if comps:
+                components_from_composite = comps
+    except Exception:
+        pass
+
 out["action_spec"]["controller"] = controller
 if components_from_composite is not None:
     out["action_spec"]["components"] = components_from_composite

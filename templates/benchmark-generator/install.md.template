@@ -4,17 +4,17 @@ Minimum commands to reproduce this benchmark container from a fresh clone. Gener
 
 ## Quick start — verified prebuilt image (recommended)
 
-If this repo is in the nautilus verified registry (run `/benchmark` to check), skip the build entirely and pull the curated image from Docker Hub:
+If this repo is in the nautilus verified registry (run `/benchmark` to check), skip the build entirely and pull the curated image from Docker Hub. Substitute `<hub-user>` with the maintainer's Docker Hub username (the `image:` field in `benchmarks.yaml` carries this):
 
 ```bash
 git clone <this repo>
 cd {{PROJECT_NAME}}
-docker pull yufengjin/{{PROJECT_NAME}}:latest
-docker compose -f docker/docker-compose.headless.yaml up -d
+docker pull <hub-user>/{{PROJECT_NAME}}:latest
+REGISTRY_USER=<hub-user> docker compose -f docker/docker-compose.headless.yaml up -d
 docker exec -it {{PROJECT_NAME}}_container bash
 ```
 
-The compose file's `image:` line defaults to the Hub tag, so no env-var override is needed. The mounted source overlay (`..:/workspace/{{PROJECT_NAME}}`) still picks up your local edits — the prebuilt image only ships the install + deps.
+The compose file's `image:` defaults to `${REGISTRY_USER:-local}/{{PROJECT_NAME}}:latest`. Setting `REGISTRY_USER=<hub-user>` (or directly `IMAGE=<hub-user>/{{PROJECT_NAME}}:latest`) makes compose use the pulled tag. The mounted source overlay (`..:/workspace/{{PROJECT_NAME}}`) still picks up your local edits — the prebuilt image only ships the install + deps.
 
 To stop, run the same `docker compose ... down` from the bottom of this file.
 

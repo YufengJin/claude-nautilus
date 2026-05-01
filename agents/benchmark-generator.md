@@ -53,6 +53,18 @@ All output paths live inside the target repo. This subagent does not write to th
 - CPU-only projects.
 - Incremental fix of an existing `docker/` → edit directly, do not regenerate.
 
+## Pre-fix consultation (always before deriving any fix)
+
+Whenever a step in the workflow below errors, hangs, or otherwise misbehaves, **before deriving a fix from first principles**, query the troubleshoot library:
+
+```bash
+python "${CLAUDE_PLUGIN_ROOT}/scripts/troubleshoot/lookup.py" "<error excerpt or symptom keyword>" --show-fix
+```
+
+The library at `references/troubleshoot/TS-*.md` already contains 30+ recipes for recurring failure modes (lowercase tag, robosuite obs API quirks, SAPIEN PhysX cache, mujoco unpinned sdist, init-time `input()` hangs, lerobot/diffusers re-resolving torch+numpy, …). Each file has a structured `## Fix` section.
+
+If a TS-NNN matches: read it and apply the recipe verbatim. If `lookup.py` reports `no match`: derive a fix and **append a new `references/troubleshoot/TS-NNN-<slug>.md`** + update `INDEX.md` so the next agent doesn't re-derive it.
+
 ## Prerequisite check (Step 0)
 
 Before touching anything, verify the base docker stack is in place:

@@ -24,14 +24,25 @@ from pathlib import Path
 def _audit_compose_image_default(text: str, name: str) -> list[str]:
     """Mirrors render_base._audit_rendered_compose: refuse Hub-leaking default.
 
+    Acceptable patterns for the ``image:`` default value:
+      - ``${IMAGE:-<slug>:local}``                                  (env-generator base)
+      - ``${IMAGE:-${REGISTRY_USER:-local}/<slug>...}``             (benchmark/policy generator)
+
+    Rejected: any literal Hub user prefix (e.g. ``${IMAGE:-yufengjin/...}``).
+
     Returns list of failure messages (empty if pass).
     """
     fails: list[str] = []
-    bad = re.search(r"^\s*image:\s*\$\{IMAGE:-yufengjin/", text, re.MULTILINE)
+    bad = re.search(
+        r"^\s*image:\s*\$\{IMAGE:-(?!\$\{REGISTRY_USER:-)[a-z0-9_-]+/",
+        text,
+        re.MULTILINE,
+    )
     if bad:
         fails.append(
-            f"{name}: rendered compose `image:` default leaks a Hub URL "
-            f"({bad.group(0).strip()!r}); expected `${{IMAGE:-<slug>:local}}`."
+            f"{name}: rendered compose `image:` default leaks a hardcoded Hub "
+            f"user ({bad.group(0).strip()!r}); allowed defaults are "
+            f"`${{IMAGE:-<slug>:local}}` or `${{IMAGE:-${{REGISTRY_USER:-local}}/<slug>...}}`."
         )
     return fails
 
