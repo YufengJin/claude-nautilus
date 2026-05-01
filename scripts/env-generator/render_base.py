@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """Render docker/ scaffolding for a Python + uv project (GPU-only).
 
+Subcommands:
+    probe <repo>      Write <repo>/.nautilus/probe.json. Do not render.
+    render <repo>     Read probe.json + optional install_plan.json. Write docker/.
+    all <repo>        Probe + render in one shot (legacy default).
+
+Bare-positional invocation `python render_base.py <repo>` is treated as `all`
+for back-compat with non-agent CLI users.
+
 Detects Python version, CUDA (from torch+cuXXX), and C++-extension packages,
 then builds an nvidia/cuda base image. CPU-only projects are not supported.
-
 Only supports uv-managed Python projects; rejects conda/poetry/pipenv setups
 that lack a pyproject.toml / uv.lock / requirements.txt.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import shlex
 import stat
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 try:
@@ -95,11 +104,31 @@ class Probe:
     has_pyproject: bool = False
     has_setup_py: bool = False
     has_requirements: bool = False
+    # Legacy boolean aliases — kept 1-2 versions for back-compat with downstream
+    # consumers (probe.json readers); new code should read `quirks` instead.
     has_flash_attn: bool = False
     needs_render_libs: bool = False
+    needs_setuptools_pin: bool = False  # TS-008
+    # Authoritative list of repo "quirks" that require renderer / install-plan
+    # extractor to inject specific install steps. Possible values:
+    #   has_flash_attn         — needs --no-build-isolation + devel base
+    #   needs_render_libs      — MuJoCo/robosuite needs libegl/libosmesa
+    #   needs_setuptools_pin   — TS-008 sapien/mujoco-py/robosuite/rl-games/isaacgym
+    #   needs_devel_base       — derived (cuda_variant == "devel")
+    quirks: list = None  # populated by probe_repo to list[str]
     torch_cuda_detected: bool = False
     cuda_source: str = "default"  # "default" | "torch-pin" | "host-driver"
     cuda_tag_source: str = ""     # "hub-api" | "static-table" | "synthesized"
+    # Markdown content discovery (script populates the file list; agent reads contents
+    # and fills the classification fields below — see agents/env-generator.md).
+    readme_path: str = ""              # repo-relative path to primary README, "" if absent
+    markdown_files: list = None        # repo-relative paths of all .md/.rst files (excluding vendored)
+    # Classification — owned by env-generator agent, NOT by this script. probe_repo()
+    # leaves these as defaults; agent reads markdown semantically, fills these fields,
+    # and re-writes probe.json.
+    classification: str = "unknown"    # "benchmark" | "policy" | "robot" | "plain" | "unknown"
+    classification_reason: str = ""    # one-sentence rationale, ideally quoting README
+    classification_confidence: str = "" # see references/env-generator/decision-protocol.md
 
 
 def _collect_dep_text(repo: Path) -> str:
@@ -141,7 +170,6 @@ def _detect_host_driver_cuda_max() -> str | None:
 
 
 def _parse_cuda_version(text: str) -> str | None:
-    # matches  torch==2.3.0+cu118 , torch>=2.1+cu121 , +cu124 , etc.
     m = re.search(r"\+cu(\d{2,3})", text)
     if not m:
         return None
@@ -153,13 +181,50 @@ def _parse_cuda_version(text: str) -> str | None:
     return None
 
 
+def _find_markdown_files(repo: Path, max_files: int = 200) -> tuple[str, list[str]]:
+    """Discover all markdown files under repo (relative paths), pick a primary README.
+
+    Skips vendored / build / cache directories where docs are usually irrelevant noise.
+    """
+    SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv",
+                 "dist", "build", ".tox", "third_party", "third-party", "vendor",
+                 ".pytest_cache", ".mypy_cache", ".ruff_cache", "site-packages",
+                 ".nautilus"}
+    SUFFIXES = {".md", ".rst"}
+    found: list[str] = []
+    for path in repo.rglob("*"):
+        if len(found) >= max_files:
+            break
+        if not path.is_file() or path.suffix.lower() not in SUFFIXES:
+            continue
+        if any(part in SKIP_DIRS for part in path.relative_to(repo).parts):
+            continue
+        found.append(str(path.relative_to(repo)).replace("\\", "/"))
+    found.sort()
+
+    readme = ""
+    for cand in ("README.md", "README.rst", "README.MD", "Readme.md", "readme.md", "README"):
+        if (repo / cand).is_file():
+            readme = cand
+            break
+    if not readme and found:
+        for f in found:
+            if "/" not in f:
+                readme = f
+                break
+    return readme, found
+
+
 def probe_repo(repo: Path) -> Probe:
     p = Probe()
+    p.markdown_files = []
+    p.quirks = []
     p.project_name = repo.resolve().name
     p.has_pyproject = (repo / "pyproject.toml").is_file()
     p.has_uv_lock = (repo / "uv.lock").is_file()
     p.has_setup_py = (repo / "setup.py").is_file()
     p.has_requirements = (repo / "requirements.txt").is_file()
+    p.readme_path, p.markdown_files = _find_markdown_files(repo)
 
     if p.has_pyproject and tomllib is not None:
         try:
@@ -182,14 +247,10 @@ def probe_repo(repo: Path) -> Probe:
         p.torch_cuda_detected = True
         p.cuda_source = "torch-pin"
     else:
-        # No torch+cuXXX in dep files — fall back to the host driver's CUDA upper
-        # bound. Better than the static DEFAULT_CUDA (11.8) which is too old for
-        # any modern host (RTX 30/40-series + driver >=525 supports CUDA 12+).
         host_max = _detect_host_driver_cuda_max()
         if host_max is not None:
             p.cuda_version = host_max
             p.cuda_source = "host-driver"
-        # else keep DEFAULT_CUDA from dataclass (cuda_source stays "default")
 
     try:
         major = int(p.cuda_version.split(".")[0])
@@ -201,10 +262,106 @@ def probe_repo(repo: Path) -> Probe:
         p.cuda_variant = "devel"
     if re.search(r"flash[-_]attn", dep_text, re.IGNORECASE):
         p.has_flash_attn = True
+        p.quirks.append("has_flash_attn")
 
     if re.search(r"mujoco|robosuite|gymnasium|panda3d", dep_text, re.IGNORECASE):
         p.needs_render_libs = True
+        p.quirks.append("needs_render_libs")
 
+    # TS-008: pkg_resources users break with setuptools>=81
+    if re.search(r"\bsapien\b|mujoco.?py|robosuite|rl.?games|isaacgym", dep_text, re.IGNORECASE):
+        p.needs_setuptools_pin = True
+        p.quirks.append("needs_setuptools_pin")
+
+    if p.cuda_variant == "devel":
+        p.quirks.append("needs_devel_base")
+
+    return p
+
+
+def write_probe_json(p: Probe, repo: Path) -> Path:
+    """Persist the Probe to <repo>/.nautilus/probe.json as the single source of truth.
+
+    Downstream consumers (env-generator agent, benchmark-generator, policy-generator,
+    capture_spec) must read THIS file rather than re-scanning dep files. The
+    env-generator agent updates the classification* fields after reading markdown
+    files semantically and re-writes probe.json.
+    """
+    out_dir = repo / ".nautilus"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / "probe.json"
+    payload = {
+        "project_name": p.project_name,
+        "python_version": p.python_version,
+        "cuda_version": p.cuda_version,
+        "cudnn_version": p.cudnn_version,
+        "cuda_variant": p.cuda_variant,
+        "ubuntu_version": p.ubuntu_version,
+        "has_uv_lock": p.has_uv_lock,
+        "has_pyproject": p.has_pyproject,
+        "has_setup_py": p.has_setup_py,
+        "has_requirements": p.has_requirements,
+        # Legacy aliases — drop in a future cleanup once all readers migrated to quirks
+        "has_flash_attn": p.has_flash_attn,
+        "needs_render_libs": p.needs_render_libs,
+        "needs_setuptools_pin": p.needs_setuptools_pin,
+        # Authoritative
+        "quirks": list(p.quirks or []),
+        "torch_cuda_detected": p.torch_cuda_detected,
+        "cuda_source": p.cuda_source,
+        "cuda_tag_source": p.cuda_tag_source,
+        "readme_path": p.readme_path,
+        "markdown_files": list(p.markdown_files or []),
+        "classification": p.classification,
+        "classification_reason": p.classification_reason,
+        "classification_confidence": p.classification_confidence,
+    }
+    out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return out
+
+
+def read_probe_json(repo: Path) -> dict | None:
+    """Load <repo>/.nautilus/probe.json if present; return None if absent or unreadable."""
+    p = repo / ".nautilus" / "probe.json"
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def read_install_plan_json(repo: Path) -> dict | None:
+    """Load <repo>/.nautilus/install_plan.json if present; return None otherwise.
+
+    The plan is written by the env-generator agent after reading README + markdown
+    (see references/env-generator/install-plan-schema.md). When absent, the
+    renderer falls back to the legacy Option A / Option C heuristic from probe alone.
+    """
+    p = repo / ".nautilus" / "install_plan.json"
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _probe_from_dict(d: dict) -> Probe:
+    """Reconstruct Probe from probe.json (used by `render` subcommand)."""
+    p = Probe()
+    for fld in (
+        "project_name", "python_version", "cuda_version", "cudnn_version",
+        "cuda_variant", "ubuntu_version", "has_uv_lock", "has_pyproject",
+        "has_setup_py", "has_requirements", "has_flash_attn", "needs_render_libs",
+        "needs_setuptools_pin", "torch_cuda_detected", "cuda_source",
+        "cuda_tag_source", "readme_path", "classification",
+        "classification_reason", "classification_confidence",
+    ):
+        if fld in d:
+            setattr(p, fld, d[fld])
+    p.quirks = list(d.get("quirks") or [])
+    p.markdown_files = list(d.get("markdown_files") or [])
     return p
 
 
@@ -228,7 +385,6 @@ def _query_docker_hub_tags(cuda_minor: str, timeout: float = 10.0) -> list[str]:
     Cached at ``~/.cache/nautilus/cuda_tags_<minor>.json`` for 30 days.
     Raises on network failure — caller is expected to fall back.
     """
-    import json
     import time
     import urllib.request
 
@@ -238,7 +394,7 @@ def _query_docker_hub_tags(cuda_minor: str, timeout: float = 10.0) -> list[str]:
         try:
             return json.loads(cache_path.read_text())
         except Exception:
-            pass  # corrupt cache → refetch
+            pass
     tags: list[str] = []
     url = f"{_HUB_API}?page_size=100&name={cuda_minor}"
     while url:
@@ -255,16 +411,6 @@ def _resolve_cuda_tag(cuda_minor: str, variant: str, ubuntu: str) -> tuple[str, 
     """Resolve ``cuda_minor`` → (full_tag, source).
 
     source ∈ {"hub-api", "static-table", "synthesized"}.
-
-    Strategy:
-        1. Query Docker Hub Registry API; pick highest-patch tag matching the
-           requested variant + ubuntu, preferring the newest cudnn naming
-           ("cudnn" > "cudnn9" > "cudnn8").
-        2. If API fails (offline, rate-limit, schema change) and ``cuda_minor``
-           is in ``KNOWN_CUDA_TAGS``, fall back to the static entry.
-        3. Last-ditch: synthesize ``<minor>.0-cudnn8-...``. This will likely
-           fail at FROM, but produces a debuggable error rather than silent
-           wrong tag.
     """
     try:
         tags = _query_docker_hub_tags(cuda_minor)
@@ -283,27 +429,214 @@ def _resolve_cuda_tag(cuda_minor: str, variant: str, ubuntu: str) -> tuple[str, 
             ):
                 candidates.append((m["patch"], cudnn_rank.get(m["cudnn"], -1), t))
         if candidates:
-            candidates.sort(reverse=True)  # patch desc, then cudnn rank desc
+            candidates.sort(reverse=True)
             return candidates[0][2], "hub-api"
     if cuda_minor in KNOWN_CUDA_TAGS:
         patch, cudnn, default_ub = KNOWN_CUDA_TAGS[cuda_minor]
         ub = ubuntu if ubuntu and ubuntu != DEFAULT_UBUNTU else default_ub
         return f"{patch}-{cudnn}-{variant}-ubuntu{ub}", "static-table"
-    # Last-ditch synthesis (preserves legacy behavior; likely fails at FROM)
     return f"{cuda_minor}.0-cudnn8-{variant}-ubuntu{ubuntu}", "synthesized"
 
 
 def _compute_base_image(p: Probe) -> str:
-    """Compose `nvidia/cuda:<tag>` using dynamic Docker Hub tag resolution."""
     tag, source = _resolve_cuda_tag(p.cuda_version, p.cuda_variant, p.ubuntu_version)
     p.cuda_tag_source = source
     return f"nvidia/cuda:{tag}"
 
 
-def render_file(template_text: str, p: Probe) -> str:
+# ============================================================================
+# Install-block rendering — replaces _select_install_strategy / _OPTION_A_BLOCK
+# ============================================================================
+
+def _legacy_install_block(p: Probe) -> str:
+    """Emit the install block using only structured probe (no install_plan).
+
+    Equivalent to the pre-refactor Option A (uv.lock present) / Option C (no lock)
+    heuristic. Honors `needs_setuptools_pin` quirk (TS-008).
+    """
+    lines: list[str] = []
+    quirks = set(p.quirks or [])
+
+    if "needs_setuptools_pin" in quirks:
+        lines.append(
+            '# TS-008: pin setuptools<81 — sapien/robosuite/etc import pkg_resources '
+            'which setuptools>=81 removed.'
+        )
+        lines.append(
+            'RUN uv pip install "setuptools>=62.3,<81" --index-strategy unsafe-best-match'
+        )
+
+    if p.has_uv_lock:
+        lines.append("# --- Option A: uv.lock exists (preferred) ---")
+        lines.append("WORKDIR /build")
+        lines.append("COPY pyproject.toml uv.lock ./")
+        lines.append("# If workspace members exist, copy their pyproject.toml too:")
+        lines.append("# COPY packages/<pkg>/pyproject.toml packages/<pkg>/")
+        lines.append(
+            "RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"
+        )
+    elif p.has_pyproject and p.has_setup_py:
+        lines.append(
+            "# --- Option C: pyproject.toml / setup.py (no lockfile — deps resolved at build time) ---"
+        )
+        lines.append("WORKDIR /build")
+        lines.append("COPY pyproject.toml setup.py ./")
+        lines.append("RUN uv pip install . --index-strategy unsafe-best-match")
+    elif p.has_pyproject:
+        lines.append("# --- Option C: pyproject.toml without lock (less reproducible) ---")
+        lines.append("WORKDIR /build")
+        lines.append("COPY pyproject.toml ./")
+        lines.append("RUN uv pip install . --index-strategy unsafe-best-match")
+    elif p.has_requirements:
+        lines.append("# --- Option C': requirements.txt only ---")
+        lines.append("WORKDIR /build")
+        lines.append("COPY requirements.txt ./")
+        lines.append(
+            "RUN uv pip install -r requirements.txt --index-strategy unsafe-best-match"
+        )
+
+    return "\n".join(lines)
+
+
+def _plan_install_block(plan: dict, p: Probe) -> str:
+    """Render install block from InstallationPlan + probe quirks.
+
+    See references/env-generator/install-plan-schema.md for the schema.
+    """
+    lines: list[str] = []
+    system_apt = set(plan.get("system_apt_packages") or [])
+
+    # When any uv-driven step is present, set up a build context so uv has
+    # pyproject.toml / uv.lock / requirements.txt to read. Only COPY files
+    # we know exist (probe checked) so Dockerfile doesn't fail at COPY.
+    needs_build_dir = any(
+        step.get("kind") in ("uv_sync", "uv_pip_install")
+        for step in plan.get("installation_steps") or []
+    )
+    if needs_build_dir:
+        copy_args: list[str] = []
+        if p.has_pyproject:
+            copy_args.append("pyproject.toml")
+        if p.has_uv_lock:
+            copy_args.append("uv.lock")
+        if p.has_requirements:
+            copy_args.append("requirements.txt")
+        if p.has_setup_py:
+            copy_args.append("setup.py")
+        if copy_args:
+            lines.append("WORKDIR /build")
+            lines.append(f"COPY {' '.join(copy_args)} ./")
+
+    # third_party_clones rendered before installation_steps so installs can
+    # reference /opt/third_party/X paths.
+    for clone in plan.get("third_party_clones") or []:
+        url = clone["url"]
+        dest = clone["dest"]
+        commit = clone.get("commit")
+        if commit:
+            lines.append(f"RUN git clone {url} {dest} && (cd {dest} && git checkout {commit})")
+        else:
+            lines.append(f"RUN git clone {url} {dest}")
+        if clone.get("post_clone"):
+            lines.append(f"RUN {clone['post_clone']}")
+
+    for step in plan.get("installation_steps") or []:
+        kind = step.get("kind")
+        if kind == "uv_sync":
+            args = " ".join(shlex.quote(a) for a in (step.get("args") or []))
+            lines.append(f"RUN uv sync {args}".rstrip())
+        elif kind == "uv_pip_install":
+            # shlex.quote each arg so values like `setuptools>=62.3,<81` aren't
+            # mangled by /bin/sh treating `<` as input redirection.
+            args = " ".join(shlex.quote(a) for a in (step.get("args") or []))
+            if args:
+                lines.append(
+                    f"RUN uv pip install {args} --index-strategy unsafe-best-match"
+                )
+        elif kind == "apt_install":
+            pkgs = [pk for pk in (step.get("pkgs") or []) if pk not in system_apt]
+            if not pkgs:
+                continue
+            pkgs_str = " ".join(shlex.quote(p) for p in pkgs)
+            lines.append(
+                f"RUN apt-get update && apt-get install -y {pkgs_str} && rm -rf /var/lib/apt/lists/*"
+            )
+        elif kind == "git_clone":
+            url = step["url"]
+            dest = step["dest"]
+            commit = step.get("commit")
+            if commit:
+                lines.append(
+                    f"RUN git clone {shlex.quote(url)} {shlex.quote(dest)} "
+                    f"&& (cd {shlex.quote(dest)} && git checkout {shlex.quote(commit)})"
+                )
+            else:
+                lines.append(f"RUN git clone {shlex.quote(url)} {shlex.quote(dest)}")
+        elif kind == "shell":
+            # `cmd` is intentionally passed through unquoted — author owns its shell semantics.
+            lines.append(f"RUN {step['cmd']}")
+        else:
+            lines.append(f"# WARNING: unknown InstallStep kind {kind!r} — skipped")
+
+    if not lines:
+        # Plan present but contained nothing renderable — fall back to legacy
+        return _legacy_install_block(p)
+    return "\n".join(lines)
+
+
+def _render_install_block(plan: dict | None, p: Probe) -> str:
+    """Public entry point. Falls back to legacy heuristic when plan is None."""
+    if plan is None:
+        return _legacy_install_block(p)
+    return _plan_install_block(plan, p)
+
+
+def _render_post_install_hook(plan: dict | None) -> str:
+    """Emit the entrypoint.sh first-run hook block.
+
+    Wraps post_install_hooks[when=first_run] in a sentinel guard and appends
+    every-run hooks unconditionally. Returns empty string when plan is absent
+    or has no hooks (template's {{POST_INSTALL_HOOK}} resolves to nothing).
+    """
+    if plan is None:
+        return ""
+    hooks = plan.get("post_install_hooks") or []
+    if not hooks:
+        return ""
+
+    first_run = [h["cmd"] for h in hooks if h.get("when", "first_run") == "first_run"]
+    every_run = [h["cmd"] for h in hooks if h.get("when") == "every_run"]
+
+    parts: list[str] = []
+    if first_run:
+        parts.append('if [ ! -f /tmp/.nautilus.first-run ]; then')
+        for cmd in first_run:
+            parts.append(f"    {cmd}")
+        parts.append("    touch /tmp/.nautilus.first-run")
+        parts.append("fi")
+    for cmd in every_run:
+        parts.append(cmd)
+    return "\n".join(parts)
+
+
+# ============================================================================
+# Template rendering
+# ============================================================================
+
+def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     text = template_text
 
     slug = _slug(p.project_name)
+
+    # Plan-driven slots (no-op if template lacks the placeholder)
+    install_block = _render_install_block(plan, p)
+    post_install_hook = _render_post_install_hook(plan)
+
+    # Plan-aware EXTRA_APT_PACKAGES (system_apt_packages joins existing rendering libs)
+    extra_apt_pkgs = []
+    if plan and plan.get("system_apt_packages"):
+        extra_apt_pkgs.extend(plan["system_apt_packages"])
+
     replacements = {
         "{{PROJECT_NAME}}": slug,
         "{{BASE_IMAGE}}": _compute_base_image(p),
@@ -316,14 +649,86 @@ def render_file(template_text: str, p: Probe) -> str:
         "{{SERVICE_NAME}}": slug,
         "{{IMAGE_NAME}}": slug,
         "{{CONTAINER_NAME}}": slug,
-        "{{EXTRA_APT_PACKAGES}}": "",
+        "{{EXTRA_APT_PACKAGES}}": " ".join(extra_apt_pkgs),
         "{{CONDITIONAL_RENDERING_LIBS}}": "",
         "{{THIRD_PARTY_DEPS}}": "",
         "{{EXTRA_PIP_INSTALLS}}": "",
         "{{EXTRA_ENTRYPOINT_STEPS}}": "",
+        "{{INSTALL_BLOCK}}": install_block,
+        "{{POST_INSTALL_HOOK}}": post_install_hook,
     }
     for k, v in replacements.items():
         text = text.replace(k, v)
+
+    # Back-compat: if template lacks {{INSTALL_BLOCK}} (legacy template not yet
+    # updated), fall back to the pre-refactor _select_install_strategy logic so
+    # the file still builds. Detect by checking whether the legacy Option A
+    # marker is still present after substitution.
+    if "# --- Option A: uv.lock exists (preferred) ---" in text and "{{INSTALL_BLOCK}}" not in template_text:
+        text = _legacy_select_install_strategy(text, p)
+
+    return text
+
+
+# Legacy install-strategy switching — only used when a template still has the
+# Option A/C comment blocks rather than {{INSTALL_BLOCK}}. New templates use
+# the placeholder and skip this entirely.
+_OPTION_A_BLOCK = """\
+# --- Option A: uv.lock exists (preferred) ---
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+# If workspace members exist, copy their pyproject.toml too:
+# COPY packages/<pkg>/pyproject.toml packages/<pkg>/
+RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"""
+
+_OPTION_A_NOLOCKFILE = """\
+# --- Option A: uv.lock exists (preferred) ---
+# No uv.lock present — skipped. Use Option C instead.
+# WORKDIR /build
+# COPY pyproject.toml uv.lock ./
+# RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"""
+
+_OPTION_C_COMMENT = """\
+# --- Option C: pyproject.toml without lock (less reproducible) ---
+# COPY pyproject.toml ./
+# RUN uv pip install --no-deps -r pyproject.toml --index-strategy unsafe-best-match"""
+
+_OPTION_C_ACTIVE = """\
+# --- Option C: pyproject.toml / setup.py (no lockfile — deps resolved at build time) ---
+WORKDIR /build
+COPY pyproject.toml setup.py ./
+RUN uv pip install . --index-strategy unsafe-best-match"""
+
+_OPTION_C_ACTIVE_NOSETUPY = """\
+# --- Option C: pyproject.toml without lock (less reproducible) ---
+WORKDIR /build
+COPY pyproject.toml ./
+RUN uv pip install . --index-strategy unsafe-best-match"""
+
+_SETUPTOOLS_PIN_LINE = (
+    "# TS-008: pin setuptools<81 — sapien/robosuite/etc import pkg_resources "
+    "which setuptools>=81 removed.\n"
+    "RUN uv pip install \"setuptools>=62.3,<81\" --index-strategy unsafe-best-match\n"
+)
+
+_OPTION_A_ANCHOR = "# --- Option A: uv.lock exists (preferred) ---"
+
+
+def _legacy_select_install_strategy(text: str, p: Probe) -> str:
+    """Pre-refactor strategy switching kept for templates that still ship the
+    Option A/C comment blocks. New templates use {{INSTALL_BLOCK}}.
+    """
+    if "needs_setuptools_pin" in (p.quirks or []) and _OPTION_A_ANCHOR in text:
+        text = text.replace(_OPTION_A_ANCHOR, _SETUPTOOLS_PIN_LINE + _OPTION_A_ANCHOR, 1)
+
+    if p.has_uv_lock:
+        return text
+
+    text = text.replace(_OPTION_A_BLOCK, _OPTION_A_NOLOCKFILE, 1)
+    if p.has_setup_py:
+        text = text.replace(_OPTION_C_COMMENT, _OPTION_C_ACTIVE, 1)
+    else:
+        text = text.replace(_OPTION_C_COMMENT, _OPTION_C_ACTIVE_NOSETUPY, 1)
     return text
 
 
@@ -332,33 +737,34 @@ def find_unresolved(text: str) -> list[str]:
 
 
 def _audit_rendered_compose(text: str, out_name: str) -> None:
-    """Refuse to write a from-scratch compose whose ``image:`` default leaks a Hub URL.
+    """Refuse to write a from-scratch compose whose ``image:`` default hardcodes a maintainer.
 
-    The base template default is ``${IMAGE:-<slug>:local}``. Rewriting that to
-    ``${IMAGE:-yufengjin/<name>:latest}`` (or any other registry-namespaced tag)
-    breaks the from-scratch reproduction path: ``docker compose up -d`` without
-    ``--build`` silently pulls a Hub image instead of using the local build.
-    This is meta-bug L1-0 — see agents/env-generator.md.
+    See agents/env-generator.md meta-bug L1-0.
     """
-    bad = re.search(r"^\s*image:\s*\$\{IMAGE:-yufengjin/", text, re.MULTILINE)
+    bad = re.search(
+        r"^\s*image:\s*\$\{IMAGE:-(?!\$\{REGISTRY_USER:-)[a-z0-9_-]+/",
+        text,
+        re.MULTILINE,
+    )
     if bad:
         sys.exit(
             f"\nAUDIT FAIL [{out_name}]: rendered compose `image:` default leaks "
-            f"a Hub URL ({bad.group(0).strip()!r}).\n"
-            f"For Step 0 miss / from-scratch path, default must be "
-            f"`${{IMAGE:-<slug>:local}}`. See agents/env-generator.md meta-bug L1-0."
+            f"a hardcoded Hub user ({bad.group(0).strip()!r}).\n"
+            f"Allowed defaults: `${{IMAGE:-<slug>:local}}` or "
+            f"`${{IMAGE:-${{REGISTRY_USER:-local}}/<slug>...}}`. "
+            f"See agents/env-generator.md meta-bug L1-0."
         )
 
 
 def _print_probe(p: Probe) -> None:
     print(f"\n=== Probe results ===")
     print(f"  project_name:      {p.project_name}")
-    print(f"  python_version:    {p.python_version}")
     cuda_note = {
         "torch-pin":   "  (from torch+cuXXX in dep files)",
         "host-driver": "  (from host nvidia-smi driver capability — no torch dep pinned)",
         "default":     "  (static default; no torch+cuXXX, no host nvidia-smi)",
     }.get(p.cuda_source, "")
+    print(f"  python_version:    {p.python_version}")
     print(f"  cuda_version:      {p.cuda_version}{cuda_note}")
     print(f"  cudnn_version:     {p.cudnn_version}")
     print(f"  cuda_variant:      {p.cuda_variant}")
@@ -373,32 +779,26 @@ def _print_probe(p: Probe) -> None:
     print(f"  has_pyproject:     {p.has_pyproject}")
     print(f"  has_setup_py:      {p.has_setup_py}")
     print(f"  has_requirements:  {p.has_requirements}")
-    print(f"  has_flash_attn:    {p.has_flash_attn}")
-    print(f"  needs_render_libs: {p.needs_render_libs}")
+    print(f"  quirks:            {p.quirks or []}")
+    print(f"  readme_path:       {p.readme_path or '(none)'}")
+    print(f"  markdown_files:    {len(p.markdown_files or [])} indexed")
+    print(f"  classification:    {p.classification}  (filled by agent after reading markdown)")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Render docker/ scaffolding for a Python + uv project.",
+# ============================================================================
+# Subcommands
+# ============================================================================
+
+def _validate_repo_signals(repo: Path) -> None:
+    """Common gate: must have at least one uv signal; warn on conda/poetry/pipenv coexistence."""
+    has_uv_signals = any(
+        (repo / f).is_file() for f in
+        ("uv.lock", "pyproject.toml", "requirements.txt", "setup.py")
     )
-    parser.add_argument("repo", type=Path, help="Repo root (must contain pyproject.toml or requirements.txt)")
-    parser.add_argument("--dry-run", action="store_true", help="Print probe, write nothing")
-    parser.add_argument("--force", action="store_true", help="Overwrite existing docker/")
-    parser.add_argument("--python", help="Override Python version (e.g. 3.11)")
-    parser.add_argument("--cuda", help="Override CUDA version (e.g. 12.1)")
-    parser.add_argument("--cuda-variant", choices=["devel", "runtime"], help="Override CUDA base variant")
-    parser.add_argument("--project-name", help="Override project name")
-    args = parser.parse_args()
-
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        sys.exit(f"error: repo root {repo} is not a directory")
-
-    has_uv_signals = any((repo / f).is_file() for f in ("uv.lock", "pyproject.toml", "requirements.txt"))
     forbidden = check_forbidden(repo)
 
     if not has_uv_signals:
-        msg = f"error: {repo} contains no pyproject.toml/uv.lock/requirements.txt."
+        msg = f"error: {repo} contains no pyproject.toml/uv.lock/requirements.txt/setup.py."
         if forbidden:
             msg += f"\n       Detected {', '.join(forbidden)} — this skill only supports uv. Migrate first."
         sys.exit(msg)
@@ -410,34 +810,29 @@ def main() -> None:
             file=sys.stderr,
         )
 
-    p = probe_repo(repo)
 
-    if args.project_name:
+def _apply_cli_overrides(p: Probe, args) -> None:
+    if getattr(args, "project_name", None):
         p.project_name = args.project_name
-    if args.python:
+    if getattr(args, "python", None):
         p.python_version = args.python
-    if args.cuda:
+    if getattr(args, "cuda", None):
         p.cuda_version = args.cuda
         try:
             p.cudnn_version = "cudnn9" if int(args.cuda.split(".")[0]) >= 12 else "cudnn8"
         except (ValueError, IndexError):
             pass
-    if args.cuda_variant:
+    if getattr(args, "cuda_variant", None):
         p.cuda_variant = args.cuda_variant
+        if args.cuda_variant == "devel" and "needs_devel_base" not in (p.quirks or []):
+            p.quirks.append("needs_devel_base")
 
-    _print_probe(p)
 
+def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> None:
+    """Shared render pipeline used by `render` and `all`."""
     out_dir = repo / "docker"
-
-    if args.dry_run:
-        print(f"\n[dry-run] would write:")
-        for _, out_name in TEMPLATE_FILES:
-            print(f"  {out_dir / out_name}")
-        return
-
-    if out_dir.exists() and not args.force:
+    if out_dir.exists() and not force:
         sys.exit(f"\nerror: {out_dir} already exists. Pass --force to overwrite.")
-
     out_dir.mkdir(parents=True, exist_ok=True)
 
     all_unresolved: set[str] = set()
@@ -446,7 +841,7 @@ def main() -> None:
         tpl_path = TEMPLATES_DIR / tpl_name
         if not tpl_path.is_file():
             sys.exit(f"error: template {tpl_path} missing")
-        rendered = render_file(tpl_path.read_text(), p)
+        rendered = render_file(tpl_path.read_text(), p, plan=plan)
         all_unresolved.update(find_unresolved(rendered))
 
         if out_name.startswith("docker-compose."):
@@ -464,11 +859,129 @@ def main() -> None:
         for ph in sorted(all_unresolved):
             print(f"  {ph}", file=sys.stderr)
 
+
+def do_probe(args) -> None:
+    repo = args.repo.resolve()
+    if not repo.is_dir():
+        sys.exit(f"error: repo root {repo} is not a directory")
+    _validate_repo_signals(repo)
+
+    p = probe_repo(repo)
+    _apply_cli_overrides(p, args)
+    _print_probe(p)
+
+    if args.dry_run:
+        print(f"\n[dry-run] would write {repo / '.nautilus' / 'probe.json'}")
+        return
+
+    probe_path = write_probe_json(p, repo)
+    print(f"\nwrote {probe_path}")
+    print(
+        f"({len(p.markdown_files or [])} markdown files indexed; "
+        f"classification field is 'unknown' until env-generator agent fills it)"
+    )
+    print(f"\nnext step: env-generator agent reads README + markdown, writes install_plan.json + classification fields.")
+
+
+def do_render(args) -> None:
+    repo = args.repo.resolve()
+    if not repo.is_dir():
+        sys.exit(f"error: repo root {repo} is not a directory")
+
+    probe_dict = read_probe_json(repo)
+    if probe_dict is None:
+        sys.exit(
+            f"error: {repo}/.nautilus/probe.json missing.\n"
+            f"       Run `python render_base.py probe {repo}` first."
+        )
+    p = _probe_from_dict(probe_dict)
+    _apply_cli_overrides(p, args)
+
+    plan = read_install_plan_json(repo)
+    if plan is None:
+        print(
+            f"note: no install_plan.json — falling back to legacy Option A/C heuristic.",
+            file=sys.stderr,
+        )
+
+    _print_probe(p)
+    if args.dry_run:
+        print(f"\n[dry-run] would write:")
+        for _, out_name in TEMPLATE_FILES:
+            print(f"  {repo / 'docker' / out_name}")
+        return
+
+    _render_to_disk(repo, p, plan, args.force)
     print(f"\nnext steps:")
     print(f"  cd {repo}")
     print(f"  bash docker/check_prereqs.sh")
     print(f"  docker compose -f docker/docker-compose.headless.yaml build")
     print(f"  docker compose -f docker/docker-compose.headless.yaml up -d")
+
+
+def do_all(args) -> None:
+    """Legacy single-shot: probe + render together. Reads install_plan.json if it exists."""
+    repo = args.repo.resolve()
+    if not repo.is_dir():
+        sys.exit(f"error: repo root {repo} is not a directory")
+    _validate_repo_signals(repo)
+
+    p = probe_repo(repo)
+    _apply_cli_overrides(p, args)
+    _print_probe(p)
+
+    if args.dry_run:
+        print(f"\n[dry-run] would write:")
+        for _, out_name in TEMPLATE_FILES:
+            print(f"  {repo / 'docker' / out_name}")
+        return
+
+    plan = read_install_plan_json(repo)
+    if plan is None:
+        print(f"\nnote: no install_plan.json — using legacy Option A/C heuristic.", file=sys.stderr)
+
+    _render_to_disk(repo, p, plan, args.force)
+    probe_path = write_probe_json(p, repo)
+    print(f"  wrote {probe_path}")
+    print(
+        f"        ({len(p.markdown_files or [])} markdown files indexed; "
+        f"classification field is 'unknown' until env-generator agent fills it)"
+    )
+
+    print(f"\nnext steps:")
+    print(f"  cd {repo}")
+    print(f"  bash docker/check_prereqs.sh")
+    print(f"  docker compose -f docker/docker-compose.headless.yaml build")
+    print(f"  docker compose -f docker/docker-compose.headless.yaml up -d")
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("probe", "render", "all"):
+        cmd = argv[0]
+        argv = argv[1:]
+    else:
+        cmd = "all"  # back-compat for `python render_base.py <repo>`
+
+    parser = argparse.ArgumentParser(
+        prog=f"render_base.py {cmd}" if cmd != "all" or (sys.argv[1:2] == ["all"]) else "render_base.py",
+        description=f"Render docker/ scaffolding ({cmd} subcommand).",
+    )
+    parser.add_argument("repo", type=Path, help="Repo root (must contain pyproject.toml or requirements.txt)")
+    parser.add_argument("--dry-run", action="store_true", help="Print probe / would-write list, write nothing")
+    parser.add_argument("--force", action="store_true", help="Overwrite existing docker/")
+    parser.add_argument("--python", help="Override Python version (e.g. 3.11)")
+    parser.add_argument("--cuda", help="Override CUDA version (e.g. 12.1)")
+    parser.add_argument("--cuda-variant", choices=["devel", "runtime"], help="Override CUDA base variant")
+    parser.add_argument("--project-name", help="Override project name")
+    args = parser.parse_args(argv)
+
+    if cmd == "probe":
+        do_probe(args)
+    elif cmd == "render":
+        do_render(args)
+    else:
+        do_all(args)
 
 
 if __name__ == "__main__":

@@ -158,7 +158,7 @@ nautilus/
 │   └── model-finetune.md
 │
 ├── scripts/                                  ← L4 deterministic CLIs, per-owner subdirs
-│   ├── env-generator/                          render_base.py, classify.py
+│   ├── env-generator/                          render_base.py
 │   ├── benchmark-generator/                    extend_base.py, capture_spec.py
 │   ├── policy-generator/                       extract_inference, recon_policy, match_benchmarks,
 │   │                                           render_policy_server, extend_base_for_serve

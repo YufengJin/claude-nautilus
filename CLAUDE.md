@@ -72,7 +72,7 @@ L2 vs L3 are **not the same axis**:
 
 ```
 scripts/
-  env-generator/      render_base.py, classify.py
+  env-generator/      render_base.py
   benchmark-generator/ extend_base.py, capture_spec.py
   policy-generator/   extract_inference.py, recon_policy.py, match_benchmarks.py,
                       render_policy_server.py, extend_base_for_serve.py

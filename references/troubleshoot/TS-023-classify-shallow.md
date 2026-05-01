@@ -1,36 +1,34 @@
 ---
 ts_id: TS-023
 slug: classify-shallow
-title: classify.py only scans top-level files; misses subdir signals
+title: (OBSOLETE) classify.py only scans top-level files; misses subdir signals
 applies_to_tasks: [T06-classify]
 symptom_signatures:
   - regex: 'classification:\s*plain'
   - regex: 'category:\s*plain'
   - regex: 'no benchmark signals found'
-severity: warn
+severity: obsolete
 ---
 
-# TS-023: classify.py only scans top-level files
+# TS-023: classify.py only scans top-level files (OBSOLETE)
 
-## Symptom
-A repo that clearly contains benchmark code (e.g. RoboTwin's nested `RoboTwin/scripts/*` importing `sapien`) is classified as `plain` because the top-level `setup.py` doesn't show a benchmark signal.
+## Status
+**Obsolete as of the env-generator refactor.** `classify.py` has been deleted. Classification is now performed semantically by the `env-generator` agent itself (Step 7 of `agents/env-generator.md`), which reads README + every markdown file under the repo (excluding vendored dirs) — see Step 2 of the workflow. Subdir signals are covered by the `markdown_files` index that `render_base.py probe` writes to `<repo>/.nautilus/probe.json`.
 
-## Root cause
-The original `classify.py` walked only the immediate top of the repo. Strong benchmark signals frequently live in subdirectories: `<repo>/scripts/`, `<repo>/<pkg>/envs/`, etc.
+## Original symptom
+A repo that clearly contains benchmark code (e.g. RoboTwin's nested `RoboTwin/scripts/*` importing `sapien`) was classified as `plain` because the top-level `setup.py` didn't show a benchmark signal.
 
-## Fix
-Use `git ls-files` (or a recursive `pathlib.Path.rglob`) and grep across the entire repo for benchmark-suite imports:
+## Original root cause
+The deleted `classify.py` walked only the immediate top of the repo. Strong benchmark signals frequently live in subdirectories: `<repo>/scripts/`, `<repo>/<pkg>/envs/`, etc.
 
-```bash
-git ls-files | xargs grep -l "import sapien\|import mani_skill\|import libero\|import robocasa\|import robosuite\|from isaacgym\|import mujoco_mjx\|from mujoco import mjx"
-```
+## How the new pipeline avoids it
+1. `render_base.py probe` walks the repo with `rglob` (capped at 200 files) and indexes every `.md/.rst` into `probe.json:markdown_files`.
+2. The agent's Step 2 reads all of those markdowns, capturing the elevator pitch and "what this repo IS" sections.
+3. Step 7 makes the verdict from prose understanding, not regex over deps.
 
-Record the matched file paths in `history.md` so operators can audit the classification.
-
-## Implementation
-On the to-do list. The new T06-classify task should call into this updated logic. Output should include "matched signal paths" alongside the classification verdict.
+If the new pipeline ever misclassifies a deeply nested repo, file a new TS recipe describing the README phrasing that confused the agent — do not resurrect the old grep-based classifier.
 
 ## Cross-references
-- Bug log: `bug-logs/03-robotwin.md` Bug-L1-2
-- skill-improvements.md: P4-1
-- Karpathy guideline: surface assumptions — top-level scanning is incomplete for nested research projects
+- Replaced by: `agents/env-generator.md` Steps 2 + 7
+- Removed file: `scripts/env-generator/classify.py`
+- Original bug log: `harness-refactor/bug-logs/03-robotwin.md` Bug-L1-2

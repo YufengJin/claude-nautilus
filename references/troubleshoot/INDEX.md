@@ -23,7 +23,7 @@
 | TS-020 | uv-managed venv has no 'pip' binary; use 'uv pip' or 'python -m pip' | warn | T05-base-smoke, T12-smoke-l2 |
 | TS-021 | upstream __init__.py calls input() or loads assets at import time | warn | T05-base-smoke, T12-smoke-l2, T13-smoke-l3 |
 | TS-022 | tail -f /dev/null + entrypoint editable install race | warn | T05-base-smoke, T11-smoke-l1, T12-smoke-l2 |
-| TS-023 | classify.py only scans top-level files; misses subdir signals | warn | T06-classify |
+| TS-023 | (OBSOLETE) classify.py deleted; classification now semantic in env-generator agent | obsolete | T06-classify |
 | TS-024 | python_requires lower-bound is unreliable; check pyproject/.python-version/CI first | warn | T01-probe |
 | TS-025 | conda_env.yaml-only repos need semi-automated migration to uv/pip | warn | T01-probe |
 | TS-026 | Dockerfile multi-line RUN parser foot-guns | warn | T02-render-base, T04-build |
@@ -31,10 +31,18 @@
 | TS-028 | benchmark soft-deps detected via stderr WARNING scan | warn | T12-smoke-l2, T13-smoke-l3 |
 | TS-029 | smoke must support strict / partial-degraded / blocked grades | info | T05-base-smoke, T11-smoke-l1, T12-smoke-l2, T13-smoke-l3 |
 | TS-030 | 'imports mujoco' alone is not a benchmark signal; require dual signals | warn | T06-classify |
+| TS-033 | IL template's env.get_observation fallback breaks robosuite envs | hard-fail | T08-il-templates, T12-smoke-l2, T13-smoke-l3 |
+| TS-034 | policy_websocket → msgpack silently downgrades numpy | hard-fail | T09-bench-extend, T10-bench-rebuild, T12-smoke-l2 |
+| TS-035 | docker-compose.serve.yaml lacks --mock / --port toggles | warn | T11-extend-docker, T13-smoke-l3, T14-integration |
+| TS-036 | BENCHMARK_PROPRIO_REGEX["maniskill"] included extra.* (task-specific) | warn | T13-smoke-l3, T15-spec-capture |
+| TS-037 | capture_spec.py controller introspection misses ManiSkill | warn | T15-spec-capture |
+| TS-038 | IL template missing sys.path bootstrap → ModuleNotFoundError on nested-pkg layouts | warn | T08-il-templates, T13-smoke-l3 |
+| TS-042 | render_base.py must shlex.quote install_plan args; `<81` parsed as shell redirection | hard-fail | T02-render-base, T04-build |
+| TS-043 | torch wheel built against newer CUDA than host driver supports → `cuda_available=False` | hard-fail | T02-render-base, T05-base-smoke, T12-smoke-l2 |
 
 ## Statistics
-- Total recipes: 29
-- Severity breakdown — hard-fail: 12, info: 1, warn: 16
+- Total recipes: 37
+- Severity breakdown — hard-fail: 16, info: 1, warn: 20
 - Coverage by task:
   - T01-probe: 5
   - T02-render-base: 5
