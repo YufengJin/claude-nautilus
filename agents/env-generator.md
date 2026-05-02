@@ -52,6 +52,13 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
   "history_md_path": "<repo>/history.md",
   "quirks_resolved": ["has_uv_lock", "needs_vulkan_icd", "is_isaacgym", "..."],
   "is_isaacgym": false,
+  "existing_dockerfiles_used": ["Dockerfile", "docker/Dockerfile.train"],
+  "image_pre_check": {
+    "image_tag":   "<slug>:local",
+    "existed":     false,
+    "user_action": "none|overwrite|new_tag|reuse",
+    "final_image": "<slug>:local"
+  },
   "pre_elect": "<see decision-protocol.md>",
   "install_plan_confidence": "<see decision-protocol.md>",
   "classification_confidence": "<see decision-protocol.md>",
@@ -60,6 +67,10 @@ The Dockerfile's install block is driven by the `InstallationPlan` — uv is the
 ```
 
 `quirks_resolved` mirrors `<repo>/.nautilus/probe.json:quirks` verbatim — it is the authoritative list of which env-level decisions kicked in. Downstream sub-subagents (benchmark-generator, policy-generator) **read this field directly** rather than re-probing the repo (env-generator already saw everything env-level). `is_isaacgym` is a convenience flag = `"is_isaacgym" in quirks_resolved`.
+
+`existing_dockerfiles_used` is the subset of `<repo>/.nautilus/probe.json:existing_dockerfiles` that you actually mined for InstallationPlan evidence in Step 2 (could be a subset if some shipped Dockerfiles were obviously stale or unrelated). Empty list when the repo doesn't ship a Dockerfile at all — pure README-driven flow.
+
+`image_pre_check` records the Step 5.5 outcome: did a local image with the default tag already exist, what did the user choose, and what tag was ultimately built. `final_image` is what you pass through `IMAGE=<tag>` to subsequent build / up commands; downstream sub-subagents should read this rather than guessing the tag.
 
 `verified_match` and `quick_start` are populated **only when classification == already_verified** (Step 0). `install_md_path` is populated **for all classifications except `already_verified`** — env-generator is the sole owner of `install.md` (the install recipe describes the *environment*, which is env-generator's domain). `history_md_path` is populated **only when classification == plain**; for benchmark / policy / robot the matching sub-subagent owns its own `history.md` (it has smoke-L3 / classifier evidence that env-generator never sees) plus optional domain receipts (`benchmark.md`, `policy.md`).
 
@@ -124,7 +135,9 @@ If user picks (b) or both lookups miss → fall through to Step 1.
 python "${CLAUDE_PLUGIN_ROOT}/scripts/env-generator/render_base.py" probe <repo>
 ```
 
-Writes `<repo>/.nautilus/probe.json` with structured fields (Python version, CUDA, has_uv_lock, quirks list, markdown_files index, …) and **does not render docker/**. The classification field stays `"unknown"` — Step 7 fills it.
+Writes `<repo>/.nautilus/probe.json` with structured fields (Python version, CUDA, has_uv_lock, quirks list, markdown_files index, `existing_dockerfiles` index, …) and **does not render docker/**. The classification field stays `"unknown"` — Step 7 fills it.
+
+`existing_dockerfiles` lists repo-relative paths of Dockerfiles that the repo *itself* ships (root `Dockerfile`, `docker/Dockerfile*`, `.devcontainer/Dockerfile`). The probe filters out files that look nautilus-generated (the template's `# … uv-managed Python environment` header) so a re-run with `--force` doesn't loop our own previous output back in as evidence. Empty list = repo has no upstream Dockerfile → pure README-driven flow (current default; nothing extra to do).
 
 The `quirks` list (authoritative source for all "this repo needs fix X" decisions):
 
@@ -164,16 +177,32 @@ Cap each file at the first 400 lines (large doc dumps are usually appendices). E
 - Post-install / first-run setup (HF token, dataset bootstrap, weight download)
 - Third-party dependencies (submodules, third_party C++ builds)
 
-This is the **single, canonical read** of repo markdown. Step 7 reuses what you read here — do not re-read.
+#### Step 2b — Read repo-shipped Dockerfiles (when present)
+
+If `probe.json:existing_dockerfiles` is non-empty, **also read every file in that list**. Repo-shipped Dockerfiles are usually a more reliable install reference than README prose: they document the exact `apt-get install` lines, the precise `pip install` index URLs (e.g. `+cu121` torch index), the `git clone <url> && cd && checkout <commit>` for third-party C++ deps, and any `ENV` / post-install steps. Mine them for:
+
+- system apt packages → InstallationPlan `system_apt_packages` + `apt_install` steps
+- pinned torch / pip index URLs → `uv_pip_install` step args (`--index-url`, `--extra-index-url`)
+- third-party clones → InstallationPlan `third_party_clones`
+- post-install hooks (model download, dataset bootstrap) → InstallationPlan `post_install_hooks`
+- environment variables (TORCH_CUDA_ARCH_LIST, CUDA_HOME, MUJOCO_GL, …) → InstallationPlan `runtime_env_vars`
+
+Quote the exact Dockerfile line in `evidence.dockerfile_quotes[]` (analogous to `evidence.readme_quotes[]`); the install-plan-schema accepts both. **Do not blindly copy**: still translate to nautilus convention (uv instead of pip, `/opt/third_party/<name>` for third-party clones, no `COPY . .` of the source tree). Discard parts that contradict the nautilus base image (e.g. their FROM `pytorch/pytorch:...` → ignore; we use `nvidia/cuda:...`).
+
+Record which Dockerfiles you ended up using in the output JSON's `existing_dockerfiles_used` list (could be a subset if some files turned out to be stale / unrelated, e.g. a downstream user's `Dockerfile.aws-deploy`).
+
+**No Dockerfile in the repo?** Skip Step 2b silently — `existing_dockerfiles_used = []`; the README-only path is the default and unchanged.
+
+This (Step 2 + 2b) is the **single, canonical read** of repo documentation. Step 7 reuses what you read here — do not re-read.
 
 ### Step 3 — Emit InstallationPlan
 
 Write `<repo>/.nautilus/install_plan.json` per `references/env-generator/install-plan-schema.md`. The plan is a structured digest of the install instructions you found in Step 2.
 
 Hard requirements:
-- Every entry in `installation_steps` that came from prose (not from `pyproject.toml` / `requirements.txt`) must be backed by ≥1 README quote in `evidence.readme_quotes`.
-- Vague decisions (README says "install pytorch matching your CUDA" with no version) go into `evidence.ambiguities` with the default you picked.
-- `quirks` from `probe.json`: auto-inject the corresponding step (per the table in `install-plan-schema.md`) UNLESS the README already prescribes the same fix; in that case use the README's exact command and record the quote.
+- Every entry in `installation_steps` that came from prose (not from `pyproject.toml` / `requirements.txt`) must be backed by ≥1 quote in `evidence.readme_quotes` **or** `evidence.dockerfile_quotes` (Step 2b).
+- Vague decisions (README says "install pytorch matching your CUDA" with no version) go into `evidence.ambiguities` with the default you picked. If a repo-shipped Dockerfile resolves the ambiguity (pins a concrete index URL / version), prefer the Dockerfile's value and quote the line.
+- `quirks` from `probe.json`: auto-inject the corresponding step (per the table in `install-plan-schema.md`) UNLESS the README **or** a shipped Dockerfile already prescribes the same fix; in that case use their exact command and record the quote.
 
 If the README provides no install instructions worth digesting (rare; e.g. pure utility lib), you may skip writing `install_plan.json` and rely on the legacy Option A/C heuristic. Flag this in `evidence.ambiguities` of any partial plan you write, or note it in the Step 4 receipt as `install_plan_confidence = "fallback_probe_only"`.
 
@@ -192,6 +221,46 @@ Reads `probe.json` + `install_plan.json` (if present) and writes the 6 template 
 #### Default `image:` field
 
 Compose template renders to `image: ${IMAGE:-{{PROJECT_NAME}}:local}` → `<slug>:local`. Acceptable variants: `${IMAGE:-<slug>:local}` or `${IMAGE:-${REGISTRY_USER:-local}/<slug>...}` (the latter lets users opt in to a maintainer's prebuilt image via `REGISTRY_USER=<hub-user>`). `render_base._audit_rendered_compose()` raises `AUDIT FAIL` if a Hub user is hardcoded. (See `## Constraints` — meta-bug L1-0.)
+
+### Step 5.5 — Image conflict pre-check (before any build)
+
+Before invoking the smoke probe (which builds), check whether a local image with the same default tag already exists. **Do not silently overwrite it** — the user may have an in-progress debug image they want to keep.
+
+```bash
+SLUG=$(jq -r '.project_name' <repo>/.nautilus/probe.json | tr 'A-Z_' 'a-z-' | sed 's/[^a-z0-9-]//g')
+IMAGE_TAG="${SLUG}:local"
+docker image inspect "$IMAGE_TAG" --format '{{.Id}} {{.Created}}' 2>/dev/null
+```
+
+- Exit code 0 → image already exists. Capture the `Id` + `Created` timestamp.
+- Non-zero → no conflict, proceed straight to Step 6 with `final_image = "<slug>:local"`.
+
+When a conflict exists, call `AskUserQuestion` with these three options:
+
+1. **Overwrite** — rebuild on top, drop the previous layer cache for this tag. Use when the previous image is stale / unwanted.
+2. **Use a different tag** — keep both. Build the new image as `<slug>:<suffix>-local` (default suffix from current ISO timestamp `YYYYMMDD-HHMM`, but accept user override). All subsequent `docker compose build` / `up` calls in this run must export `IMAGE=<slug>:<suffix>-local`.
+3. **Reuse existing image** — skip build entirely; jump to Step 6 with `smoke.build = "skipped"`. Tier 1+2 still run against whatever the existing image contains. Risky, but useful when the user knows the image is fresh from this same nautilus run.
+
+Quote the existing image's age + ID in the question text so the user has signal:
+
+```
+A local image `<slug>:local` already exists.
+  ID:      sha256:abc123…
+  Created: 2026-04-30T12:34:56Z (2 days ago)
+Building again with the same tag will overwrite the entry in `docker images`.
+```
+
+Persist the decision into the output JSON's `image_pre_check` field. The `IMAGE` env var pipeline is already wired:
+
+- `render_base.py` Step 5 always writes a default `<repo>/docker/.env` containing `IMAGE=<slug>:local` (with a `# nautilus-managed defaults` marker on line 1). Docker compose auto-loads it from `docker/`.
+- For **option 2 / option 3**, just rewrite that one line — no need to create the file:
+  ```bash
+  sed -i 's/^IMAGE=.*/IMAGE=<final-tag>/' <repo>/docker/.env
+  ```
+- For **option 1 (Overwrite)**, leave `docker/.env` alone — `IMAGE` already equals `<slug>:local`, build will overwrite the existing tag in `docker images` as expected.
+- `render_base.py` is idempotent: if a user-owned `docker/.env` (without the marker) exists, it is preserved untouched. Only a previously-nautilus-written `.env` gets refreshed.
+
+Default-on-no-response: **option 1 (Overwrite)** — matches user expectation when re-running env-generator on the same repo.
 
 ### Step 6 — Host pre-check + Build + Smoke
 
@@ -262,6 +331,8 @@ Step 2 already loaded all the markdown. Pick exactly one of `{benchmark, policy,
 | `plain` | No further dispatch. Subagent owns Step 9. |
 
 Return the JSON output; main thread orchestrates the next hop. (See `## Constraints` — no sub-subagent dispatch.)
+
+Downstream sub-subagents that invoke `docker compose ...` from `<repo>/` (or with `-f docker/...` paths) automatically inherit the `IMAGE=` value from `<repo>/docker/.env` (written by Step 5 / customized by Step 5.5). They should NOT re-export `IMAGE` themselves — read `image_pre_check.final_image` from this subagent's output JSON if they need to reference the tag.
 
 ### Step 9 — Receipts
 
@@ -343,6 +414,20 @@ Inherits the registry above. Additions:
 - compose: `context: ..`; `network_mode/ipc/pid: host` for training; mount `${HOME}/.cache/huggingface`; `command: tail -f /dev/null`; ulimits `memlock: -1`.
 - X11: add `/tmp/.X11-unix`, `${HOME}/.Xauthority`, `DISPLAY`.
 
+## Image namespace (what tag the build produces)
+
+Reference table — used by Step 5.5 and by downstream sub-subagents that need to predict the image tag.
+
+| Scenario | Image tag | Source |
+|----------|-----------|--------|
+| **From-scratch (this agent's default)** | `<slug>:local` | Compose template default `image: ${IMAGE:-{{IMAGE_NAME}}:local}` |
+| **User chose "different tag" in Step 5.5** | `<slug>:<suffix>-local` | `<repo>/docker/.env` writes `IMAGE=...`; compose auto-loads |
+| **User pulls a registry image** | `${REGISTRY_USER}/<slug>:latest` | User runs `IMAGE=foo/<slug>:latest docker compose up` |
+| **Verified benchmark (Step 0 hit)** | `yufengjin/<name>:latest` | CLAUDE.md hard constraint #2 |
+| **Verified policy server** | `yufengjin/<name>-serve:latest` | Same |
+
+`<slug>` = lowercased `project_name` with non-alphanumerics → `-` (see `render_base._slug()`). `_audit_rendered_compose()` (render_base.py) refuses to write a from-scratch compose that hardcodes `yufengjin/...` as the default — the maintainer prefix is reserved for verified-registry images only.
+
 ## Common Mistakes
 
 - **`COPY . .`** — baked source breaks editable install.
@@ -352,6 +437,8 @@ Inherits the registry above. Additions:
 - **Same `container_name` for headless + x11** — keep `-headless` / `-gui` suffixes.
 - **Missing HF cache mount** — re-downloads every restart.
 - **Skipping Step 2** — rendering without reading README produces Dockerfiles that miss critical install steps; Step 6 build will fail and you'll waste a build cycle.
+- **Skipping Step 2b when `existing_dockerfiles` non-empty** — README often says "install pytorch" but the shipped Dockerfile pins the exact `+cuXXX` wheel index. Ignoring it forces you to re-derive what the maintainer already documented.
+- **Auto-overwriting an existing local image** — Step 5.5 must run before any build. Silently nuking the user's previous `<slug>:local` (which they may be debugging) is a trust-breaker.
 
 ## Templates
 

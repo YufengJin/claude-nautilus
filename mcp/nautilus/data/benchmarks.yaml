@@ -33,7 +33,7 @@ benchmarks:
   size: 9.52GB
   github: https://github.com/YufengJin/LIBERO
   branch: master
-  commit: 7864602
+  commit: '7864602'
   user_id: YufengJin
   category: il
   status: verified

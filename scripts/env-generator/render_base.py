@@ -127,6 +127,13 @@ class Probe:
     # and fills the classification fields below — see agents/env-generator.md).
     readme_path: str = ""              # repo-relative path to primary README, "" if absent
     markdown_files: list = None        # repo-relative paths of all .md/.rst files (excluding vendored)
+    # Pre-existing Dockerfiles shipped by the repo itself. Agent reads these
+    # alongside README in Step 2 to mine apt packages, torch index URLs,
+    # third-party clones, and post-install commands as InstallationPlan evidence.
+    # Empty list = repo doesn't ship docker → fall back to README-only flow.
+    # Caller (agent) must skip files that look nautilus-generated (e.g. a prior
+    # `docker/Dockerfile` from a previous --force run).
+    existing_dockerfiles: list = None  # repo-relative paths of candidate Dockerfiles
     # Classification — owned by env-generator agent, NOT by this script. probe_repo()
     # leaves these as defaults; agent reads markdown semantically, fills these fields,
     # and re-writes probe.json.
@@ -199,7 +206,11 @@ def _find_markdown_files(repo: Path, max_files: int = 200) -> tuple[str, list[st
     for path in repo.rglob("*"):
         if len(found) >= max_files:
             break
-        if not path.is_file() or path.suffix.lower() not in SUFFIXES:
+        try:
+            _is_file = path.is_file()
+        except (PermissionError, OSError):
+            continue
+        if not _is_file or path.suffix.lower() not in SUFFIXES:
             continue
         if any(part in SKIP_DIRS for part in path.relative_to(repo).parts):
             continue
@@ -219,16 +230,56 @@ def _find_markdown_files(repo: Path, max_files: int = 200) -> tuple[str, list[st
     return readme, found
 
 
+def _find_existing_dockerfiles(repo: Path) -> list[str]:
+    """Return repo-relative paths of pre-existing Dockerfiles shipped by the repo.
+
+    Searches a small set of conventional locations (root, ``docker/``,
+    ``.devcontainer/``) — not a full rglob — because Dockerfiles vendored deep
+    inside subprojects are usually irrelevant to the top-level env. Skips files
+    whose first 5 lines look nautilus-generated (so re-runs after `--force`
+    don't loop our own output back as evidence).
+    """
+    candidates: list[Path] = []
+    for pat in ("Dockerfile", "Dockerfile.*", "*.Dockerfile"):
+        candidates.extend(sorted(repo.glob(pat)))
+        candidates.extend(sorted((repo / "docker").glob(pat)))
+    devcontainer = repo / ".devcontainer" / "Dockerfile"
+    if devcontainer.is_file():
+        candidates.append(devcontainer)
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in candidates:
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(repo)).replace("\\", "/")
+        if rel in seen:
+            continue
+        # Skip files that look nautilus-generated — match the comment our
+        # Dockerfile.template ships with.
+        try:
+            head = "".join(p.open().readlines()[:5])
+        except OSError:
+            continue
+        if "uv-managed Python environment" in head:
+            continue
+        seen.add(rel)
+        out.append(rel)
+    return out
+
+
 def probe_repo(repo: Path) -> Probe:
     p = Probe()
     p.markdown_files = []
     p.quirks = []
+    p.existing_dockerfiles = []
     p.project_name = repo.resolve().name
     p.has_pyproject = (repo / "pyproject.toml").is_file()
     p.has_uv_lock = (repo / "uv.lock").is_file()
     p.has_setup_py = (repo / "setup.py").is_file()
     p.has_requirements = (repo / "requirements.txt").is_file()
     p.readme_path, p.markdown_files = _find_markdown_files(repo)
+    p.existing_dockerfiles = _find_existing_dockerfiles(repo)
 
     if p.has_pyproject and tomllib is not None:
         try:
@@ -352,6 +403,7 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
         "cuda_tag_source": p.cuda_tag_source,
         "readme_path": p.readme_path,
         "markdown_files": list(p.markdown_files or []),
+        "existing_dockerfiles": list(p.existing_dockerfiles or []),
         "classification": p.classification,
         "classification_reason": p.classification_reason,
         "classification_confidence": p.classification_confidence,
@@ -402,6 +454,7 @@ def _probe_from_dict(d: dict) -> Probe:
             setattr(p, fld, d[fld])
     p.quirks = list(d.get("quirks") or [])
     p.markdown_files = list(d.get("markdown_files") or [])
+    p.existing_dockerfiles = list(d.get("existing_dockerfiles") or [])
     return p
 
 
@@ -928,6 +981,10 @@ def _print_probe(p: Probe) -> None:
     print(f"  quirks:            {p.quirks or []}")
     print(f"  readme_path:       {p.readme_path or '(none)'}")
     print(f"  markdown_files:    {len(p.markdown_files or [])} indexed")
+    if p.existing_dockerfiles:
+        print(f"  existing_dockerfiles: {p.existing_dockerfiles}  (agent reads these as install evidence)")
+    else:
+        print(f"  existing_dockerfiles: (none — pure README-driven flow)")
     print(f"  classification:    {p.classification}  (filled by agent after reading markdown)")
 
 
@@ -972,6 +1029,8 @@ def _apply_cli_overrides(p: Probe, args) -> None:
         p.cuda_variant = args.cuda_variant
         if args.cuda_variant == "devel" and "needs_devel_base" not in (p.quirks or []):
             p.quirks.append("needs_devel_base")
+        if args.cuda_variant == "devel" and "needs_torch_cuda_arch" not in (p.quirks or []):
+            p.quirks.append("needs_torch_cuda_arch")
 
 
 def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> None:
@@ -1035,6 +1094,38 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
         print(f"\nwarning: unresolved placeholders (fill in manually):", file=sys.stderr)
         for ph in sorted(all_unresolved):
             print(f"  {ph}", file=sys.stderr)
+
+    _write_docker_env(out_dir, _slug(p.project_name))
+
+
+_DOCKER_ENV_MARKER = "# nautilus-managed defaults"
+_DOCKER_ENV_TEMPLATE = (
+    "{marker} for docker compose.\n"
+    "# Step 5.5 (image conflict pre-check) may rewrite IMAGE to switch tag\n"
+    "# without overwriting <slug>:local. Edit IMAGE only; leave the marker line.\n"
+    "IMAGE={slug}:local\n"
+)
+
+
+def _write_docker_env(out_dir: Path, slug: str) -> None:
+    """Write a default ``docker/.env`` so docker compose picks up ``IMAGE=`` automatically.
+
+    Idempotency: if the file already exists and was previously written by us
+    (first line contains ``_DOCKER_ENV_MARKER``), overwrite it with the fresh
+    default. If the file exists without the marker, leave it alone — the user
+    has their own .env we must not clobber.
+    """
+    env_path = out_dir / ".env"
+    if env_path.exists():
+        try:
+            first_line = env_path.read_text().splitlines()[:1]
+        except OSError:
+            first_line = []
+        if not first_line or _DOCKER_ENV_MARKER not in first_line[0]:
+            print(f"  kept user-owned {env_path} (no nautilus marker)")
+            return
+    env_path.write_text(_DOCKER_ENV_TEMPLATE.format(marker=_DOCKER_ENV_MARKER, slug=slug))
+    print(f"  wrote {env_path}")
 
 
 def do_probe(args) -> None:

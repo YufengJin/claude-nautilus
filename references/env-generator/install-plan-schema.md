@@ -78,12 +78,15 @@ or `COPPELIASIM_ROOT` paired with a `runtime_mount`.
 
 ```json
 {
-  "readme_quotes": ["...", "..."],
-  "ambiguities":   ["..."]
+  "readme_quotes":     ["...", "..."],
+  "dockerfile_quotes": ["FROM nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04", "RUN pip install torch==2.3.0+cu121 --index-url https://download.pytorch.org/whl/cu121"],
+  "ambiguities":       ["..."]
 }
 ```
 
-`readme_quotes` should contain ≥1 quote per `installation_steps` entry that came from prose (not from `pyproject.toml` / `requirements.txt`). `ambiguities` lists decisions where the README was vague and the agent picked a default — these are surfaced to the user during the Step 4 confirmation.
+`readme_quotes` should contain ≥1 quote per `installation_steps` entry that came from prose. `dockerfile_quotes` plays the same role for steps mined from a repo-shipped Dockerfile (see env-generator agent doc Step 2b — the agent reads `probe.json:existing_dockerfiles` and quotes the exact `RUN apt-get install …` / `pip install --index-url …` / `git clone … && checkout <commit>` lines). Either source counts toward the ≥1 quote requirement; both can co-exist on the same step. `ambiguities` lists decisions where neither source pinned a value and the agent picked a default — these are surfaced to the user during the Step 4 confirmation.
+
+`probe.json:existing_dockerfiles` is empty when the repo ships no Dockerfile → `dockerfile_quotes` is unused. The README-only path is the unchanged default; this field is purely additive.
 
 ## quirks → InstallStep mapping
 
