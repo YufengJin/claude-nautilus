@@ -5,7 +5,21 @@ Inserts policy_websocket pip install + EXPOSE 8000 above the standard
 `# <<<EXTENSION_INSERT_ABOVE>>>` anchor in docker/Dockerfile, and writes
 docker/docker-compose.serve.yaml (a sibling profile to headless / x11).
 
-Idempotent: own sentinels mark our insertion block.
+The serve compose mirrors the env-generator headless compose for runtime
+plumbing — workspace mount path, runtime mounts, runtime env vars — so the
+policy server lands in the same filesystem layout the rest of the env-gen
+pipeline already validated. Sources, in order:
+
+  1. Workspace mount path: parsed from docker/docker-compose.headless.yaml's
+     ``..:/workspace/<dir>`` line (env-gen may have post-edited the slug to
+     match the Dockerfile's WORKDIR if pyproject.toml's `[project] name`
+     differs from the repo dir name — e.g. repo `openpi-no-libero` with
+     pyproject `name = "openpi"` ⇒ WORKDIR `/workspace/openpi`).
+  2. Runtime mounts + env: read from ``.nautilus/install_plan.json`` and
+     injected at the new ``<<<EXTENSION_*_INSERT_ABOVE>>>`` anchors in the
+     serve compose (parity with env-gen's `_apply_runtime_mounts_and_env`).
+
+Idempotent: own sentinels mark the Dockerfile insertion block.
 
 Usage:
     python extend_base_for_serve.py <repo_root>
@@ -13,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -29,6 +44,12 @@ if not TEMPLATES_DIR.is_dir():
 DOCKERFILE_ANCHOR = "# <<<EXTENSION_INSERT_ABOVE>>>"
 OPEN = "# --- policy-generator extensions (BEGIN) ---"
 CLOSE = "# --- policy-generator extensions (END) ---"
+
+# Anchors inside the serve compose where extra env / volume lines are spliced
+# in. Mirror env-generator's `_COMPOSE_ENV_ANCHOR` / `_COMPOSE_VOLUME_ANCHOR`
+# string values verbatim so a future refactor can share one constant.
+_COMPOSE_ENV_ANCHOR = "# <<<EXTENSION_ENV_INSERT_ABOVE>>>"
+_COMPOSE_VOLUME_ANCHOR = "# <<<EXTENSION_VOLUME_INSERT_ABOVE>>>"
 
 
 def _slug(name: str) -> str:
@@ -53,6 +74,74 @@ def _insert_before_anchor(text: str, anchor: str, block: List[str]) -> str:
     joined = "\n".join([OPEN] + block + [CLOSE, ""])
     idx = text.index(anchor)
     return text[:idx] + joined + text[idx:]
+
+
+def _insert_above_anchor(text: str, anchor: str, lines: List[str]) -> str:
+    """Insert ``lines`` directly above the line containing ``anchor``.
+
+    Mirrors render_base._insert_above_anchor so that the serve compose and the
+    headless compose end up with byte-identical injection layout.
+    """
+    if not lines:
+        return text
+    idx = text.find(anchor)
+    if idx < 0:
+        raise RuntimeError(
+            f"anchor {anchor!r} not found in serve compose — template stale; "
+            "regenerate from templates/policy-generator/docker-compose.serve.yaml.template."
+        )
+    line_start = text.rfind("\n", 0, idx) + 1
+    block = "\n".join(lines) + "\n"
+    return text[:line_start] + block + text[line_start:]
+
+
+def _detect_workspace_dir(repo: Path, fallback: str) -> str:
+    """Read docker/docker-compose.headless.yaml and extract `..:/workspace/<dir>`.
+
+    Returns ``<dir>`` if found, else ``fallback``. The headless compose is
+    rendered first by env-generator using the project_name resolved from
+    pyproject.toml's `[project] name` (or repo dir name if no pyproject), and
+    the Dockerfile's WORKDIR uses the same string. Reading from the rendered
+    compose is the most direct way to stay consistent.
+    """
+    headless = repo / "docker" / "docker-compose.headless.yaml"
+    if not headless.is_file():
+        return fallback
+    text = headless.read_text()
+    m = re.search(r"^\s*-\s*\.\.:/workspace/([\w.-]+)\s*$", text, re.MULTILINE)
+    return m.group(1) if m else fallback
+
+
+def _load_install_plan(repo: Path) -> dict:
+    """Load ``.nautilus/install_plan.json`` if present; else return ``{}``."""
+    plan_path = repo / ".nautilus" / "install_plan.json"
+    if not plan_path.is_file():
+        return {}
+    try:
+        return json.loads(plan_path.read_text())
+    except Exception as e:
+        print(f"  warn: could not parse {plan_path}: {e}", file=sys.stderr)
+        return {}
+
+
+def _apply_runtime_mounts_and_env(text: str, plan: dict) -> str:
+    """Splice runtime_mounts + runtime_env_vars into the serve compose.
+
+    Mirrors env-generator/render_base.py:_apply_runtime_mounts_and_env so the
+    serve compose ends up with the same per-project mounts/envs the headless
+    compose received from the install plan (e.g. checkpoint bind mounts,
+    `OPENPI_DATA_HOME`, `GIT_LFS_SKIP_SMUDGE`).
+    """
+    mounts = list((plan or {}).get("runtime_mounts") or [])
+    envs = list((plan or {}).get("runtime_env_vars") or [])
+    env_lines = [f"      - {e['key']}={e['value']}" for e in envs]
+    mount_lines = []
+    for m in mounts:
+        suffix = ":ro" if m.get("ro") else ""
+        mount_lines.append(f"      - {m['host']}:{m['container']}{suffix}")
+    text = _insert_above_anchor(text, _COMPOSE_ENV_ANCHOR, env_lines)
+    text = _insert_above_anchor(text, _COMPOSE_VOLUME_ANCHOR, mount_lines)
+    return text
 
 
 def extend_dockerfile(repo: Path) -> None:
@@ -97,18 +186,36 @@ def render_compose(repo: Path,
         # container_name `<slug>_serve_<bench>`.
         stem = compose_name.replace("docker-compose.serve.", "").replace(".yaml", "")
         container_suffix = ("_" + stem) if stem else ""
+    # Workspace dir slug for `..:/workspace/<dir>` must match the Dockerfile's
+    # WORKDIR. env-generator writes that based on pyproject.toml's `[project]
+    # name` (falling back to the repo dir), so we read the rendered headless
+    # compose to stay in sync — the repo dir name (`slug`) is only the fallback.
+    workspace_dir = _detect_workspace_dir(repo, fallback=slug)
     subs = {
         "PROJECT_NAME": slug,
         "SERVICE_NAME": slug,
         "IMAGE_NAME": slug,
         "CONTAINER_NAME": slug.replace("-", "_"),
         "CONTAINER_SUFFIX": container_suffix,
+        "WORKSPACE_DIR": workspace_dir,
         "SERVER_SCRIPT_NAME": server_script,
     }
     for k, v in subs.items():
         text = text.replace("{{" + k + "}}", v)
+    # Splice install-plan runtime_mounts / runtime_env_vars at the new anchors,
+    # then drop the now-empty anchor lines so the rendered file stays clean.
+    plan = _load_install_plan(repo)
+    text = _apply_runtime_mounts_and_env(text, plan)
     out_path.write_text(text)
-    print(f"✓ wrote {out_path} (server script: {server_script})")
+    extras = []
+    if workspace_dir != slug:
+        extras.append(f"workspace_dir={workspace_dir}")
+    if plan.get("runtime_mounts") or plan.get("runtime_env_vars"):
+        n_m = len(plan.get("runtime_mounts") or [])
+        n_e = len(plan.get("runtime_env_vars") or [])
+        extras.append(f"injected {n_m} mount(s), {n_e} env var(s) from install_plan.json")
+    suffix = f" [{'; '.join(extras)}]" if extras else ""
+    print(f"✓ wrote {out_path} (server script: {server_script}){suffix}")
 
 
 def main() -> int:
