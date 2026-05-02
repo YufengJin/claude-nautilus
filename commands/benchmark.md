@@ -41,41 +41,222 @@ For obs/action layout of a verified benchmark: call `mcp__plugin_nautilus_nautil
 
 ## Action: submit
 
-Collect the required fields via two `AskUserQuestion` calls (the tool caps at 4 questions per call), then invoke the shared CLI script.
+End-to-end publish + register flow. **Pre-flight gathers everything automatically; the user is asked exactly once** (category + notes + final confirm). On confirm, the pipeline tags + pushes the docker image, edits the compose files in the source repo, commits + pushes to the repo's default branch, and appends the registry entry. Hard-fail with a precise state report on any error.
 
-### Questions, call 1 (4 free-text fields)
+### Step 0 — Pre-flight (auto, no prompts unless cwd ambiguous)
 
-For each field, present 1–2 example options plus the auto-included "Other" choice (where the user types a custom value). Headers max 12 chars.
-
-1. **Name** (header `Name`) — short canonical name (lowercase, hyphens or letters only). Becomes the registry key and conventionally the docker tag suffix `<user>/<name>:latest`.
-2. **GitHub user** (header `GitHub user`) — the submitter's GitHub username. Stored as `user_id` so reviewers can ping the author.
-3. **GitHub URL** (header `GitHub URL`) — full URL of the benchmark source repo.
-4. **Docker image** (header `Image`) — image tag, conventionally `<user>/<name>:latest`. Must be docker-pullable when verify runs.
-
-### Questions, call 2 (category + notes)
-
-5. **Category** (header `Category`, single-select) — three options:
-   - `il` — Imitation learning
-   - `rl` — Reinforcement learning
-   - `mixed` — Both pipelines supported
-6. **Notes** (header `Notes`) — short free-text note (e.g. "IsaacGym Python 3.8, sibling mount"). Empty allowed; offer "(none)" as one option.
-
-### After collecting answers
+#### 0.1 Resolve the target repo
 
 Run via Bash:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/registry/registry_submit.py" \
-  --kind benchmark \
-  --name "<a1>" \
-  --user-id "<a2>" \
-  --github "<a3>" \
-  --image "<a4>" \
-  --category "<a5>" \
-  --notes "<a6>"
+test -d ".git" && test -d "docker" && pwd
 ```
 
-Print the script's stdout verbatim — it includes the `git checkout -b ... / git add / git commit / git push / gh pr create` block the user must run themselves. **Do NOT run any git commands yourself.**
+- Non-empty stdout → use that as `<repo>`.
+- Empty → list candidates and ask once via `AskUserQuestion` (header `Repo`, single-select). Build options with:
+  ```bash
+  for d in ~/repos/*/; do
+    [ -d "$d/.git" ] && [ -d "$d/docker" ] && basename "$d"
+  done
+  ```
+  Map the picked name → `<repo>=$HOME/repos/<picked>`.
+
+#### 0.2 Git pre-flight (run inside `<repo>`)
+
+```bash
+cd "<repo>"
+default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|origin/||')
+[ -z "$default_branch" ] && default_branch=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}')
+current_branch=$(git branch --show-current)
+remote_url=$(git remote get-url origin)
+dirty=$(git status --short | wc -l)
+git fetch origin "$default_branch" 2>/dev/null
+unpushed=$(git log "origin/$default_branch..$default_branch" --oneline 2>/dev/null | wc -l)
+remote_sha=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$remote_url" "refs/heads/$default_branch" | head -1 | awk '{print $1}')
+```
+
+Capture: `default_branch`, `current_branch`, `remote_url`, `dirty`, `unpushed`, `remote_sha`. Compute `commit_short=${remote_sha:0:7}`.
+
+**Hard-fail conditions** (terminate, print message, do NOT proceed to Step 1):
+- `dirty > 0` → `"Working tree has $dirty uncommitted change(s). Commit or stash first, then re-run."`
+- `unpushed > 0` → `"Local '$default_branch' is $unpushed commit(s) ahead of origin/$default_branch. Run 'git push origin $default_branch' first."`
+- `remote_sha` empty → `"Cannot reach $remote_url $default_branch via git ls-remote. Check network/auth/branch name."`
+
+#### 0.3 Docker pre-flight
+
+```bash
+docker_user=$(docker info 2>/dev/null | awk '/Username/ {print $2}')
+```
+
+- `docker_user` empty → terminate: `"Not logged in to Docker Hub. Run 'docker login' and re-run /nautilus:benchmark submit."`
+
+Source compose for image detection: `<repo>/docker/docker-compose.headless.yaml`. Extract the default image ref:
+
+```bash
+local_image=$(grep -E "^\s*image:" "<repo>/docker/docker-compose.headless.yaml" | head -1 \
+  | sed -E 's/^\s*image:\s*//' \
+  | sed -E 's/^\$\{IMAGE:-(.*)\}$/\1/')
+```
+
+(The two `sed` strip the YAML key prefix, then unwrap a `${IMAGE:-...}` default if present. If the literal does not match the `${IMAGE:-...}` pattern, the value is taken as-is.)
+
+```bash
+docker images "$local_image" --format "{{.ID}} {{.Size}}" | head -1
+```
+
+- Empty → terminate: `"Local image '$local_image' not found. Run 'docker compose -f <repo>/docker/docker-compose.headless.yaml build' first."`
+
+Capture: `local_image`, `image_id` (12-char), `local_size`.
+
+Compute target name + tag:
+- `name=$(basename "<repo>" | tr '[:upper:]' '[:lower:]')`  (e.g. `LIBERO` → `libero`, `loco-mujoco` stays as-is)
+- `target_image="$docker_user/$name:latest"`
+
+Confirm `name` matches registry regex `[a-z][a-z0-9-]*`. If not (rare — folder name with underscores, dots, etc.), terminate and ask user to rename folder or supply `--name` (future enhancement).
+
+#### 0.4 Registry pre-check
+
+Call MCP `mcp__plugin_nautilus_nautilus__lookup_benchmark` with `{name_or_url: <name>}`. If `found=true` → terminate: `"Registry already contains entry '<name>' (status=<status>). To refresh image_id/size run /nautilus:benchmark verify <name>. To re-submit with new metadata, edit mcp/nautilus/data/benchmarks.yaml manually first."`
+
+#### 0.5 List the compose files that will be edited
+
+```bash
+ls "<repo>"/docker/docker-compose*.y*ml 2>/dev/null
+```
+
+Capture the list as `compose_files`. Each will be checked for an image ref matching `local_image` and updated to `target_image` in Step 3.
+
+### Step 1 — Consolidated report (print, no prompt)
+
+Print this block verbatim with values substituted. Use `[WARNING]` markers for non-fatal notes (e.g. branch mismatch):
+
+```
+Submit benchmark from <repo>
+
+Source repo
+  github:    <remote_url>
+  branch:    <default_branch>
+  commit:    <commit_short> (✓ pushed to origin)
+  status:    ✓ working tree clean
+  HEAD:      [WARNING: currently on '<current_branch>', not '<default_branch>' — pipeline will stash + checkout default + pop before commit]   ← only print this line if current_branch != default_branch
+
+Docker image
+  local:     <local_image>  (id=<image_id>, size=<local_size>)
+  target:    <target_image>
+  hub:       ✓ logged in as <docker_user>
+
+Compose files to update (N total)
+  - <each path from compose_files>
+
+Registry entry
+  name:      <name> (auto-derived from folder)
+  category:  ? (will ask)
+  notes:     ? (will ask)
+```
+
+### Step 2 — Single AskUserQuestion call (3 questions)
+
+```
+Q1: Category (header "Category", single-select)
+    - il, rl, mixed
+
+Q2: Notes (header "Notes", single-select)
+    - "(none)" with description "Empty notes"
+    - Optionally 1–2 example notes from similar entries (call list_benchmarks to spot patterns)
+    User may pick "Other" to type custom text.
+
+Q3: Confirm (header "Confirm", single-select)
+    - "Confirm and run all 5 steps" — proceed
+    - "Cancel" — abort
+```
+
+If `Q3 == Cancel` or `AskUserQuestion` returns null → print `Cancelled. No changes made.` and stop.
+
+### Step 3 — Execute pipeline (sequential, fail-stop, narrate each step)
+
+For each step, print `[N/5] <description>` then run via Bash. On success print `✓ <result>`. On failure go to Step 4.
+
+```
+[1/5] docker tag <local_image> <target_image>
+      → docker tag "<local_image>" "<target_image>"
+      ✓ tagged
+
+[2/5] docker push <target_image>     ← may take minutes; foreground so user sees progress
+      → docker push "<target_image>"
+      → image_digest=$(docker manifest inspect --verbose "<target_image>" \
+          | jq -r 'if type == "array" then .[0].Descriptor.digest else .Descriptor.digest end')
+      ✓ pushed, digest=<image_digest>
+
+[3/5] update compose files
+      → for each f in <compose_files>:
+          if grep -q "<local_image>" "$f":
+            Edit tool: replace "image: ${IMAGE:-<local_image>}" → "image: ${IMAGE:-<target_image>}"
+            (also handle the bare-literal form if no ${IMAGE:-...} wrapper)
+      ✓ N file(s) modified
+
+[4/5] git commit + push to origin/<default_branch>
+      → if current_branch != default_branch:
+          git stash push -m "submit-temp" -- docker/docker-compose*.y*ml
+          git checkout "<default_branch>"
+          git pull origin "<default_branch>"
+          git stash pop
+      → git add docker/docker-compose*.y*ml
+      → git commit -m "chore(docker): default compose image to <target_image>" -m "Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
+      → new_sha=$(git log -1 --format=%h)
+      → git push origin "<default_branch>"
+      ✓ <new_sha> pushed
+      (do NOT switch back to <current_branch> — leave repo on default branch; user can switch if they want)
+
+[5/5] write registry entry
+      → python3 "${CLAUDE_PLUGIN_ROOT}/scripts/registry/registry_submit.py" \
+          --kind benchmark \
+          --name "<name>" \
+          --user-id "<docker_user>" \
+          --github "<remote_url>" \
+          --image "<target_image>" \
+          --branch "<default_branch>" \
+          --commit "<new_sha>" \
+          --image-digest "<image_digest>" \
+          --category "<Q1>" \
+          --notes "<Q2>"
+      ✓ appended as unverified
+
+Final hint:
+      "Submitted '<name>'. Run /nautilus:benchmark verify <name> after pulling the image (docker pull <target_image>) to graduate it to verified, then commit mcp/nautilus/data/benchmarks.yaml in the nautilus repo."
+```
+
+### Step 4 — Failure handling
+
+When any step fails, do NOT auto-rollback. Print:
+
+```
+✗ Step <N>/5 failed: <step description>
+<stderr verbatim>
+
+State so far:
+  - image tagged?            <yes if N>=2 else no>
+  - image pushed to hub?     <yes if N>=3 else no>
+  - compose files edited?    <yes if N>=4 else no>
+  - committed locally?       <yes if N>=5 else no>
+  - pushed to remote?        <yes if N>=5 else no>
+  - registry entry written?  <yes if N>5 else no>
+
+Recover:
+  <step-specific instruction>:
+    - Step 1 fail: usually local image missing → docker compose ... build, then re-run
+    - Step 2 fail: docker push auth/network → docker login or check connectivity, then re-run (idempotent)
+    - Step 3 fail: file write error → check permissions on <repo>/docker/
+    - Step 4 fail: git push rejected → cd <repo> && git pull --rebase && git push, then re-run only [5/5] (manually invoke registry_submit.py with the captured values printed above)
+    - Step 5 fail: registry name conflict → see error message; this should not happen since pre-check covered it
+```
+
+### Constraints
+
+- **Never** auto-rollback (no `git reset --hard`, no `docker rmi`). User decides recovery.
+- **Never** call `git push --force`. If push is rejected, surface the rejection.
+- **Never** bypass the pre-flight checks. If `dirty > 0` or `unpushed > 0`, terminate and tell user to fix manually.
+- Branch switching in Step 4 (stash + checkout default + pop) is gated by Step 2 confirm — the user has implicitly agreed to it via the warning shown in Step 1.
 
 ---
 

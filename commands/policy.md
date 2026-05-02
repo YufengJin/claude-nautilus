@@ -42,42 +42,205 @@ To filter by which benchmark a policy can talk to: call `list_policies` with `{c
 
 ## Action: submit
 
-The `compatible_benchmarks` field needs to be populated from the live verified benchmark list, so the order matters: **fetch verified benchmarks first**, then run two `AskUserQuestion` calls.
+End-to-end publish + register flow, identical to `/nautilus:benchmark submit` except for: (a) source compose is `docker-compose.serve.yaml` (the policy server image, not the base image), (b) the user is asked for `compatible_benchmarks` (multiSelect built from the live verified-benchmark list) instead of `category`. Pre-flight gathers everything automatically; the user is asked exactly once. Hard-fail with a precise state report on any error.
 
-### Step 1 — fetch the verified-benchmark menu
+### Step 0 — Pre-flight (auto)
 
-Call `mcp__plugin_nautilus_nautilus__list_benchmarks` (no args). For each entry in the response's `benchmarks` list, build an option for question Q5 (below) with `label = b.name` and `description = f"{b.category} | {b.github}"`.
+#### 0.1 Resolve the target repo
 
-### Questions, call 1 (4 free-text fields)
-
-For each field, present 1–2 example options plus the auto-included "Other" choice (where the user types a custom value). Headers max 12 chars.
-
-1. **Name** (header `Name`) — short canonical name (lowercase, hyphens or letters only). Conventionally the docker tag suffix is `<user>/<name>-serve:latest`.
-2. **GitHub user** (header `GitHub user`) — the submitter's GitHub username. Stored as `user_id`.
-3. **GitHub URL** (header `GitHub URL`) — full URL of the policy source repo.
-4. **Docker image** (header `Image`) — image tag, conventionally `<user>/<name>-serve:latest`.
-
-### Questions, call 2 (compatible_benchmarks + notes)
-
-5. **Compatible benchmarks** (header `Benchmarks`, **multiSelect: true**) — options built dynamically in Step 1. The user should select every benchmark this policy is intended to work against. Empty selection is allowed but discouraged.
-6. **Notes** (header `Notes`) — short free-text note. Empty allowed; offer "(none)" as one option.
-
-### After collecting answers
-
-Build a comma-separated string from the multiSelect Q5 answer and run via Bash:
+Run via Bash:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/registry/registry_submit.py" \
-  --kind policy \
-  --name "<a1>" \
-  --user-id "<a2>" \
-  --github "<a3>" \
-  --image "<a4>" \
-  --compatible-benchmarks "<bench1,bench2,...>" \
-  --notes "<a6>"
+test -d ".git" && test -d "docker" && pwd
 ```
 
-Print the script's stdout verbatim — it includes a `[reminder]` block telling the policy author to document checkpoint releases (HuggingFace URL, sha256, eval scores) in their repo README. The user must commit/push/open-PR themselves; **do NOT run any git commands yourself.**
+- Non-empty stdout → use that as `<repo>`.
+- Empty → list candidates and ask once via `AskUserQuestion` (header `Repo`, single-select). Build options with:
+  ```bash
+  for d in ~/repos/*/; do
+    [ -d "$d/.git" ] && [ -d "$d/docker" ] && basename "$d"
+  done
+  ```
+  Map the picked name → `<repo>=$HOME/repos/<picked>`.
+
+#### 0.2 Git pre-flight (run inside `<repo>`)
+
+```bash
+cd "<repo>"
+default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|origin/||')
+[ -z "$default_branch" ] && default_branch=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}')
+current_branch=$(git branch --show-current)
+remote_url=$(git remote get-url origin)
+dirty=$(git status --short | wc -l)
+git fetch origin "$default_branch" 2>/dev/null
+unpushed=$(git log "origin/$default_branch..$default_branch" --oneline 2>/dev/null | wc -l)
+remote_sha=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$remote_url" "refs/heads/$default_branch" | head -1 | awk '{print $1}')
+```
+
+Capture: `default_branch`, `current_branch`, `remote_url`, `dirty`, `unpushed`, `remote_sha`. Compute `commit_short=${remote_sha:0:7}`.
+
+**Hard-fail conditions** (terminate, print message, do NOT proceed):
+- `dirty > 0` → `"Working tree has $dirty uncommitted change(s). Commit or stash first, then re-run."`
+- `unpushed > 0` → `"Local '$default_branch' is $unpushed commit(s) ahead of origin/$default_branch. Run 'git push origin $default_branch' first."`
+- `remote_sha` empty → `"Cannot reach $remote_url $default_branch via git ls-remote. Check network/auth/branch name."`
+
+#### 0.3 Docker pre-flight
+
+```bash
+docker_user=$(docker info 2>/dev/null | awk '/Username/ {print $2}')
+```
+
+- `docker_user` empty → terminate: `"Not logged in to Docker Hub. Run 'docker login' and re-run /nautilus:policy submit."`
+
+Source compose for image detection: `<repo>/docker/docker-compose.serve.yaml` (the serve-tier compose, *not* the base headless one — the policy server image is what we publish).
+
+```bash
+local_image=$(grep -E "^\s*image:" "<repo>/docker/docker-compose.serve.yaml" | head -1 \
+  | sed -E 's/^\s*image:\s*//' \
+  | sed -E 's/^\$\{IMAGE:-(.*)\}$/\1/')
+```
+
+- File not found → terminate: `"<repo>/docker/docker-compose.serve.yaml not found. policy-generator must be run first to create the serve-tier compose."`
+
+```bash
+docker images "$local_image" --format "{{.ID}} {{.Size}}" | head -1
+```
+
+- Empty → terminate: `"Local image '$local_image' not found. Run 'docker compose -f <repo>/docker/docker-compose.serve.yaml build' first."`
+
+Capture: `local_image`, `image_id` (12-char), `local_size`.
+
+Compute target name + tag:
+- `name=$(basename "<repo>" | tr '[:upper:]' '[:lower:]')`
+- `target_image="$docker_user/$name-serve:latest"`  (policies use the `-serve` suffix by convention)
+
+Confirm `name` matches registry regex `[a-z][a-z0-9-]*`. If not, terminate.
+
+#### 0.4 Registry pre-check
+
+Call MCP `mcp__plugin_nautilus_nautilus__lookup_policy` with `{name_or_url: <name>}`. If `found=true` → terminate: `"Registry already contains policy '<name>' (status=<status>). To refresh image_id/size run /nautilus:policy verify <name>. To re-submit, edit mcp/nautilus/data/policies.yaml manually first."`
+
+#### 0.5 Fetch verified-benchmark menu (for Q1 below)
+
+Call `mcp__plugin_nautilus_nautilus__list_benchmarks` (no args). For each entry in the response's `benchmarks` list, build an option `label = b.name`, `description = f"{b.category} | {b.github}"`. Stash this list for Step 2 Q1.
+
+#### 0.6 List the compose files that will be edited
+
+```bash
+ls "<repo>"/docker/docker-compose*.y*ml 2>/dev/null
+```
+
+Capture as `compose_files`. Step 3 will only update entries whose `image:` matches `local_image` (avoids touching unrelated headless/x11 base composes that point at a different `<base>:local` image).
+
+### Step 1 — Consolidated report (print, no prompt)
+
+```
+Submit policy from <repo>
+
+Source repo
+  github:    <remote_url>
+  branch:    <default_branch>
+  commit:    <commit_short> (✓ pushed to origin)
+  status:    ✓ working tree clean
+  HEAD:      [WARNING: currently on '<current_branch>', not '<default_branch>' — pipeline will stash + checkout default + pop before commit]   ← only print this line if current_branch != default_branch
+
+Docker image (policy-server tier)
+  source:    <repo>/docker/docker-compose.serve.yaml
+  local:     <local_image>  (id=<image_id>, size=<local_size>)
+  target:    <target_image>
+  hub:       ✓ logged in as <docker_user>
+
+Compose files to update (N total, only those referencing <local_image>)
+  - <each path from compose_files that grep-matches <local_image>>
+
+Registry entry
+  name:                 <name> (auto-derived from folder)
+  compatible_benchmarks: ? (will ask)
+  notes:                ? (will ask)
+```
+
+### Step 2 — Single AskUserQuestion call (3 questions)
+
+```
+Q1: Compatible benchmarks (header "Benchmarks", multiSelect: true)
+    options: built dynamically in Step 0.5
+
+Q2: Notes (header "Notes", single-select)
+    - "(none)" with description "Empty notes"
+    - Optionally 1–2 example notes from similar entries.
+    User may pick "Other" to type custom text.
+
+Q3: Confirm (header "Confirm", single-select)
+    - "Confirm and run all 5 steps"
+    - "Cancel"
+```
+
+If `Q3 == Cancel` or `AskUserQuestion` returns null → print `Cancelled. No changes made.` and stop. Empty `Q1` selection is allowed but should be discouraged inline ("Empty compatible_benchmarks means this policy will not match any list_policies(compatible_benchmark=...) lookups").
+
+Build comma-separated string from the multiSelect Q1 answer for `--compatible-benchmarks`.
+
+### Step 3 — Execute pipeline (sequential, fail-stop, narrate each step)
+
+```
+[1/5] docker tag <local_image> <target_image>
+      → docker tag "<local_image>" "<target_image>"
+      ✓ tagged
+
+[2/5] docker push <target_image>     ← may take minutes; foreground so user sees progress
+      → docker push "<target_image>"
+      → image_digest=$(docker manifest inspect --verbose "<target_image>" \
+          | jq -r 'if type == "array" then .[0].Descriptor.digest else .Descriptor.digest end')
+      ✓ pushed, digest=<image_digest>
+
+[3/5] update compose files
+      → for each f in <compose_files>:
+          if grep -q "<local_image>" "$f":
+            Edit tool: replace "image: ${IMAGE:-<local_image>}" → "image: ${IMAGE:-<target_image>}"
+            (also handle the bare-literal form if no ${IMAGE:-...} wrapper)
+      ✓ N file(s) modified
+
+[4/5] git commit + push to origin/<default_branch>
+      → if current_branch != default_branch:
+          git stash push -m "submit-temp" -- docker/docker-compose*.y*ml
+          git checkout "<default_branch>"
+          git pull origin "<default_branch>"
+          git stash pop
+      → git add docker/docker-compose*.y*ml
+      → git commit -m "chore(docker): default compose image to <target_image>" -m "Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
+      → new_sha=$(git log -1 --format=%h)
+      → git push origin "<default_branch>"
+      ✓ <new_sha> pushed
+      (do NOT switch back to <current_branch>)
+
+[5/5] write registry entry
+      → python3 "${CLAUDE_PLUGIN_ROOT}/scripts/registry/registry_submit.py" \
+          --kind policy \
+          --name "<name>" \
+          --user-id "<docker_user>" \
+          --github "<remote_url>" \
+          --image "<target_image>" \
+          --branch "<default_branch>" \
+          --commit "<new_sha>" \
+          --image-digest "<image_digest>" \
+          --compatible-benchmarks "<bench1,bench2,...>" \
+          --notes "<Q2>"
+      ✓ appended as unverified
+
+Final hint:
+      "Submitted policy '<name>'. Run /nautilus:policy verify <name> after pulling the image (docker pull <target_image>) to graduate it to verified, then commit mcp/nautilus/data/policies.yaml in the nautilus repo. Also remember to document the checkpoint release (HuggingFace URL, sha256, eval scores) in <repo>/README.md."
+```
+
+### Step 4 — Failure handling
+
+Identical to `/nautilus:benchmark submit` Step 4: print which step failed, the stderr, the state of the world (image tagged? pushed? compose edited? committed? pushed? registry written?), and a step-specific recovery suggestion. **Never** auto-rollback (no `git reset --hard`, no `docker rmi`); the user inspects state and decides.
+
+### Constraints
+
+- **Never** auto-rollback.
+- **Never** call `git push --force`. If push is rejected, surface the rejection.
+- Pre-flight is non-negotiable. `dirty > 0` or `unpushed > 0` → terminate; user must fix manually.
+- Only edit compose files where `grep <local_image>` matches — leave base headless/x11 composes alone if they reference a different image.
+- Branch switching in Step 4 is implicitly authorized via the WARNING shown in Step 1 + Q3 confirm.
 
 ---
 
