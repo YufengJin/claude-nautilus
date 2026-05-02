@@ -15,10 +15,11 @@ services:
     image: ${IMAGE:-${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest}
     container_name: {{CONTAINER_NAME}}_serve{{CONTAINER_SUFFIX}}
     network_mode: host
-    runtime: nvidia
     ipc: host
     pid: host
+
     environment:
+      - PYTHONUNBUFFERED=1
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
       - HF_HOME=/root/.cache/huggingface
@@ -29,12 +30,31 @@ services:
       #   PORT=8001 docker compose -f docker/docker-compose.serve.yaml up -d
       - PORT=${PORT:-8000}
       - MOCK_FLAG=${MOCK_FLAG:-}
+      # <<<EXTENSION_ENV_INSERT_ABOVE>>> — extend_base_for_serve.py mirrors
+      # runtime_env_vars from .nautilus/install_plan.json above this anchor
+      # (parity with docker-compose.headless.yaml).
+
     volumes:
-      - ..:/workspace/{{PROJECT_NAME}}
+      - ..:/workspace/{{WORKSPACE_DIR}}
       - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      # <<<EXTENSION_VOLUME_INSERT_ABOVE>>> — extend_base_for_serve.py mirrors
+      # runtime_mounts from .nautilus/install_plan.json above this anchor
+      # (parity with docker-compose.headless.yaml).
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+
     ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+      nproc: 65536
       memlock: -1
       stack: 67108864
+
     # Shell-form to let MOCK_FLAG / PORT env vars expand at container start.
     # `exec python ...` makes python PID 1 so SIGTERM is forwarded correctly.
     command:
