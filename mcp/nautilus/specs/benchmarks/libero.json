@@ -83,7 +83,8 @@
         128,
         3
       ],
-      "kind": "image_wrist"
+      "kind": "image_wrist",
+      "notes": "robosuite renders this view right-side-up, but published LIBERO checkpoints (pi05, openvla-oft, ...) were trained with both camera views uniformly 180-rotated; apply flipud+fliplr at inference for those checkpoints to match training"
     },
     "robot0_proprio-state": {
       "dtype": "float64",
