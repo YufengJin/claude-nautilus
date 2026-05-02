@@ -247,9 +247,15 @@ def build_draft(repo: Path, model_name: str, found: Dict[str, Any]) -> Dict[str,
             "init_callables": found.get("init_callables") or [],
             "init_kwargs": {},
         },
+        # Per-camera image keys may carry an optional `"preprocess"` list of
+        # training-time tags that the renderer applies before the model sees
+        # the image — e.g. `"preprocess": ["rotate_180"]` to fliplr+flipud
+        # regardless of what the benchmark physically renders. Recognised tags
+        # live in render_policy_server.py:_KNOWN_PREPROCESS_TAGS. Omit (or
+        # leave empty) when the model expects raw benchmark frames.
         "expected_obs": {
-            "<UNKNOWN_PRIMARY>": {"dtype": "uint8", "shape": [224, 224, 3], "required": True, "kind": "image_primary"},
-            "<UNKNOWN_WRIST>":   {"dtype": "uint8", "shape": [224, 224, 3], "required": True, "kind": "image_wrist"},
+            "<UNKNOWN_PRIMARY>": {"dtype": "uint8", "shape": [224, 224, 3], "required": True, "kind": "image_primary", "preprocess": []},
+            "<UNKNOWN_WRIST>":   {"dtype": "uint8", "shape": [224, 224, 3], "required": True, "kind": "image_wrist",   "preprocess": []},
             "<UNKNOWN_STATE>":   {"dtype": "float64", "shape": [8], "required": False, "kind": "proprio_state"},
             "task_description":  {"dtype": "str", "required": True, "kind": "task_text"},
         },
