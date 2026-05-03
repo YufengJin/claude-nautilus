@@ -43,6 +43,13 @@ ENV VIRTUAL_ENV="/opt/venv"
 
 {{TORCH_CUDA_ARCH_BLOCK}}
 
+# P2-11 anchor: stable insertion point for additional ENV declarations
+# (e.g. LD_LIBRARY_PATH for JAX nvidia libs, MUJOCO_GL=osmesa for headless
+# render). Wrap any user-added ENV lines in `# nautilus-preserve-begin` /
+# `# nautilus-preserve-end` so `render --force` keeps them across re-renders
+# (see P0-7).
+# {{EXTRA_ENV_VARS}}
+
 # -----------------------------------------------------------------------------
 # 4. Non-Python / make-based third-party dependencies → /opt
 # -----------------------------------------------------------------------------

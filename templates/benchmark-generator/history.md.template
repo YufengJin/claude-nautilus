@@ -44,6 +44,14 @@ This file is a snapshot of what the skill did in this run — probe results, cla
 
 {{GENERATED_FILES_TABLE}}
 
+## Diagnostics applied
+
+P2-12: this section is always present so a future reader can distinguish
+"agent did zero recovery actions" from "agent forgot to log them". Each
+entry is one bullet: `<file_path> — <one-line change_summary>`.
+
+{{DIAGNOSTICS_APPLIED_OR_NONE}}
+
 ## Tests executed
 
 | Tier | Command | Result |
