@@ -15,7 +15,7 @@ REGISTRY_USER=<hub-user> docker compose -f docker/docker-compose.serve.yaml up -
 docker logs -f {{CONTAINER_NAME}}_serve   # wait for "Policy server on ws://..."
 ```
 
-The compose file's `image:` defaults to `${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest`. Setting `REGISTRY_USER=<hub-user>` (or `IMAGE=<hub-user>/{{PROJECT_NAME}}-serve:latest`) makes compose use the pulled tag. The HuggingFace cache mount (`${HOME}/.cache/huggingface`) keeps the {{CHECKPOINT_DEFAULT}} download from being repeated across container restarts.
+The compose file's `image:` defaults to `${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest`. Setting `REGISTRY_USER=<hub-user>` (or `SERVE_IMAGE=<hub-user>/{{PROJECT_NAME}}-serve:latest`) makes compose use the pulled tag. The HuggingFace cache mount (`${HOME}/.cache/huggingface`) keeps the {{CHECKPOINT_DEFAULT}} download from being repeated across container restarts.
 
 If the repo is **not** registered, use the full build path below.
 

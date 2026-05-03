@@ -11,8 +11,10 @@ services:
       dockerfile: docker/Dockerfile
     # Default tag = local from-scratch build. To pull a specific maintainer's
     # verified image instead, set REGISTRY_USER (e.g. `REGISTRY_USER=yufengjin docker compose up`)
-    # or override the whole tag with `IMAGE=...`.
-    image: ${IMAGE:-${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest}
+    # or override the whole tag with `SERVE_IMAGE=...`. Note: serve uses its own
+    # var (not `IMAGE`) so the headless `docker/.env IMAGE=<slug>:local` doesn't
+    # shadow the serve image at compose-load time.
+    image: ${SERVE_IMAGE:-${REGISTRY_USER:-local}/{{PROJECT_NAME}}-serve:latest}
     container_name: {{CONTAINER_NAME}}_serve{{CONTAINER_SUFFIX}}
     network_mode: host
     ipc: host
