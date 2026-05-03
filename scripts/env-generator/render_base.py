@@ -334,12 +334,18 @@ def probe_repo(repo: Path) -> Probe:
         # need TORCH_CUDA_ARCH_LIST so PyTorch builds for the right SM.
         p.quirks.append("needs_torch_cuda_arch")
 
-    # P1-3 fix: JAX-only repo detection. tier1 smoke previously assumed torch
-    # and reported torch_cuda=fail for JAX-only repos (loco-mujoco) even though
-    # JAX cuda was working. Quirk lets smoke_test.py branch its tier1 probe.
+    # P1-3 fix: JAX-primary repo detection. tier1 smoke previously assumed torch
+    # and reported torch_cuda=fail for JAX-primary repos (loco-mujoco) — even
+    # though JAX cuda was working — because torch was a peripheral dep without
+    # cuda wheels. Quirk lets smoke_test.py branch its tier1 probe.
+    #
+    # Detection: presence of flax / optax / jaxlib is a strong JAX-ecosystem
+    # signal (those packages exist ONLY for JAX users; no torch counterpart).
+    # We also fall back to "has_jax AND not has_torch" for the pure JAX case.
     has_torch = bool(re.search(r"\btorch\b|\bpytorch\b", dep_text, re.IGNORECASE))
-    has_jax = bool(re.search(r"\bjax\b|\bflax\b|\bjaxlib\b|\boptax\b", dep_text, re.IGNORECASE))
-    if has_jax and not has_torch:
+    has_jax = bool(re.search(r"\bjax\b|\bjaxlib\b", dep_text, re.IGNORECASE))
+    has_jax_ecosystem = bool(re.search(r"\bflax\b|\boptax\b", dep_text, re.IGNORECASE))
+    if has_jax_ecosystem or (has_jax and not has_torch):
         p.quirks.append("is_jax_repo")
 
     # SAPIEN-family Vulkan rendering — needs NVIDIA ICD JSONs + libvulkan apt deps.
