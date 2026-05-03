@@ -3,8 +3,11 @@ benchmarks:
 - name: act
   image: yufengjin/act:latest
   image_id: 4f94bcba4962
+  image_digest: sha256:b197965c214aa44b141e3f431d6e599bdf9dce975c418ef7a8061652f0aa96cf
   size: 9.87GB
   github: https://github.com/YufengJin/act
+  branch: main
+  commit: b4565f9
   user_id: YufengJin
   category: il
   status: verified
@@ -13,8 +16,11 @@ benchmarks:
 - name: dexteroushands
   image: yufengjin/dexteroushands:latest
   image_id: 457df47eceee
+  image_digest: sha256:fa5d21208977eff45566a5a03bdbd5e61970c84791851cec7db6f325170e2c38
   size: 6.77GB
   github: https://github.com/YufengJin/DexterousHands
+  branch: main
+  commit: 588f252
   user_id: YufengJin
   category: rl
   status: verified
@@ -23,8 +29,11 @@ benchmarks:
 - name: loco-mujoco
   image: yufengjin/loco-mujoco:latest
   image_id: 4bc361239ead
+  image_digest: sha256:6e745d7e3eee69995b73d3d97a0bd0171e078e95eeb7b439547068084b3d2d5b
   size: 14.1GB
   github: https://github.com/YufengJin/loco-mujoco
+  branch: master
+  commit: b5face8
   user_id: YufengJin
   category: rl
   status: verified
@@ -33,8 +42,11 @@ benchmarks:
 - name: maniskill
   image: yufengjin/maniskill:latest
   image_id: 0ac6aa90394c
+  image_digest: sha256:7a9d80958f7a16e56758dbf29ec7d185cf75ea13063740be7c8fa3f50ba5e547
   size: 13.6GB
   github: https://github.com/YufengJin/ManiSkill
+  branch: main
+  commit: c121da60
   user_id: YufengJin
   category: il
   status: verified
@@ -43,8 +55,11 @@ benchmarks:
 - name: robocasa
   image: yufengjin/robocasa:latest
   image_id: cc577b5938ea
+  image_digest: sha256:ab51d3728e1b2c0a7969bcf7502ff90dabe19101100185fff53e134136967a26
   size: 18.6GB
   github: https://github.com/YufengJin/robocasa
+  branch: main
+  commit: d41f2138
   user_id: YufengJin
   category: il
   status: verified
@@ -53,8 +68,11 @@ benchmarks:
 - name: robotwin
   image: yufengjin/robotwin:latest
   image_id: 0aa50ec82ad4
+  image_digest: sha256:b14661a15374ebcfdd3e72b92f67bbef764b71366e7c137b3d2594b25290f8b9
   size: 18.5GB
   github: https://github.com/YufengJin/RoboTwin
+  branch: main
+  commit: 135d197
   user_id: YufengJin
   category: mixed
   status: verified

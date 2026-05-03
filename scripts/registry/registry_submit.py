@@ -11,13 +11,19 @@ Usage (benchmark):
     python3 registry_submit.py \
         --kind benchmark \
         --name <name> --user-id <gh-user> --github <url> --image <docker-tag> \
+        --branch <branch> --commit <short-sha> --image-digest sha256:<...> \
         --category {il|rl|mixed} --notes <text>
 
 Usage (policy):
     python3 registry_submit.py \
         --kind policy \
         --name <name> --user-id <gh-user> --github <url> --image <docker-tag> \
+        --branch <branch> --commit <short-sha> --image-digest sha256:<...> \
         --compatible-benchmarks <a,b,c> --notes <text>
+
+The submit slash command is responsible for collecting branch/commit/digest via
+`git ls-remote` and `docker manifest inspect`; this script just validates format
+and writes the YAML block.
 
 Exit codes: 0 ok, 1 bad args, 2 duplicate name.
 """
@@ -47,8 +53,11 @@ def _entry_block_benchmark(args: argparse.Namespace) -> str:
         f"- name: {args.name}\n"
         f"  image: {args.image}\n"
         f"  image_id: ''\n"
+        f"  image_digest: {args.image_digest}\n"
         f"  size: ''\n"
         f"  github: {args.github}\n"
+        f"  branch: {args.branch}\n"
+        f"  commit: {args.commit}\n"
         f"  user_id: {args.user_id}\n"
         f"  category: {args.category}\n"
         f"  status: unverified\n"
@@ -68,8 +77,11 @@ def _entry_block_policy(args: argparse.Namespace) -> str:
         f"- name: {args.name}\n"
         f"  image: {args.image}\n"
         f"  image_id: ''\n"
+        f"  image_digest: {args.image_digest}\n"
         f"  size: ''\n"
         f"  github: {args.github}\n"
+        f"  branch: {args.branch}\n"
+        f"  commit: {args.commit}\n"
         f"  user_id: {args.user_id}\n"
         f"  compatible_benchmarks: {cb_inline}\n"
         f"  status: unverified\n"
@@ -124,6 +136,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--user-id", dest="user_id", required=True)
     p.add_argument("--github", required=True)
     p.add_argument("--image", required=True)
+    p.add_argument("--branch", required=True,
+                   help="Git branch the entry was submitted from (e.g. main).")
+    p.add_argument("--commit", required=True,
+                   help="Git commit SHA, 7-40 hex chars, captured via git ls-remote.")
+    p.add_argument("--image-digest", dest="image_digest", required=True,
+                   help="Docker manifest digest, must start with 'sha256:'.")
     p.add_argument("--notes", default="")
     p.add_argument("--category", choices=["il", "rl", "mixed"],
                    help="Required when --kind=benchmark.")
@@ -145,6 +163,11 @@ def main(argv: list[str] | None = None) -> int:
     if not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
         p.error(f"--name {args.name!r} must be lowercase letters/digits/hyphens, "
                 "starting with a letter.")
+
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.commit):
+        p.error(f"--commit {args.commit!r} must be 7-40 hex chars (git SHA).")
+    if not args.image_digest.startswith("sha256:") or len(args.image_digest) < 14:
+        p.error(f"--image-digest {args.image_digest!r} must start with 'sha256:'.")
 
     yaml_path = DATA_DIR / (_PLURAL[args.kind] + ".yaml")
     top_key = _PLURAL[args.kind]
