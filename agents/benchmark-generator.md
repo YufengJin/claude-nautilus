@@ -106,6 +106,31 @@ Load via Read on demand:
 
 **IsaacGym short-circuit**: if `is_isaacgym=true`, skip Step 3 / Step 4 / Step 5 L3 / Step 5.5 entirely. IsaacGym ships its own `train.py`; the user runs env-generator's `docker/setup.sh` to bring it up. Only Step 1 / Step 2 (always RL, always dispatcher mode) / Step 6 apply.
 
+**Cache-hit fast path (P0-2 fix, 2026-05-03)**: after Step 0 prereq passes, run this detection probe:
+
+```bash
+cd <repo_path>
+fast_path="yes"; missing=""
+for f in scripts/run_demo.py scripts/run_eval.py tests/test_random_policy_server.py benchmark.md history.md; do
+  test -s "$f" || { fast_path="no"; missing="$f"; break; }
+done
+# IL category: also need a non-empty spec captured before
+if [ "$fast_path" = "yes" ] && [ "$BENCHMARK_CATEGORY" = "IL" ]; then
+  test -s .nautilus/benchmark-spec.json || fast_path="no"
+fi
+echo "fast_path=$fast_path${missing:+ (missing: $missing)}"
+```
+
+If `fast_path=yes` → SKIP Step 3 (script render) + Step 4 (Dockerfile patch) + Step 5.5 (spec capture) entirely. Still run Step 1 (cheap markdown read for receipt context), Step 2 (classification — confirms existing scripts match), Step 5 (smoke), Step 6 (refresh receipts). Print `[fast-path] scripts/tests/receipts already present (non-empty); skipping Step 3/4/5.5.` at the start.
+
+Detection is intentionally loose (file existence + non-empty, NOT template-content match) so user-customized scripts are preserved verbatim — the contract is "if smoke passes, the script is good enough". Strict template-marker matching would force fast-path off for any locally-customized repo (e.g. LIBERO has hand-tuned `--arm_controller` flags upstream-modified beyond template).
+
+Rationale: when the user re-runs `/nautilus:benchmark <name>` on an already-generated repo (typical for verify, smoke-rerun, or post-image-rebuild flows), the heavy template-render work duplicates existing files identically — wasted I/O + plan-mode trigger surface + phantom git diffs. The fast path runs in ~1-2 min vs ~5-10 min for full pipeline.
+
+Step 6 still overwrites `history.md` + `benchmark.md` with fresh timestamps and the new smoke results — that's the contract (receipts are point-in-time). `benchmark-spec.json` is only refreshed if Step 5.5 ran (i.e. NOT in fast path); existing spec is preserved verbatim.
+
+If smoke fails on the fast path (Step 5 reports L1/L2/L3 fail), DO NOT silently fall back to full pipeline — surface the failure, suggest the user clear `<repo>/scripts/` and re-dispatch, OR enter diagnostic mode per Step 5 failure protocol.
+
 ## Step 1 — Read repo markdown for benchmark-level context
 
 env-generator already indexed every markdown file in `<repo>/.nautilus/probe.json:markdown_files`. Read them — but only for benchmark-level signals. Do **not** re-probe pyproject / sim backend / CUDA — those are baked into env-generator's quirks.
