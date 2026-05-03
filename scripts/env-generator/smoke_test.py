@@ -94,6 +94,7 @@ class Tier2Result:
     imports_total: int = 0
     imports_passed: int = 0
     imports_failed: list = field(default_factory=list)  # list[FailedImport]
+    unlocked_sim_deps: list = field(default_factory=list)  # P1-4
     error: str = ""
 
 
@@ -308,6 +309,95 @@ def _container_running(container: str) -> bool:
 # Tier execution
 # ---------------------------------------------------------------------------
 
+# P1-4: known sim deps that are commonly imported but rarely declared in lockfile.
+# These pull large CUDA wheels and have a history of being installed ad-hoc by
+# users into a venv that doesn't track them. When source code references them
+# but lockfile doesn't, the import will fail at runtime — and several upstream
+# repos (RoboTwin, IsaacLab benchmarks) silently swallow that ImportError in
+# retry loops, masking the root cause.
+SIM_DEPS_TO_CHECK = ("pytorch3d", "kaolin", "nvdiffrast", "warp", "curobo", "cuRobo")
+
+
+def _read_locked_packages(repo: Path) -> set[str]:
+    """P1-4: return lowercase set of declared package names from any lockfile present."""
+    locked: set[str] = set()
+    uv_lock = repo / "uv.lock"
+    if uv_lock.is_file():
+        try:
+            for m in re.finditer(r'^name = "([^"]+)"', uv_lock.read_text(), re.MULTILINE):
+                locked.add(m.group(1).lower())
+        except OSError:
+            pass
+    req = repo / "requirements.txt"
+    if req.is_file():
+        try:
+            for ln in req.read_text().splitlines():
+                ln = ln.strip()
+                if ln and not ln.startswith("#"):
+                    pkg = re.split(r"[<>=!~ \[]", ln, 1)[0]
+                    if pkg:
+                        locked.add(pkg.lower())
+        except OSError:
+            pass
+    pp = repo / "pyproject.toml"
+    if pp.is_file():
+        try:
+            text = pp.read_text()
+            in_block = False
+            for ln in text.splitlines():
+                if re.match(r"^\s*(dependencies|optional-dependencies)\s*=", ln):
+                    in_block = True
+                    continue
+                if in_block:
+                    if re.match(r"^\s*\]", ln):
+                        in_block = False
+                        continue
+                    m = re.match(r'^\s*"([^<>=!~ "\[]+)', ln)
+                    if m:
+                        locked.add(m.group(1).lower())
+        except OSError:
+            pass
+    return locked
+
+
+def _scan_unlocked_sim_deps(repo: Path) -> list[dict]:
+    """P1-4: scan repo .py files for `import <SIM_DEP>` lines and cross-check
+    against lockfile/pyproject. Returns dicts {module, in_lockfile,
+    occurrences:[{file,line}], occurrence_count} for any SIM_DEPS_TO_CHECK
+    that appear in source. Caller filters on in_lockfile=False to surface
+    actionable warnings.
+    """
+    locked = _read_locked_packages(repo)
+    pat = re.compile(
+        rf"^\s*(?:from|import)\s+({'|'.join(SIM_DEPS_TO_CHECK)})\b",
+        re.IGNORECASE | re.MULTILINE,
+    )
+    findings: dict[str, list[tuple[str, int]]] = {}
+    for p in repo.rglob("*.py"):
+        rel_parts = p.relative_to(repo).parts
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for m in pat.finditer(text):
+            mod = m.group(1).lower()
+            line_no = text[:m.start()].count("\n") + 1
+            findings.setdefault(mod, []).append((str(p.relative_to(repo)), line_no))
+
+    out = []
+    for mod in sorted(findings):
+        occs = findings[mod]
+        out.append({
+            "module": mod,
+            "in_lockfile": mod in locked,
+            "occurrences": [{"file": f, "line": ln} for f, ln in occs[:5]],
+            "occurrence_count": len(occs),
+        })
+    return out
+
+
 def _read_quirks(repo: Path) -> list[str]:
     """P1-3 helper: load quirks from <repo>/.nautilus/probe.json if present."""
     probe_path = repo / ".nautilus" / "probe.json"
@@ -386,6 +476,12 @@ def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
 
 def run_tier2(container: str, repo: Path) -> Tier2Result:
     r = Tier2Result()
+    # P1-4: scan for sim deps that are imported but missing from lockfile.
+    # Independent of container state — works even if container is down.
+    r.unlocked_sim_deps = [
+        d for d in _scan_unlocked_sim_deps(repo) if not d["in_lockfile"]
+    ]
+
     if not _container_running(container):
         r.verdict = "skipped"
         r.error = f"container {container!r} is not running"

@@ -797,9 +797,23 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     post_install_hook = _render_post_install_hook(plan)
 
     # Plan-aware EXTRA_APT_PACKAGES (system_apt_packages joins existing rendering libs)
+    # P1-8 fix: subtract Dockerfile.template:16-17 hardcoded base set so we
+    # don't emit duplicate `apt-get install -y curl ... libgl1 libgl1` entries.
+    # apt swallows duplicates silently but the noise inflates the build log
+    # and the Dockerfile diff. The base set is intentionally inlined here as
+    # a constant — extracting it from Dockerfile.template at render time would
+    # add a parser dependency for trivial gain.
+    _DOCKERFILE_BASE_APT_PKGS = frozenset({
+        "curl", "wget", "tar", "procps", "bzip2", "ca-certificates",
+        "git", "build-essential", "cmake", "unzip", "tmux",
+        "ffmpeg", "libgl1-mesa-glx", "libglib2.0-0",
+    })
     extra_apt_pkgs = []
     if plan and plan.get("system_apt_packages"):
-        extra_apt_pkgs.extend(plan["system_apt_packages"])
+        extra_apt_pkgs.extend(
+            pkg for pkg in plan["system_apt_packages"]
+            if pkg not in _DOCKERFILE_BASE_APT_PKGS
+        )
 
     replacements = {
         "{{PROJECT_NAME}}": slug,
