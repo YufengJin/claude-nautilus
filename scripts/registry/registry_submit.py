@@ -133,9 +133,22 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--kind", required=True, choices=["benchmark", "policy"])
     p.add_argument("--name", required=True)
-    p.add_argument("--user-id", dest="user_id", required=True)
+    p.add_argument("--user-id", dest="user_id", required=True,
+                   help="GitHub username — stored as user_id (reviewer ping).")
     p.add_argument("--github", required=True)
-    p.add_argument("--image", required=True)
+    p.add_argument("--docker-user", dest="docker_user", default=None,
+                   help="Docker Hub username (may differ from --user-id). "
+                        "If given without --image, image auto-constructed as "
+                        "<docker_user>/<name>:latest. P0-3 fix.")
+    p.add_argument("--image", default=None,
+                   help="Full image tag (e.g. user/name:tag). If omitted, "
+                        "constructed from --docker-user + --name + ':latest'.")
+    p.add_argument("--tag-from-local", dest="tag_from_local", default=None,
+                   help="If given, run 'docker tag <tag-from-local> <image>' "
+                        "after validation, before yaml write. Typical value "
+                        "is '<name>:local'. P0-4 fix.")
+    p.add_argument("--push", action="store_true",
+                   help="If set, run 'docker push <image>' after tag. P0-4 fix.")
     p.add_argument("--branch", required=True,
                    help="Git branch the entry was submitted from (e.g. main).")
     p.add_argument("--commit", required=True,
@@ -152,6 +165,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true",
                    help="Print the would-be entry block and exit; do not write.")
     args = p.parse_args(argv)
+
+    # P0-3 fix: derive --image from --docker-user + --name when --image omitted.
+    # Docker Hub username may differ from GitHub username (--user-id), so the two
+    # are explicitly separate flags; users no longer hand-type the full image tag
+    # (eliminates typos like "yufeng/" vs "yufengjin/" or missing ":latest").
+    if not args.image:
+        if not args.docker_user:
+            p.error("must give either --image or --docker-user "
+                    "(image will be auto-constructed as <docker_user>/<name>:latest)")
+        args.image = f"{args.docker_user}/{args.name}:latest"
+        print(f"[info] image auto-constructed: {args.image}", file=sys.stderr)
 
     if args.kind == "benchmark" and not args.category:
         p.error("--category is required when --kind=benchmark")
@@ -189,6 +213,31 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(block, end="")
         return 0
+
+    # P0-4 fix: optionally tag local image + push to Hub BEFORE writing yaml.
+    # Order matters — if push fails, no yaml entry should reference an image
+    # that doesn't exist on the registry anyone can pull from.
+    if args.tag_from_local:
+        import subprocess
+        print(f"[step] docker tag {args.tag_from_local} {args.image}", file=sys.stderr)
+        rc = subprocess.run(
+            ["docker", "tag", args.tag_from_local, args.image], check=False
+        ).returncode
+        if rc != 0:
+            print(f"[error] docker tag failed (rc={rc}); aborting before yaml write. "
+                  f"Hint: confirm image '{args.tag_from_local}' exists locally "
+                  "(docker images | grep ...).", file=sys.stderr)
+            return 3
+
+    if args.push:
+        import subprocess
+        print(f"[step] docker push {args.image}", file=sys.stderr)
+        rc = subprocess.run(["docker", "push", args.image], check=False).returncode
+        if rc != 0:
+            print(f"[error] docker push failed (rc={rc}); aborting before yaml write. "
+                  "Hint: 'docker login' first, or check Hub repo permissions.",
+                  file=sys.stderr)
+            return 3
 
     text = _ensure_top_list_present(text, top_key)
     if not text.endswith("\n"):
