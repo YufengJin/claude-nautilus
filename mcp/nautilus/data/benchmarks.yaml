@@ -26,19 +26,6 @@ benchmarks:
   status: verified
   verified_at: 2026-05-02
   notes: IsaacGym (Python 3.8, sibling mount)
-- name: libero
-  image: yufengjin/libero:latest
-  image_id: 43d7b2b4afa5
-  image_digest: sha256:a6e4e9217e3bd7bac76a862be10e5c6d0bb12acdca638883bfec2a59b972d893
-  size: 9.52GB
-  github: https://github.com/YufengJin/LIBERO
-  branch: master
-  commit: '7864602'
-  user_id: YufengJin
-  category: il
-  status: verified
-  verified_at: 2026-05-02
-  notes: ''
 - name: loco-mujoco
   image: yufengjin/loco-mujoco:latest
   image_id: 4bc361239ead
@@ -90,4 +77,18 @@ benchmarks:
   category: mixed
   status: verified
   verified_at: 2026-05-02
+  notes: ''
+- name: libero
+  image: yufengjin/libero:latest
+  image_id: 482d9e904e1f
+  image_digest: sha256:0e3e0cc072f4ec9ffff0a30323b51b3f47b1a63adf5307f15c2571643a4a777b
+  size: 9.52GB
+  github: https://github.com/YufengJin/LIBERO
+  branch: master
+  commit: 065c1b1
+  user_id: YufengJin
+  category: il
+  status: verified
+  submitted_at: 2026-05-03
+  verified_at: 2026-05-03
   notes: ''
