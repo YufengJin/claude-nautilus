@@ -334,6 +334,20 @@ def probe_repo(repo: Path) -> Probe:
         # need TORCH_CUDA_ARCH_LIST so PyTorch builds for the right SM.
         p.quirks.append("needs_torch_cuda_arch")
 
+    # P1-3 fix: JAX-primary repo detection. tier1 smoke previously assumed torch
+    # and reported torch_cuda=fail for JAX-primary repos (loco-mujoco) — even
+    # though JAX cuda was working — because torch was a peripheral dep without
+    # cuda wheels. Quirk lets smoke_test.py branch its tier1 probe.
+    #
+    # Detection: presence of flax / optax / jaxlib is a strong JAX-ecosystem
+    # signal (those packages exist ONLY for JAX users; no torch counterpart).
+    # We also fall back to "has_jax AND not has_torch" for the pure JAX case.
+    has_torch = bool(re.search(r"\btorch\b|\bpytorch\b", dep_text, re.IGNORECASE))
+    has_jax = bool(re.search(r"\bjax\b|\bjaxlib\b", dep_text, re.IGNORECASE))
+    has_jax_ecosystem = bool(re.search(r"\bflax\b|\boptax\b", dep_text, re.IGNORECASE))
+    if has_jax_ecosystem or (has_jax and not has_torch):
+        p.quirks.append("is_jax_repo")
+
     # SAPIEN-family Vulkan rendering — needs NVIDIA ICD JSONs + libvulkan apt deps.
     # ManiSkill3 verified against driver 570 / cuda:12.8-runtime; without these
     # files SAPIEN's RenderSystem(cuda) raises 'Failed to find a supported physical
@@ -636,7 +650,16 @@ def _plan_install_block(plan: dict, p: Probe) -> str:
     for step in plan.get("installation_steps") or []:
         kind = step.get("kind")
         if kind == "uv_sync":
-            args = " ".join(shlex.quote(a) for a in (step.get("args") or []))
+            # P1-9 fix: ensure --active is always present so `uv sync` writes
+            # into the pre-existing /opt/venv (created earlier in Dockerfile)
+            # instead of creating a nested /build/.venv that subsequent COPY
+            # / WORKDIR steps don't see. Without --active uv sync silently
+            # picks the local .venv (or creates one), breaking torch imports
+            # at smoke tier 1 for any uv-based plan.
+            step_args = list(step.get("args") or [])
+            if "--active" not in step_args:
+                step_args.insert(0, "--active")
+            args = " ".join(shlex.quote(a) for a in step_args)
             lines.append(f"RUN uv sync {args}".rstrip())
         elif kind == "uv_pip_install":
             # shlex.quote each arg so values like `setuptools>=62.3,<81` aren't
@@ -774,9 +797,23 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     post_install_hook = _render_post_install_hook(plan)
 
     # Plan-aware EXTRA_APT_PACKAGES (system_apt_packages joins existing rendering libs)
+    # P1-8 fix: subtract Dockerfile.template:16-17 hardcoded base set so we
+    # don't emit duplicate `apt-get install -y curl ... libgl1 libgl1` entries.
+    # apt swallows duplicates silently but the noise inflates the build log
+    # and the Dockerfile diff. The base set is intentionally inlined here as
+    # a constant — extracting it from Dockerfile.template at render time would
+    # add a parser dependency for trivial gain.
+    _DOCKERFILE_BASE_APT_PKGS = frozenset({
+        "curl", "wget", "tar", "procps", "bzip2", "ca-certificates",
+        "git", "build-essential", "cmake", "unzip", "tmux",
+        "ffmpeg", "libgl1-mesa-glx", "libglib2.0-0",
+    })
     extra_apt_pkgs = []
     if plan and plan.get("system_apt_packages"):
-        extra_apt_pkgs.extend(plan["system_apt_packages"])
+        extra_apt_pkgs.extend(
+            pkg for pkg in plan["system_apt_packages"]
+            if pkg not in _DOCKERFILE_BASE_APT_PKGS
+        )
 
     replacements = {
         "{{PROJECT_NAME}}": slug,
@@ -1033,6 +1070,66 @@ def _apply_cli_overrides(p: Probe, args) -> None:
             p.quirks.append("needs_torch_cuda_arch")
 
 
+def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
+    """P0-7 fix: preserve user-edited blocks across `--force` re-render.
+
+    Scans existing file for `# nautilus-preserve-begin` / `# nautilus-preserve-end`
+    sentinel pairs (the begin/end tokens may also be `// nautilus-preserve-begin`
+    or any line containing the literal string). Each block from the existing file
+    is merged into the rendered output:
+
+      - If rendered has matching sentinel pairs (same count or fewer): pair-wise
+        replace rendered's block content with existing's.
+      - If rendered has fewer pairs (e.g. user added a block where template has
+        none): the unmatched existing blocks are appended at the end of rendered
+        with a `# Preserved across --force re-render (P0-7)` header.
+
+    No-op when existing file doesn't exist or contains no sentinel pairs.
+    """
+    if not existing_path.is_file():
+        return rendered
+
+    BEGIN, END = "nautilus-preserve-begin", "nautilus-preserve-end"
+    existing_text = existing_path.read_text()
+    if BEGIN not in existing_text:
+        return rendered
+
+    def _extract(text: str) -> list[str]:
+        out, lines, i = [], text.splitlines(keepends=True), 0
+        while i < len(lines):
+            if BEGIN in lines[i]:
+                start, j = i, i + 1
+                while j < len(lines) and END not in lines[j]:
+                    j += 1
+                if j < len(lines):
+                    out.append("".join(lines[start:j + 1]))
+                    i = j + 1
+                else:
+                    break
+            else:
+                i += 1
+        return out
+
+    existing_blocks = _extract(existing_text)
+    if not existing_blocks:
+        return rendered
+
+    rendered_blocks = _extract(rendered)
+    result = rendered
+    for r_block, e_block in zip(rendered_blocks, existing_blocks):
+        result = result.replace(r_block, e_block, 1)
+
+    extra = existing_blocks[len(rendered_blocks):]
+    if extra:
+        if not result.endswith("\n"):
+            result += "\n"
+        result += "\n# Preserved across `--force` re-render (P0-7 sentinel):\n"
+        result += "\n".join(extra)
+        if not result.endswith("\n"):
+            result += "\n"
+    return result
+
+
 def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> None:
     """Shared render pipeline used by `render` and `all`."""
     out_dir = repo / "docker"
@@ -1056,6 +1153,8 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
         all_unresolved.update(find_unresolved(rendered))
 
         out_path = out_dir / out_name
+        # P0-7: merge user-edited preserve blocks before writing.
+        rendered = _preserve_user_blocks(rendered, out_path)
         out_path.write_text(rendered)
         if out_name in EXECUTABLE_FILES:
             mode_bits = out_path.stat().st_mode

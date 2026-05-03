@@ -78,8 +78,12 @@ def main():
     parser = argparse.ArgumentParser(
         description="{{PROJECT_NAME}} test policy server (random actions, headless)"
     )
-    parser.add_argument("--host", default="0.0.0.0",
-                        help="Bind address; default 0.0.0.0 (all interfaces)")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="Bind address; default 127.0.0.1 (loopback only). "
+                             "L3_IL smoke is always container-local; binding to "
+                             "0.0.0.0 needlessly exposes the port on host network. "
+                             "Override to 0.0.0.0 only if cross-container access "
+                             "is genuinely required. P2-10 fix.")
     parser.add_argument("--port", type=int, default=8765,
                         help="TCP port; default 8765 (matches policy_websocket library default)")
     args = parser.parse_args()

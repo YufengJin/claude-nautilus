@@ -106,6 +106,28 @@ def _audit_entrypoint_editable_install(text: str) -> list[str]:
     return fails
 
 
+def _audit_preserve_sentinels(text: str, file_name: str) -> list[str]:
+    """P0-7 companion: each `# nautilus-preserve-begin` must have a matching
+    `# nautilus-preserve-end` (and vice versa). Lone markers indicate a
+    half-applied user edit that `_preserve_user_blocks` will silently misparse
+    on the next `--force` re-render.
+    """
+    fails: list[str] = []
+    begin_count = sum(
+        1 for ln in text.splitlines() if "nautilus-preserve-begin" in ln
+    )
+    end_count = sum(
+        1 for ln in text.splitlines() if "nautilus-preserve-end" in ln
+    )
+    if begin_count != end_count:
+        fails.append(
+            f"{file_name}: unbalanced nautilus-preserve sentinel pairs "
+            f"({begin_count} begin, {end_count} end). Each `# nautilus-preserve-begin` "
+            f"must have a matching `# nautilus-preserve-end` on a later line."
+        )
+    return fails
+
+
 def audit_dir(docker_dir: Path, slug_hint: str | None = None) -> list[str]:
     fails: list[str] = []
 
@@ -119,6 +141,7 @@ def audit_dir(docker_dir: Path, slug_hint: str | None = None) -> list[str]:
         text = compose.read_text(errors="replace")
         fails.extend(_audit_compose_image_default(text, compose.name))
         fails.extend(_audit_compose_image_lowercase(text, compose.name))
+        fails.extend(_audit_preserve_sentinels(text, compose.name))
     if not found_compose:
         fails.append(f"no docker-compose*.yaml in {docker_dir}")
 
@@ -127,18 +150,18 @@ def audit_dir(docker_dir: Path, slug_hint: str | None = None) -> list[str]:
     if not dockerfile.is_file():
         fails.append(f"missing {dockerfile}")
     else:
-        fails.extend(_audit_dockerfile_workdir(
-            dockerfile.read_text(errors="replace"), slug_hint
-        ))
+        df_text = dockerfile.read_text(errors="replace")
+        fails.extend(_audit_dockerfile_workdir(df_text, slug_hint))
+        fails.extend(_audit_preserve_sentinels(df_text, "Dockerfile"))
 
     # 3) entrypoint.sh audits
     entry = docker_dir / "entrypoint.sh"
     if not entry.is_file():
         fails.append(f"missing {entry}")
     else:
-        fails.extend(_audit_entrypoint_editable_install(
-            entry.read_text(errors="replace")
-        ))
+        ep_text = entry.read_text(errors="replace")
+        fails.extend(_audit_entrypoint_editable_install(ep_text))
+        fails.extend(_audit_preserve_sentinels(ep_text, "entrypoint.sh"))
 
     return fails
 

@@ -117,6 +117,53 @@ def _read_status(lines: list[str], start: int, end: int) -> str | None:
     return None
 
 
+def _set_or_insert_field(lines: list[str], start: int, end: int,
+                         key: str, value: str, before_key: str = "notes") -> tuple[bool, int]:
+    """P1-11 helper: set `<key>: <value>` in the entry, or insert before `before_key`
+    if the field doesn't exist yet. Returns (replaced_or_inserted, new_end).
+
+    Existing lines list is mutated in place; new_end is end + 1 if a line was
+    inserted, else unchanged.
+    """
+    pat = re.compile(rf"^(  {re.escape(key)}: ).*$")
+    for i in range(start, end):
+        m = pat.match(lines[i].rstrip("\n"))
+        if m:
+            lines[i] = f"{m.group(1)}{value}\n"
+            return True, end
+    before_pat = re.compile(rf"^  {re.escape(before_key)}: .*$")
+    for i in range(start, end):
+        if before_pat.match(lines[i].rstrip("\n")):
+            lines.insert(i, f"  {key}: {value}\n")
+            return True, end + 1
+    lines.insert(end, f"  {key}: {value}\n")
+    return True, end + 1
+
+
+def _capture_git_state(repo_path: Path) -> tuple[str | None, str | None]:
+    """P1-11 helper: return (commit_short, branch) from a local git repo, or
+    (None, None) if the path isn't a git repo / git is missing. Silent (no warn)
+    on the no-op case so the script remains usable without --repo-path.
+    """
+    if not repo_path.is_dir() or not (repo_path / ".git").exists():
+        return None, None
+    try:
+        commit = subprocess.run(
+            ["git", "-C", str(repo_path), "rev-parse", "--short=7", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        commit = None
+    try:
+        branch = subprocess.run(
+            ["git", "-C", str(repo_path), "symbolic-ref", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
+        branch = None
+    return commit, branch
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--kind", required=True, choices=["benchmark", "policy"])
@@ -126,6 +173,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--size", help="Override size string (e.g. 14.8GB). Required with --no-docker.")
     p.add_argument("--no-docker", dest="no_docker", action="store_true",
                    help="Skip `docker image inspect`; use --image-id/--size as-is.")
+    p.add_argument("--repo-path", dest="repo_path", default=None,
+                   help="If given, capture `git rev-parse HEAD` + branch from "
+                        "this path and write to commit/branch yaml fields. "
+                        "P1-11 fix: pins verified state to a known commit. "
+                        "Silent no-op if path is not a git repo.")
     p.add_argument("--verified-at", dest="verified_at",
                    default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true")
@@ -195,6 +247,18 @@ def main(argv: list[str] | None = None) -> int:
               f"{', '.join(missing)}. registry schema may have drifted.",
               file=sys.stderr)
         return 2
+
+    # P1-11: capture git commit/branch when --repo-path given. Silent if path
+    # isn't a git repo. Insert fields before `notes:` if absent.
+    if args.repo_path:
+        commit, branch = _capture_git_state(Path(args.repo_path))
+        if commit:
+            _, end = _set_or_insert_field(lines, start, end, "commit", commit)
+        if branch:
+            _, end = _set_or_insert_field(lines, start, end, "branch", branch)
+        if commit or branch:
+            print(f"[info] pinned to {args.repo_path}: commit={commit or '?'} "
+                  f"branch={branch or '?'}", file=sys.stderr)
 
     new_text = "".join(lines)
 
