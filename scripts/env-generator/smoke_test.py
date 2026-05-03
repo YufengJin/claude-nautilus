@@ -74,7 +74,9 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv",
 class Tier1Result:
     verdict: str = "skipped"           # pass | fail | skipped
     nvidia_smi: str = "skipped"        # pass | fail
-    torch_cuda: str = "skipped"        # pass | fail
+    torch_cuda: str = "skipped"        # pass | fail | skipped (skipped on JAX-only)
+    jax_cuda: str = "skipped"          # pass | fail | skipped (skipped on torch repos) — P1-3
+    gpu_runtime: str = "torch"         # torch | jax — which probe ran. P1-3
     device_count: int = 0
     error: str = ""
 
@@ -306,12 +308,26 @@ def _container_running(container: str) -> bool:
 # Tier execution
 # ---------------------------------------------------------------------------
 
-def run_tier1(container: str) -> Tier1Result:
+def _read_quirks(repo: Path) -> list[str]:
+    """P1-3 helper: load quirks from <repo>/.nautilus/probe.json if present."""
+    probe_path = repo / ".nautilus" / "probe.json"
+    if not probe_path.is_file():
+        return []
+    try:
+        return list(json.loads(probe_path.read_text()).get("quirks") or [])
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
     r = Tier1Result()
     if not _container_running(container):
         r.verdict = "skipped"
         r.error = f"container {container!r} is not running"
         return r
+
+    quirks = quirks or []
+    is_jax = "is_jax_repo" in quirks
 
     # nvidia-smi
     rc = subprocess.run(
@@ -320,24 +336,48 @@ def run_tier1(container: str) -> Tier1Result:
     ).returncode
     r.nvidia_smi = "pass" if rc == 0 else "fail"
 
-    # torch.cuda
-    code = (
-        "import torch, sys; "
-        "print('cuda_available=', torch.cuda.is_available()); "
-        "print('device_count=', torch.cuda.device_count()); "
-        "sys.exit(0 if torch.cuda.is_available() else 1)"
-    )
-    rc, out, err = _docker_exec(container, code, timeout=60)
-    r.torch_cuda = "pass" if rc == 0 else "fail"
-    m = re.search(r"device_count=\s*(\d+)", out)
-    if m:
-        r.device_count = int(m.group(1))
-    if rc != 0 and not err:
-        err = out
-    if rc != 0:
-        r.error = err.strip().splitlines()[-1] if err.strip() else "torch.cuda.is_available() returned False"
+    if is_jax:
+        # P1-3: JAX-only repo — skip torch probe, run jax cuda check
+        r.gpu_runtime = "jax"
+        code = (
+            "import jax, sys; "
+            "from jax.lib import xla_bridge; "
+            "be = xla_bridge.get_backend(); "
+            "print('platform=', be.platform); "
+            "print('device_count=', be.device_count()); "
+            "sys.exit(0 if be.platform == 'gpu' else 1)"
+        )
+        rc, out, err = _docker_exec(container, code, timeout=60)
+        r.jax_cuda = "pass" if rc == 0 else "fail"
+        m = re.search(r"device_count=\s*(\d+)", out)
+        if m:
+            r.device_count = int(m.group(1))
+        if rc != 0 and not err:
+            err = out
+        if rc != 0:
+            r.error = err.strip().splitlines()[-1] if err.strip() else "jax xla_bridge platform != 'gpu'"
+        gpu_probe_pass = r.jax_cuda == "pass"
+    else:
+        # torch.cuda (default path)
+        r.gpu_runtime = "torch"
+        code = (
+            "import torch, sys; "
+            "print('cuda_available=', torch.cuda.is_available()); "
+            "print('device_count=', torch.cuda.device_count()); "
+            "sys.exit(0 if torch.cuda.is_available() else 1)"
+        )
+        rc, out, err = _docker_exec(container, code, timeout=60)
+        r.torch_cuda = "pass" if rc == 0 else "fail"
+        m = re.search(r"device_count=\s*(\d+)", out)
+        if m:
+            r.device_count = int(m.group(1))
+        if rc != 0 and not err:
+            err = out
+        if rc != 0:
+            r.error = err.strip().splitlines()[-1] if err.strip() else "torch.cuda.is_available() returned False"
+        gpu_probe_pass = r.torch_cuda == "pass"
 
-    if r.nvidia_smi == "pass" and r.torch_cuda == "pass" and r.device_count >= 1:
+    if r.nvidia_smi == "pass" and gpu_probe_pass and r.device_count >= 1:
         r.verdict = "pass"
     else:
         r.verdict = "fail"
@@ -495,7 +535,7 @@ def main() -> int:
             print(json.dumps({"smoke": _to_dict(s)}, indent=2))
             return 2
 
-    s.tier1_basic_env = run_tier1(container)
+    s.tier1_basic_env = run_tier1(container, quirks=_read_quirks(repo))
     s.tier2_project_imports = run_tier2(container, repo)
     s.overall = compute_overall(s)
 
