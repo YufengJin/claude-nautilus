@@ -74,9 +74,15 @@ dirty=$(git status --short | wc -l)
 git fetch origin "$default_branch" 2>/dev/null
 unpushed=$(git log "origin/$default_branch..$default_branch" --oneline 2>/dev/null | wc -l)
 remote_sha=$(GIT_TERMINAL_PROMPT=0 git ls-remote "$remote_url" "refs/heads/$default_branch" | head -1 | awk '{print $1}')
+
+# P0-3 fix: GitHub username (for registry user_id field, reviewer ping) is
+# DIFFERENT from Docker Hub username (for image tag). Parse from remote URL
+# rather than conflating with $docker_user.
+github_user=$(echo "$remote_url" \
+  | sed -E -e 's|^git@github\.com:||' -e 's|^https?://github\.com/||' -e 's|/.*$||' -e 's|\.git$||')
 ```
 
-Capture: `default_branch`, `current_branch`, `remote_url`, `dirty`, `unpushed`, `remote_sha`. Compute `commit_short=${remote_sha:0:7}`.
+Capture: `default_branch`, `current_branch`, `remote_url`, `dirty`, `unpushed`, `remote_sha`, `github_user`. Compute `commit_short=${remote_sha:0:7}`.
 
 **Hard-fail conditions** (terminate, print message, do NOT proceed to Step 1):
 - `dirty > 0` → `"Working tree has $dirty uncommitted change(s). Commit or stash first, then re-run."`
@@ -119,13 +125,9 @@ Confirm `name` matches registry regex `[a-z][a-z0-9-]*`. If not (rare — folder
 
 Call MCP `mcp__plugin_nautilus_nautilus__lookup_benchmark` with `{name_or_url: <name>}`. If `found=true` → terminate: `"Registry already contains entry '<name>' (status=<status>). To refresh image_id/size run /nautilus:benchmark verify <name>. To re-submit with new metadata, edit mcp/nautilus/data/benchmarks.yaml manually first."`
 
-#### 0.5 List the compose files that will be edited
+#### 0.5 ~~List compose files to edit~~ — DELETED (P0-0 fix)
 
-```bash
-ls "<repo>"/docker/docker-compose*.y*ml 2>/dev/null
-```
-
-Capture the list as `compose_files`. Each will be checked for an image ref matching `local_image` and updated to `target_image` in Step 3.
+Submit no longer edits compose files; this section is intentionally a no-op kept as a marker so future readers don't expect a Step 3 compose-update phase. See "Step 3 — Execute pipeline" below for the reduced 3-step flow.
 
 ### Step 1 — Consolidated report (print, no prompt)
 
@@ -136,24 +138,24 @@ Submit benchmark from <repo>
 
 Source repo
   github:    <remote_url>
+  github_user: <github_user> (for registry user_id field)
   branch:    <default_branch>
   commit:    <commit_short> (✓ pushed to origin)
   status:    ✓ working tree clean
-  HEAD:      [WARNING: currently on '<current_branch>', not '<default_branch>' — pipeline will stash + checkout default + pop before commit]   ← only print this line if current_branch != default_branch
 
 Docker image
   local:     <local_image>  (id=<image_id>, size=<local_size>)
   target:    <target_image>
+  docker_user: <docker_user> (Hub login — separate from github_user)
   hub:       ✓ logged in as <docker_user>
-
-Compose files to update (N total)
-  - <each path from compose_files>
 
 Registry entry
   name:      <name> (auto-derived from folder)
   category:  ? (will ask)
   notes:     ? (will ask)
 ```
+
+**P0-0 fix note**: this flow no longer edits the benchmark repo's `docker/docker-compose*.yaml`. The compose default stays at `${IMAGE:-<slug>:local}` (per template); pulling the verified image is opt-in via `IMAGE=<target_image> docker compose -f docker/docker-compose.headless.yaml up -d`. Rationale: meta-bug L1-0 (env-generator.md:286) — overwriting the compose default leaks the maintainer prefix and breaks reproducibility.
 
 ### Step 2 — Single AskUserQuestion call (3 questions)
 
@@ -173,57 +175,50 @@ Q3: Confirm (header "Confirm", single-select)
 
 If `Q3 == Cancel` or `AskUserQuestion` returns null → print `Cancelled. No changes made.` and stop.
 
-### Step 3 — Execute pipeline (sequential, fail-stop, narrate each step)
+### Step 3 — Execute pipeline (3 steps, fail-stop, narrate each step)
 
-For each step, print `[N/5] <description>` then run via Bash. On success print `✓ <result>`. On failure go to Step 4.
+**P0-0 fix**: pipeline reduced from 5 steps to 3. Removed (formerly Step 3+4) compose-file edit + benchmark-repo commit — those violated meta-bug L1-0 by leaking the maintainer prefix into the upstream compose default. The compose stays at `${IMAGE:-<slug>:local}`; pulling the verified image is opt-in via `IMAGE=<target_image>` env var.
+
+For each step, print `[N/3] <description>` then run via Bash. On success print `✓ <result>`. On failure go to Step 4.
 
 ```
-[1/5] docker tag <local_image> <target_image>
+[1/3] docker tag <local_image> <target_image>
       → docker tag "<local_image>" "<target_image>"
       ✓ tagged
 
-[2/5] docker push <target_image>     ← may take minutes; foreground so user sees progress
+[2/3] docker push <target_image>     ← may take minutes; foreground so user sees progress
       → docker push "<target_image>"
       → image_digest=$(docker manifest inspect --verbose "<target_image>" \
           | jq -r 'if type == "array" then .[0].Descriptor.digest else .Descriptor.digest end')
       ✓ pushed, digest=<image_digest>
 
-[3/5] update compose files
-      → for each f in <compose_files>:
-          if grep -q "<local_image>" "$f":
-            Edit tool: replace "image: ${IMAGE:-<local_image>}" → "image: ${IMAGE:-<target_image>}"
-            (also handle the bare-literal form if no ${IMAGE:-...} wrapper)
-      ✓ N file(s) modified
-
-[4/5] git commit + push to origin/<default_branch>
-      → if current_branch != default_branch:
-          git stash push -m "submit-temp" -- docker/docker-compose*.y*ml
-          git checkout "<default_branch>"
-          git pull origin "<default_branch>"
-          git stash pop
-      → git add docker/docker-compose*.y*ml
-      → git commit -m "chore(docker): default compose image to <target_image>" -m "Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
-      → new_sha=$(git log -1 --format=%h)
-      → git push origin "<default_branch>"
-      ✓ <new_sha> pushed
-      (do NOT switch back to <current_branch> — leave repo on default branch; user can switch if they want)
-
-[5/5] write registry entry
+[3/3] write registry entry
       → python3 "${CLAUDE_PLUGIN_ROOT}/scripts/registry/registry_submit.py" \
           --kind benchmark \
           --name "<name>" \
-          --user-id "<docker_user>" \
+          --user-id "<github_user>" \
+          --docker-user "<docker_user>" \
           --github "<remote_url>" \
-          --image "<target_image>" \
           --branch "<default_branch>" \
-          --commit "<new_sha>" \
+          --commit "<commit_short>" \
           --image-digest "<image_digest>" \
           --category "<Q1>" \
           --notes "<Q2>"
       ✓ appended as unverified
 
+      Note: --image is NOT passed; registry_submit.py auto-constructs
+      <docker_user>/<name>:latest. P0-3 fix.
+
+      Note: --commit uses <commit_short> from Step 0.2 (current HEAD,
+      already pushed to origin). The submit pipeline no longer creates
+      a new commit in the benchmark repo. P0-0 fix.
+
 Final hint:
-      "Submitted '<name>'. Run /nautilus:benchmark verify <name> after pulling the image (docker pull <target_image>) to graduate it to verified, then commit mcp/nautilus/data/benchmarks.yaml in the nautilus repo."
+      "Submitted '<name>'. The benchmark image is on Docker Hub as <target_image>;
+       to pull and run it, users execute:
+         IMAGE=<target_image> docker compose -f docker/docker-compose.headless.yaml up -d
+       Run /nautilus:benchmark verify <name> after `docker pull <target_image>` to graduate
+       it to verified, then commit mcp/nautilus/data/benchmarks.yaml in the nautilus repo."
 ```
 
 ### Step 4 — Failure handling
@@ -231,32 +226,28 @@ Final hint:
 When any step fails, do NOT auto-rollback. Print:
 
 ```
-✗ Step <N>/5 failed: <step description>
+✗ Step <N>/3 failed: <step description>
 <stderr verbatim>
 
 State so far:
   - image tagged?            <yes if N>=2 else no>
   - image pushed to hub?     <yes if N>=3 else no>
-  - compose files edited?    <yes if N>=4 else no>
-  - committed locally?       <yes if N>=5 else no>
-  - pushed to remote?        <yes if N>=5 else no>
-  - registry entry written?  <yes if N>5 else no>
+  - registry entry written?  <yes if N>3 else no>
 
 Recover:
   <step-specific instruction>:
     - Step 1 fail: usually local image missing → docker compose ... build, then re-run
     - Step 2 fail: docker push auth/network → docker login or check connectivity, then re-run (idempotent)
-    - Step 3 fail: file write error → check permissions on <repo>/docker/
-    - Step 4 fail: git push rejected → cd <repo> && git pull --rebase && git push, then re-run only [5/5] (manually invoke registry_submit.py with the captured values printed above)
-    - Step 5 fail: registry name conflict → see error message; this should not happen since pre-check covered it
+    - Step 3 fail: registry name conflict → see error message; this should not happen since pre-check covered it.
+                   Other Step 3 failures usually mean missing required arg; surface stderr verbatim.
 ```
 
 ### Constraints
 
 - **Never** auto-rollback (no `git reset --hard`, no `docker rmi`). User decides recovery.
-- **Never** call `git push --force`. If push is rejected, surface the rejection.
+- **Never** call `git push --force`. (Submit no longer pushes to the benchmark repo at all — P0-0 fix removed Step 4 git commit/push.)
 - **Never** bypass the pre-flight checks. If `dirty > 0` or `unpushed > 0`, terminate and tell user to fix manually.
-- Branch switching in Step 4 (stash + checkout default + pop) is gated by Step 2 confirm — the user has implicitly agreed to it via the warning shown in Step 1.
+- **Never** edit `<repo>/docker/docker-compose*.yaml` or any other file in the benchmark repo. Submit's job is publish (tag + push) + register; modifying source files is meta-bug L1-0.
 
 ---
 
