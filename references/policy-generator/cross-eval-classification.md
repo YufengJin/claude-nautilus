@@ -214,5 +214,4 @@ After user confirmation, the user's selection becomes the
 `compatible_benchmarks` list on the policy-spec. The renderer
 (`render_policy_server.py` without `--naive`) reads this list and emits one
 adapter pair per entry, plus a `POSTPROCESS_DISPATCH` dict. See
-`obs-action-mapping-guide.md` and `mismatch-rules.md` for the exact rules
-the renderer follows.
+`obs-action-mapping-guide.md` for the exact rules the renderer follows.

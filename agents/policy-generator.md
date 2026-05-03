@@ -64,10 +64,8 @@ Load these via Read as needed:
 
 - `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-server-contract.md` — server contract details
 - `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/policy-websocket-protocol.md` — wire format
-- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/recon-spec.md` — Phase 1 recon shape
 - `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/cross-eval-classification.md` — **reserved for future cross-eval; not invoked here**
 - `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/obs-action-mapping-guide.md` — **reserved for future cross-eval; not invoked here**
-- `${CLAUDE_PLUGIN_ROOT}/references/policy-generator/mismatch-rules.md` — **reserved for future cross-eval; not invoked here**
 
 ## Workflow (6 phases)
 

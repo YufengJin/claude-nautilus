@@ -32,7 +32,6 @@ The user wants a tour of everything this plugin offers. **Print the static block
 | `/nautilus:policy submit` | — (asks for `compatible_benchmarks` from a live multi-select of verified benchmarks) |
 | `/nautilus:policy verify <name>` | — (also reminds maintainer to confirm checkpoint info in repo README) |
 | `/nautilus:robot` | Stub for ROS / Franka / RealSense workflows. **Not implemented.** |
-| `/nautilus:check policy=<A> benchmark=<B>` | Quick obs/action cross-validation between a verified policy and a verified benchmark, no docker. |
 
 ## Skills (description auto-load)
 
@@ -61,7 +60,7 @@ Server: `mcp/nautilus/server.py`. Exposed under the `mcp__plugin_nautilus_nautil
 |---|---|
 | `list_benchmarks(status?, category?)` | `{count, benchmarks, formatted_table}`. Default `status="verified"`; pass `null` for all. |
 | `lookup_benchmark(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, benchmark?, match_type?}`. |
-| `get_benchmark_spec(name)` | obs / action layout JSON (consumed by `policy-generator` and `/nautilus:check`). |
+| `get_benchmark_spec(name)` | obs / action layout JSON (consumed by `policy-generator`). |
 | `list_policies(status?, compatible_benchmark?)` | `{count, policies, formatted_table}`. |
 | `lookup_policy(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, policy?, match_type?}`. |
 | `get_policy_spec(name)` | released-checkpoint info + expected obs / action layout. |

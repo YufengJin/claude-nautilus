@@ -71,7 +71,6 @@ In Claude Code:
 | `/nautilus:benchmark` | List the maintainer-curated table of verified benchmark Docker images (LIBERO, ManiSkill, robocasa, RoboTwin, loco-mujoco, DexterousHands, …). Sub-actions: `list / submit / verify`. |
 | `/nautilus:policy` | List verified policy server images (`yufengjin/<name>-serve:latest`). Sub-actions: `list / submit / verify`. |
 | `/nautilus:robot` | Stub for ROS / Franka / RealSense workflows (not implemented). |
-| `/nautilus:check policy=A benchmark=B` | Quick obs/action cross-validation between a verified policy and benchmark using only registry data — no docker. |
 | `add-data-logger` skill | Drops a parameterized `data_logger.py` (TensorBoard / W&B) into a Python project. Auto-loaded by description; ask the user once for backend + log dir. |
 | `karpathy-guidelines` skill | Code-writing rules; auto-loaded whenever code is written or reviewed. |
 | `env-generator` sub-agent | Entry point for *any* Python GPU repo. Probes deps, renders base `docker/`, builds + smoke tests, classifies the repo, returns to main thread. |
@@ -160,12 +159,11 @@ nautilus/
 ├── scripts/                                  ← L4 deterministic CLIs, per-owner subdirs
 │   ├── env-generator/                          render_base.py, smoke_test.py
 │   ├── benchmark-generator/                    capture_spec.py
-│   ├── policy-generator/                       extract_inference, recon_policy, match_benchmarks,
+│   ├── policy-generator/                       extract_inference, match_benchmarks,
 │   │                                           render_policy_server, extend_base_for_serve
 │   ├── registry/                               registry_submit.py, registry_verify.py
 │   ├── audit/                                  audit_render.py
-│   ├── install/                                install_prerequisites + uv/docker/nvidia_toolkit
-│   └── common/                                 diff_policy_benchmark.py (policy-gen + /nautilus:check)
+│   └── install/                                install_prerequisites + uv/docker/nvidia_toolkit
 │
 ├── templates/                                ← L5 read-only knowledge: rendered into target repos
 │   ├── env-generator/                          Dockerfile, compose, entrypoint, install/history,
@@ -176,7 +174,7 @@ nautilus/
 │
 ├── references/                               ← L5 read-only knowledge: agent decision aids
 │   ├── benchmark-generator/                    il-vs-rl-guide, decision-matrix, smoke-test-contract
-│   ├── policy-generator/                       policy-server-contract, websocket-protocol, mismatch-rules
+│   ├── policy-generator/                       policy-server-contract, websocket-protocol
 │   └── model-finetune/                         pitfalls, distillation, api_mapping
 │
 ├── hooks/

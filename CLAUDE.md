@@ -61,7 +61,6 @@ L2 vs L3 are **not the same axis**:
 - `commands/benchmark.md` — `/nautilus:benchmark list / submit / verify`
 - `commands/policy.md` — `/nautilus:policy list / submit / verify`
 - `commands/robot.md` — `/nautilus:robot` (stub)
-- `commands/check.md` — `/nautilus:check policy=A benchmark=B` (registry-only quick cross-validation)
 - `commands/eval.md` — `/nautilus:eval policy=A benchmark=B` (end-to-end orchestrator: clone, env-gen x2, bench-gen + policy-gen naive, render adapter, 1-episode smoke)
 - `skills/karpathy-guidelines/` — coding behaviour rules; auto-loaded whenever code is written
 - `skills/add-data-logger/` — drop a parameterized `data_logger.py` (TensorBoard / W&B); auto-loaded when user mentions data logging
@@ -80,12 +79,11 @@ L2 vs L3 are **not the same axis**:
 scripts/
   env-generator/      render_base.py, smoke_test.py
   benchmark-generator/ capture_spec.py
-  policy-generator/   extract_inference.py, recon_policy.py, match_benchmarks.py,
+  policy-generator/   extract_inference.py, match_benchmarks.py,
                       render_policy_server.py, extend_base_for_serve.py
   registry/           registry_submit.py, registry_verify.py
   audit/              audit_render.py
   install/            install_prerequisites.sh, install_{uv,docker,nvidia_toolkit}.sh
-  common/             diff_policy_benchmark.py  (policy-gen + /nautilus:check share it)
 
 skills/add-data-logger/scripts/  render_data_logger.py, verify_data_logger.py
 ```
@@ -115,8 +113,8 @@ references/
   env-generator/         decision-protocol, install-plan-schema
   benchmark-generator/   il-vs-rl-guide, decision-matrix, smoke-test-contract,
                          receipt-generation, case-studies
-  policy-generator/      policy-server-contract, policy-websocket-protocol, recon-spec,
-                         cross-eval-classification, obs-action-mapping-guide, mismatch-rules
+  policy-generator/      policy-server-contract, policy-websocket-protocol,
+                         cross-eval-classification, obs-action-mapping-guide
   model-finetune/        pitfalls, distillation, api_mapping, tests-readme
 
 mcp/nautilus/data/       benchmarks.yaml, policies.yaml  (live registry)
