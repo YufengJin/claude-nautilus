@@ -32,7 +32,7 @@ The user wants a tour of everything this plugin offers. **Print the static block
 | `/nautilus:policy submit` | — (asks for `compatible_benchmarks` from a live multi-select of verified benchmarks) |
 | `/nautilus:policy verify <name>` | — (also reminds maintainer to confirm checkpoint info in repo README) |
 | `/nautilus:robot` | Stub for ROS / Franka / RealSense workflows. **Not implemented.** |
-| `/nautilus:check policy=<A> benchmark=<B>` | Quick obs/action cross-validation between a verified policy and a verified benchmark, no docker. |
+| `/nautilus:train policy=<A> (benchmark=<B> \| lerobot=<hf_id>)` | Train a policy on a benchmark's native dataset (Mode A) or a HuggingFace LeRobot dataset (Mode B). Generates `<repo>/scripts/train_<source>.py`, runs a 1-epoch smoke, writes a receipt. Does not modify policy source. |
 
 ## Skills (description auto-load)
 
@@ -52,6 +52,7 @@ Invoke via `Task('<agent-name>')`. Subagents do not nest-dispatch — main threa
 | `policy-generator` | After env-generator returns `policy`. Renders WebSocket policy server wrapping any `action = model(obs)` IL/VLA model, auto-matches benchmarks, runs smoke test. |
 | `robot-generator` | Stub for ROS / Franka / RealSense. **Not implemented.** |
 | `model-finetune` | Generate finetune scripts (LoRA / full / freeze) + tests for an existing repo. Asks dataset + strategy, then writes training code + DDP/FSDP config. |
+| `train-generator` | Dispatched by `/nautilus:train`. Lazy-captures dataset spec (datasets/<name>.json) + policy.training block; renders a parallel training script that monkey-patches the policy trainer's dataloader factory; runs 1-epoch smoke. |
 
 ## MCP tools (read-only registry access)
 
@@ -61,7 +62,7 @@ Server: `mcp/nautilus/server.py`. Exposed under the `mcp__plugin_nautilus_nautil
 |---|---|
 | `list_benchmarks(status?, category?)` | `{count, benchmarks, formatted_table}`. Default `status="verified"`; pass `null` for all. |
 | `lookup_benchmark(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, benchmark?, match_type?}`. |
-| `get_benchmark_spec(name)` | obs / action layout JSON (consumed by `policy-generator` and `/nautilus:check`). |
+| `get_benchmark_spec(name)` | obs / action layout JSON (consumed by `policy-generator` and `train-generator`). |
 | `list_policies(status?, compatible_benchmark?)` | `{count, policies, formatted_table}`. |
 | `lookup_policy(name_or_url)` | by name **or** github URL (fork-tolerant fuzzy match). `{found, policy?, match_type?}`. |
 | `get_policy_spec(name)` | released-checkpoint info + expected obs / action layout. |

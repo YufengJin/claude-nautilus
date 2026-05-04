@@ -1,0 +1,14 @@
+# reader: lerobot_hf
+# Wraps the official LeRobotDataset. Requires `lerobot` to be installed in the
+# policy container (Phase 0 ensures it via ensure_lerobot_installed when
+# format == "lerobot_hf"). Dataset files are pulled from ~/.cache/huggingface
+# which the policy container mounts at MOUNT_POINT.
+
+from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
+
+
+def _build_raw_loader():
+    return LeRobotDataset(
+        repo_id={{LOADER_REPO_ID_REPR}},
+        root={{MOUNT_POINT_REPR}},
+    )

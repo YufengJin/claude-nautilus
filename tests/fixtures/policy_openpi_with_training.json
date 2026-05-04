@@ -1,0 +1,47 @@
+{
+  "model_name": "openpi",
+  "schema_version": 1,
+  "captured_at": "2026-04-27T06:28:51+00:00",
+  "captured_from": {
+    "repo_path": "/mnt/ssd2T/yjin/tmp/openpi",
+    "inference_script": "scripts/serve_policy.py",
+    "checkpoint_default": "physical-intelligence/pi0-libero"
+  },
+  "inference_entry": {
+    "module": "openpi.policies.policy",
+    "callable": "Policy",
+    "init_callables": [],
+    "init_kwargs": {
+      "sampler": "default"
+    }
+  },
+  "expected_obs": {
+    "image": {"dtype": "uint8", "shape": [224, 224, 3], "required": true, "kind": "image_primary"},
+    "wrist_image": {"dtype": "uint8", "shape": [224, 224, 3], "required": true, "kind": "image_wrist"},
+    "state": {"dtype": "float32", "shape": [8], "required": true, "kind": "proprio_state"},
+    "task_description": {"dtype": "str", "required": true, "kind": "task_text"}
+  },
+  "action_output": {
+    "shape": [7],
+    "dtype": "float32",
+    "controller": "OSC_POSE",
+    "is_chunk": true,
+    "chunk_horizon": 50,
+    "execute_steps_default": 25,
+    "gripper_convention": {"open": 1, "close": 0, "binary": false}
+  },
+  "compatible_benchmarks": ["libero"],
+  "training": {
+    "entry_script": "scripts/train.py",
+    "dataloader_factory": "openpi.training.config.create_loader",
+    "framework": "pytorch",
+    "batch_schema": {
+      "obs.image": {"dtype": "uint8", "shape": [null, 224, 224, 3], "kind": "image_primary"},
+      "obs.wrist_image": {"dtype": "uint8", "shape": [null, 224, 224, 3], "kind": "image_wrist"},
+      "obs.state": {"dtype": "float32", "shape": [null, 8], "kind": "proprio_state"},
+      "actions": {"dtype": "float32", "shape": [null, 50, 7], "kind": "action"}
+    },
+    "config_schema": "openpi.training.config.TrainConfig"
+  },
+  "extra_notes": "π₀ uses class-based Policy.infer(obs) — render uses default callable invocation; production deployment needs an inference_call_template (P1 work)."
+}
