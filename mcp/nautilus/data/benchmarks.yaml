@@ -80,15 +80,15 @@ benchmarks:
   notes: ''
 - name: libero
   image: yufengjin/libero:latest
-  image_id: 482d9e904e1f
-  image_digest: sha256:0e3e0cc072f4ec9ffff0a30323b51b3f47b1a63adf5307f15c2571643a4a777b
+  image_id: 005a8ee480d5
+  image_digest: sha256:28a5b57f2f57f6acd62acd1e40dbe4b907e31fc166db8df87151dad6859f5530
   size: 9.52GB
   github: https://github.com/YufengJin/LIBERO
   branch: master
-  commit: 065c1b1
+  commit: 49ffb15
   user_id: YufengJin
   category: il
   status: verified
-  submitted_at: 2026-05-03
-  verified_at: 2026-05-03
+  submitted_at: 2026-05-04
+  verified_at: 2026-05-04
   notes: ''
