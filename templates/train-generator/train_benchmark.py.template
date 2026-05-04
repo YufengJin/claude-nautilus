@@ -33,6 +33,9 @@ P_REPO_ROOT = Path(os.environ.get("NAUTILUS_P_REPO_ROOT") or
 sys.path.insert(0, str(P_REPO_ROOT))
 sys.path.insert(0, str(P_REPO_ROOT / "src"))
 
+# Extra sys_paths declared in policy.training.sys_paths
+{{SYS_PATHS_BLOCK}}
+
 # === Reader ({{FORMAT}}) ===
 {{READER_BLOCK}}
 
@@ -105,6 +108,11 @@ def main():
     sys.argv = [sys.argv[0]] + rest + (
         ["--max-steps", str(args.max_steps)] if args.max_steps else []
     )
+    # 2.1 Pre-instantiate argv: append AFTER the user-args reset so it survives.
+    # For argparse-in-build trainers (e.g. ACT's build_ACT_model_and_optimizer
+    # parses sys.argv at model-build time with required args).
+    {{PRE_ARGV_BLOCK}}
+
     entry = getattr(trainer_mod, "main", None) or getattr(trainer_mod, "train", None)
     if entry is None:
         raise RuntimeError(f"trainer module {trainer_dotted!r} has no main()/train() entry")

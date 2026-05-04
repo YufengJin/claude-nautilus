@@ -218,3 +218,121 @@ def test_render_full_unsolvable_no_kind_match():
     b = {"obs.state":   {"dtype": "float32", "shape": [None, 8], "kind": "proprio_joint"}}
     with pytest.raises(rm.MapperUnsolvable):
         rm.render_full(p, b)
+
+
+# ---------- v2 NEW: DimPad ----------
+
+def test_compute_diff_dim_pad_action():
+    """Bug ACT-5/6: P expects 14-dim action, B yields 7-dim → DimPad."""
+    p = {"actions": {"dtype": "float32", "shape": [None, 14], "kind": "action"}}
+    b = {"actions": {"dtype": "float32", "shape": [None, 7],  "kind": "action"}}
+    diffs = rm.compute_diff(p, b)
+    assert len(diffs) == 1
+    assert isinstance(diffs[0], rm.DimPadMismatch)
+    assert diffs[0].from_dim == 7 and diffs[0].to_dim == 14
+
+
+def test_compute_diff_dim_pad_chunked():
+    """Chunked action [T, chunk, 14] vs [T, chunk, 7] → DimPad."""
+    p = {"actions": {"dtype": "float32", "shape": [None, 4, 14], "kind": "action"}}
+    b = {"actions": {"dtype": "float32", "shape": [None, 4, 7],  "kind": "action"}}
+    diffs = rm.compute_diff(p, b)
+    assert len(diffs) == 1
+    assert isinstance(diffs[0], rm.DimPadMismatch)
+
+
+def test_compute_diff_dim_pad_qpos():
+    """Same on proprio: P qpos 14-dim, B 7-dim → DimPad."""
+    p = {"obs.qpos": {"dtype": "float32", "shape": [None, 14], "kind": "proprio_state"}}
+    b = {"obs.qpos": {"dtype": "float32", "shape": [None, 7],  "kind": "proprio_joint"}}
+    diffs = rm.compute_diff(p, b)
+    assert any(isinstance(m, rm.DimPadMismatch) and m.from_dim == 7 and m.to_dim == 14
+               for m in diffs)
+
+
+def test_render_dim_pad_codegen():
+    code = rm.render_dim_pad(rm.DimPadMismatch(p_key="actions", b_key="actions",
+                                               from_dim=7, to_dim=14))
+    assert "torch.zeros" in code
+    assert "torch.cat" in code
+    assert ", 7," in code  # pad amount = to - from = 7
+
+
+def test_render_full_dim_pad_imports_torch():
+    """DimPad in mapper means rendered file needs `import torch`."""
+    p = {"actions": {"dtype": "float32", "shape": [None, 4, 14], "kind": "action"}}
+    b = {"actions": {"dtype": "float32", "shape": [None, 4, 7],  "kind": "action"}}
+    code = rm.render_full(p, b)
+    ast.parse(code)
+    assert "import torch" in code
+    assert "torch.cat" in code
+
+
+# ---------- v2 NEW: ImagePreprocess ----------
+
+def test_compute_diff_image_preprocess():
+    """Bug DP-5 / ACT image preprocess: B uint8 channels-last vs P float32 channels-first."""
+    p = {"obs.image": {"dtype": "float32", "shape": [None, 1, 3, 128, 128], "kind": "image_primary"}}
+    b = {"obs.image": {"dtype": "uint8",   "shape": [None, 1, 128, 128, 3], "kind": "image_primary"}}
+    diffs = rm.compute_diff(p, b)
+    assert len(diffs) == 1
+    assert isinstance(diffs[0], rm.ImagePreprocessMismatch)
+    assert diffs[0].normalize == "div255"
+    assert diffs[0].from_layout == "HWC"
+    assert diffs[0].to_layout == "CHW"
+
+
+def test_compute_diff_image_preprocess_no_chunk():
+    """Same on (B, H, W, C) vs (B, C, H, W)."""
+    p = {"obs.image": {"dtype": "float32", "shape": [None, 3, 224, 224], "kind": "image_primary"}}
+    b = {"obs.image": {"dtype": "uint8",   "shape": [None, 224, 224, 3], "kind": "image_primary"}}
+    diffs = rm.compute_diff(p, b)
+    assert any(isinstance(m, rm.ImagePreprocessMismatch) for m in diffs)
+
+
+def test_render_image_preprocess_codegen():
+    code = rm.render_image_preprocess(rm.ImagePreprocessMismatch(
+        p_key="obs.image", b_key="obs.image",
+        normalize="div255", from_layout="HWC", to_layout="CHW",
+    ))
+    assert ".float() / 255.0" in code
+    assert ".permute(" in code
+    assert ".contiguous()" in code
+
+
+def test_render_full_image_preprocess_torch():
+    p = {"obs.image": {"dtype": "float32", "shape": [None, 1, 3, 128, 128], "kind": "image_primary"}}
+    b = {"obs.image": {"dtype": "uint8",   "shape": [None, 1, 128, 128, 3], "kind": "image_primary"}}
+    code = rm.render_full(p, b)
+    ast.parse(code)
+    assert "import torch" in code
+    assert ".float() / 255.0" in code
+
+
+# ---------- v2 NEW: combined DimPad + ImagePreprocess (ACT × libero stress) ----------
+
+def test_render_full_act_libero_combined():
+    """ACT × libero from real run: both DimPad (action 14<-7, qpos 14<-7) and
+    ImagePreprocess (uint8 HWC -> float32 CHW) on multiple cams."""
+    p = {
+        "obs.agentview_rgb":   {"dtype": "float32", "shape": [None, 1, 3, 128, 128], "kind": "image_primary"},
+        "obs.eye_in_hand_rgb": {"dtype": "float32", "shape": [None, 1, 3, 128, 128], "kind": "image_wrist"},
+        "obs.qpos":            {"dtype": "float32", "shape": [None, 1, 14],          "kind": "proprio_state"},
+        "actions":             {"dtype": "float32", "shape": [None, 4, 14],          "kind": "action"},
+    }
+    b = {
+        "obs.agentview_rgb":   {"dtype": "uint8",   "shape": [None, 1, 128, 128, 3], "kind": "image_primary"},
+        "obs.eye_in_hand_rgb": {"dtype": "uint8",   "shape": [None, 1, 128, 128, 3], "kind": "image_wrist"},
+        "obs.qpos":            {"dtype": "float32", "shape": [None, 1, 7],           "kind": "proprio_joint"},
+        "actions":             {"dtype": "float32", "shape": [None, 4, 7],           "kind": "action"},
+    }
+    diffs = rm.compute_diff(p, b)
+    n_pad = sum(1 for m in diffs if isinstance(m, rm.DimPadMismatch))
+    n_img = sum(1 for m in diffs if isinstance(m, rm.ImagePreprocessMismatch))
+    assert n_pad == 2, f"expected 2 DimPad (qpos+actions), got {n_pad}"
+    assert n_img == 2, f"expected 2 ImagePreprocess (2 cams), got {n_img}"
+    code = rm.render_full(p, b)
+    ast.parse(code)
+    assert "import torch" in code
+    assert "torch.cat" in code  # DimPad
+    assert "_t.float() / 255.0" in code  # ImagePreprocess

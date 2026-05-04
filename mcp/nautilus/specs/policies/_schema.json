@@ -217,7 +217,21 @@
         },
         "policy_class": {
           "type": "string",
-          "description": "Dotted import path of the policy class (e.g. 'diffusion_policy.policy.diffusion_unet_image_policy.DiffusionUnetImagePolicy'). Phase 0.5 import-policy-class probe targets this; failures surface dependency gaps in seconds rather than at smoke time."
+          "description": "Dotted import path of the policy class. Phase 0.5 import-policy-class probe targets this; failures surface dependency gaps in seconds rather than at smoke time."
+        },
+        "sys_paths": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Extra paths to prepend to sys.path inside the container before importing policy_class. For repos with internal subpackages on a non-standard path (e.g. ACT's detr/util at <repo>/detr). Paths are CONTAINER paths."
+        },
+        "pre_instantiate_argv": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "sys.argv tokens injected before instantiating policy_class. Some trainers call argparse.parse_args() from inside model construction with required args; the wrapper must pre-set sys.argv. Renderer emits `sys.argv = [sys.argv[0], *tokens]` before the policy import."
+        },
+        "batch_structure": {
+          "enum": ["flat", "nested"],
+          "description": "Whether compute_loss expects flat-dotted batch (default 'flat') or nested {'obs': dict, 'action': T} (DP-style 'nested')."
         }
       }
     },

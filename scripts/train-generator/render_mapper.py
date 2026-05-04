@@ -63,8 +63,34 @@ class GripperInvertMismatch:
     p_close: float
 
 
+@dataclass(frozen=True)
+class DimPadMismatch:
+    """Pad B's trailing dim with zeros to reach P's larger trailing dim.
+
+    Sibling of DimSliceMismatch but for the P > B case (e.g. ACT model
+    hardcodes action_dim=14 but libero benchmark provides 7-dim actions —
+    mapper auto-emits torch.cat with zeros instead of forcing wrapper code)."""
+    p_key: str
+    b_key: str
+    from_dim: int   # B trailing dim (smaller)
+    to_dim: int     # P trailing dim (larger); to_dim > from_dim
+
+
+@dataclass(frozen=True)
+class ImagePreprocessMismatch:
+    """Convert B's uint8 channels-last image tensor to P's float32 channels-first
+    normalized tensor. Affects every image-based policy (DP and ACT both needed
+    this; 2-for-2 evidence)."""
+    p_key: str
+    b_key: str
+    normalize: str = "div255"      # "div255" | "imagenet" | "none"
+    from_layout: str = "HWC"       # "HWC" channels-last
+    to_layout: str = "CHW"         # "CHW" channels-first
+
+
 Mismatch = (
-    KeyRemapMismatch | DimSliceMismatch | QuatToAxisangleMismatch | GripperInvertMismatch
+    KeyRemapMismatch | DimSliceMismatch | QuatToAxisangleMismatch
+    | GripperInvertMismatch | DimPadMismatch | ImagePreprocessMismatch
 )
 
 
@@ -217,8 +243,42 @@ def compute_diff(
             ))
             continue
 
-        # 2c. Unsolvable
+        # 2b'. Trailing-dim PAD (P has more, B needs zero-pad to P).
+        # Mirror of 2b for the case where the policy's model architecture
+        # hardcodes a larger trailing dim than the benchmark provides
+        # (canonical example: ACT bimanual ALOHA model.action_dim=14 but
+        # libero benchmark yields 7). Eliminates ACT-5 + ACT-6 from the
+        # 2026-05-04 stress run.
+        if (
+            len(p_trail) == len(b_trail)
+            and p_trail[:-1] == b_trail[:-1]
+            and p_trail[-1] > b_trail[-1] >= 1
+        ):
+            mismatches.append(DimPadMismatch(
+                p_key=p_key, b_key=b_key,
+                from_dim=b_trail[-1], to_dim=p_trail[-1],
+            ))
+            continue
+
+        # 2c. ImagePreprocess: image kinds, B uint8 (channels-last) vs P
+        # float32 (channels-first). Eliminates DP-5 + ACT image-preprocess
+        # from the 2026-05-04 runs.
         kind = p_meta.get("kind") or b_meta.get("kind")
+        if (
+            kind in IMAGE_KINDS
+            and len(p_trail) == len(b_trail) >= 3
+            and b_meta.get("dtype") == "uint8"
+            and p_meta.get("dtype") in ("float32", "float16", "bfloat16")
+            and b_trail[-1] == 3 and p_trail[-3] == 3
+            and b_trail[-3] == p_trail[-2] and b_trail[-2] == p_trail[-1]
+        ):
+            mismatches.append(ImagePreprocessMismatch(
+                p_key=p_key, b_key=b_key,
+                normalize="div255", from_layout="HWC", to_layout="CHW",
+            ))
+            continue
+
+        # 2d. Unsolvable
         if kind in IMAGE_KINDS:
             raise MapperUnsolvable(
                 f"image dim mismatch on '{p_key}': {b_meta['shape']} -> {p_meta['shape']}; "
@@ -310,6 +370,39 @@ def render_gripper_invert(m: GripperInvertMismatch) -> str:
     )
 
 
+def render_dim_pad(m: DimPadMismatch) -> str:
+    """Emit zero-pad on trailing dim from from_dim → to_dim. Eliminates wrapper-level
+    pad code for policies whose model architecture hardcodes a larger trailing dim
+    than the benchmark provides (e.g. ACT 14-dim vs libero 7-dim)."""
+    pad_amount = m.to_dim - m.from_dim
+    return (
+        f'    # dim pad {m.from_dim} -> {m.to_dim} (zero-fill {pad_amount} cols on last axis)\n'
+        f'    _v = out["{m.p_key}"]\n'
+        f'    _pad = torch.zeros(*_v.shape[:-1], {pad_amount}, dtype=_v.dtype, device=_v.device)\n'
+        f'    out["{m.p_key}"] = torch.cat([_v, _pad], dim=-1)'
+    )
+
+
+def render_image_preprocess(m: ImagePreprocessMismatch) -> str:
+    """Emit dtype-cast + axis-permute. Detects (..., H, W, 3) uint8 → (..., 3, H, W) float32.
+    Two-for-two evidence (DP + ACT both needed this); now auto-rendered."""
+    parts = [f'    # image preprocess on {m.p_key}: {m.from_layout} uint8 → {m.to_layout} float32 / {m.normalize}']
+    parts.append(f'    _t = out["{m.p_key}"]')
+    if m.normalize == "div255":
+        parts.append(f'    _t = _t.float() / 255.0')
+    elif m.normalize == "imagenet":
+        parts.append(f'    _t = _t.float() / 255.0')
+        parts.append(f'    _mean = torch.tensor([0.485, 0.456, 0.406], dtype=_t.dtype, device=_t.device)')
+        parts.append(f'    _std = torch.tensor([0.229, 0.224, 0.225], dtype=_t.dtype, device=_t.device)')
+        parts.append(f'    _t = (_t - _mean) / _std')
+    if m.from_layout == "HWC" and m.to_layout == "CHW":
+        # Generic permute: move last axis to position -3. Works for any leading dims.
+        parts.append(f'    _perm = list(range(_t.ndim - 3)) + [_t.ndim - 1, _t.ndim - 3, _t.ndim - 2]')
+        parts.append(f'    _t = _t.permute(*_perm).contiguous()')
+    parts.append(f'    out["{m.p_key}"] = _t')
+    return "\n".join(parts)
+
+
 # ---------- full file rendering ----------
 
 def render_full(
@@ -324,8 +417,12 @@ def render_full(
     needs_numpy = any(isinstance(m, (QuatToAxisangleMismatch, GripperInvertMismatch))
                       for m in mismatches)
     needs_scipy = any(isinstance(m, QuatToAxisangleMismatch) for m in mismatches)
+    needs_torch = any(isinstance(m, (DimPadMismatch, ImagePreprocessMismatch))
+                      for m in mismatches)
 
     header_lines = []
+    if needs_torch:
+        header_lines.append("import torch")
     if needs_numpy:
         header_lines.append("import numpy as np")
     if needs_scipy:
@@ -359,6 +456,10 @@ def render_full(
                 body_lines.append(render_quat_to_axisangle(m))
             elif isinstance(m, GripperInvertMismatch):
                 body_lines.append(render_gripper_invert(m))
+            elif isinstance(m, DimPadMismatch):
+                body_lines.append(render_dim_pad(m))
+            elif isinstance(m, ImagePreprocessMismatch):
+                body_lines.append(render_image_preprocess(m))
 
     body_lines.append("    return out")
     return header + "\n".join(body_lines) + "\n"
@@ -366,9 +467,11 @@ def render_full(
 
 __all__ = [
     "KeyRemapMismatch", "DimSliceMismatch", "QuatToAxisangleMismatch",
-    "GripperInvertMismatch", "MapperUnsolvable",
+    "GripperInvertMismatch", "DimPadMismatch", "ImagePreprocessMismatch",
+    "MapperUnsolvable",
     "compute_diff",
     "render_key_remap", "render_dim_slice",
     "render_quat_to_axisangle", "render_gripper_invert",
+    "render_dim_pad", "render_image_preprocess",
     "render_full",
 ]

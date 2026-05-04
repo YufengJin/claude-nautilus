@@ -31,8 +31,8 @@
     "dataloader_factory": "scripts.diffusion_train.make_dataloader",
     "framework": "pytorch",
     "batch_schema": {
-      "obs.agentview_rgb":   {"dtype": "uint8",   "shape": [null, 1, 128, 128, 3], "kind": "image_primary"},
-      "obs.eye_in_hand_rgb": {"dtype": "uint8",   "shape": [null, 1, 128, 128, 3], "kind": "image_wrist"},
+      "obs.agentview_rgb":   {"dtype": "float32", "shape": [null, 1, 3, 128, 128], "kind": "image_primary"},
+      "obs.eye_in_hand_rgb": {"dtype": "float32", "shape": [null, 1, 3, 128, 128], "kind": "image_wrist"},
       "obs.ee_pos":          {"dtype": "float32", "shape": [null, 1, 3],           "kind": "proprio_pos"},
       "actions":             {"dtype": "float32", "shape": [null, 4, 7],           "kind": "action"}
     },

@@ -32,6 +32,12 @@ P_REPO_ROOT = Path(os.environ.get("NAUTILUS_P_REPO_ROOT") or
 sys.path.insert(0, str(P_REPO_ROOT))
 sys.path.insert(0, str(P_REPO_ROOT / "src"))
 
+# Extra sys_paths declared in policy.training.sys_paths
+{{SYS_PATHS_BLOCK}}
+
+# Pre-instantiate argv injection
+{{PRE_ARGV_BLOCK}}
+
 # === Reader ({{FORMAT}}) ===
 {{READER_BLOCK}}
 

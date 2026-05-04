@@ -166,6 +166,21 @@ def render(
     # In Hydra mode, the adapter class lives at scripts.<stem>.NautilusAdapterDataset
     adapter_target = f"scripts.{Path(rendered_filename).stem}.NautilusAdapterDataset"
 
+    # v2: pull optional spec extensions
+    sys_paths_extra = list(training.get("sys_paths") or [])
+    pre_argv = list(training.get("pre_instantiate_argv") or [])
+    sys_paths_block = "\n".join(
+        f'sys.path.insert(0, {p!r})' for p in sys_paths_extra
+    ) or "# (no extra sys_paths declared in policy spec)"
+    # APPEND pre_argv to whatever the user passed (which already went through
+    # parse_known_args at top of main); this preserves --max-steps etc. while
+    # adding policy-mandated args like --ckpt_dir for argparse-in-build trainers.
+    pre_argv_block = (
+        f"sys.argv = sys.argv + {pre_argv!r}"
+        if pre_argv else
+        "pass  # no pre_instantiate_argv declared in policy spec"
+    )
+
     substitutions = {
         "POLICY_NAME": policy_spec["model_name"],
         "DATASET_NAME": dataset_spec["name"],
@@ -180,6 +195,8 @@ def render(
         "READER_BLOCK": reader_block.rstrip(),
         "MAPPER_BLOCK": mapper_block.rstrip(),
         "RENDERED_FILENAME": rendered_filename,
+        "SYS_PATHS_BLOCK": sys_paths_block,
+        "PRE_ARGV_BLOCK": pre_argv_block,
     }
     rendered = template
     for key, val in substitutions.items():
