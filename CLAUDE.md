@@ -62,6 +62,7 @@ L2 vs L3 are **not the same axis**:
 - `commands/policy.md` — `/nautilus:policy list / submit / verify`
 - `commands/robot.md` — `/nautilus:robot` (stub)
 - `commands/eval.md` — `/nautilus:eval policy=A benchmark=B` (end-to-end orchestrator: clone, env-gen x2, bench-gen + policy-gen naive, render adapter, 1-episode smoke)
+- `commands/train.md` — `/nautilus:train policy=A (benchmark=B | lerobot=<hf_id>)` (parallel training script + 1-epoch smoke; reuses `<slug>:local`; does not modify policy source)
 - `skills/karpathy-guidelines/` — coding behaviour rules; auto-loaded whenever code is written
 - `skills/add-data-logger/` — drop a parameterized `data_logger.py` (TensorBoard / W&B); auto-loaded when user mentions data logging
 
@@ -72,6 +73,7 @@ L2 vs L3 are **not the same axis**:
 - `agents/policy-generator.md` — wraps a model as WebSocket policy server
 - `agents/robot-generator.md` — ROS / Franka / Realsense stub
 - `agents/model-finetune.md` — write LoRA / freeze / full-finetune training script + smoke test
+- `agents/train-generator.md` — `/nautilus:train` workhorse: lazy-captures dataset spec + policy.training; renders parallel `scripts/train_<source>.py` (mode A benchmark-native or mode B lerobot-hf); 1-epoch smoke + receipt
 
 ### L4 — Tools (deterministic CLIs and MCP functions)
 
@@ -81,6 +83,9 @@ scripts/
   benchmark-generator/ capture_spec.py
   policy-generator/   extract_inference.py, match_benchmarks.py,
                       render_policy_server.py, extend_base_for_serve.py
+  train-generator/    render_train_script.py, render_mapper.py,
+                      capture_dataset_spec.py, capture_policy_training.py,
+                      run_smoke.py
   registry/           registry_submit.py, registry_verify.py
   audit/              audit_render.py
   install/            install_prerequisites.sh, install_{uv,docker,nvidia_toolkit}.sh
@@ -105,6 +110,8 @@ templates/
                          policy_server_naive.py.template (current naive flow),
                          install.md{,.naive}.template, history.md{,.naive}.template
   cross-eval/            cross-eval-report.md.template (end-of-run receipt for /nautilus:eval)
+  train-generator/       train_benchmark.py.template (mode A), train_lerobot.py.template (mode B),
+                         install.md.template, train.md.template
   model-finetune/        pytorch/, jax/
 
 skills/add-data-logger/templates/  data_logger.py.template
@@ -115,10 +122,12 @@ references/
                          receipt-generation, case-studies
   policy-generator/      policy-server-contract, policy-websocket-protocol,
                          cross-eval-classification, obs-action-mapping-guide
+  train-generator/       dataset-modes, mapping-rules, smoke-contract
   model-finetune/        pitfalls, distillation, api_mapping, tests-readme
 
 mcp/nautilus/data/       benchmarks.yaml, policies.yaml  (live registry)
-mcp/nautilus/specs/      benchmarks/<name>.json, policies/<name>.json
+mcp/nautilus/specs/      benchmarks/<name>.json, policies/<name>.json,
+                         datasets/<name>.json  (lazily captured by /nautilus:train)
 ```
 
 ### L6a — Process logs (per-run engineering record)

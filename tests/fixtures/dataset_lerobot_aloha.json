@@ -1,0 +1,24 @@
+{
+  "name": "lerobot-aloha-sim-insertion",
+  "schema_version": 2,
+  "source": "lerobot-hf",
+  "format": "lerobot_hf",
+  "linked_benchmark": null,
+  "url": "https://huggingface.co/datasets/lerobot/aloha_sim_insertion_human",
+  "download_cmd": "huggingface-cli download lerobot/aloha_sim_insertion_human --repo-type dataset --local-dir ~/.cache/huggingface/lerobot/aloha_sim_insertion_human",
+  "host_root": "~/.cache/huggingface/lerobot/aloha_sim_insertion_human",
+  "mount_point": "/root/.cache/huggingface/lerobot/aloha_sim_insertion_human",
+  "loader": {
+    "options": {
+      "repo_id": "lerobot/aloha_sim_insertion_human"
+    }
+  },
+  "batch_schema": {
+    "obs.image":       {"dtype": "uint8",   "shape": [null, 224, 224, 3], "kind": "image_primary"},
+    "obs.wrist_image": {"dtype": "uint8",   "shape": [null, 224, 224, 3], "kind": "image_wrist"},
+    "obs.state":       {"dtype": "float32", "shape": [null, 14],          "kind": "proprio_joint"},
+    "action":          {"dtype": "float32", "shape": [null, 50, 14],      "kind": "action"}
+  },
+  "captured_at": "2026-05-04T10:00:00Z",
+  "captured_via": "/nautilus:train policy=openpi lerobot=lerobot/aloha_sim_insertion_human"
+}

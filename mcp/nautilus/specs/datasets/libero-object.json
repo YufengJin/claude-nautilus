@@ -1,0 +1,35 @@
+{
+  "name": "libero-object",
+  "schema_version": 2,
+  "source": "benchmark-native",
+  "format": "robomimic_hdf5",
+  "linked_benchmark": "libero",
+  "url": "https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets",
+  "download_cmd": "huggingface-cli download yifengzhu-hf/LIBERO-datasets --local-dir ~/localdisk/nautilus-test/dp-libero-train/libero_data",
+  "host_root": "/home/yjin/localdisk/nautilus-test/dp-libero-train/libero_data/libero_object",
+  "mount_point": "/data/libero_object",
+  "loader": {
+    "options": {
+      "hdf5_glob": "*.hdf5",
+      "data_key": "data",
+      "obs_keys": [
+        "agentview_rgb",
+        "eye_in_hand_rgb",
+        "ee_pos"
+      ],
+      "action_key": "actions",
+      "horizon": 4,
+      "n_obs_steps": 1
+    }
+  },
+  "batch_schema": {
+    "obs.agentview_rgb":   {"dtype": "uint8",   "shape": [null, 1, 128, 128, 3], "kind": "image_primary"},
+    "obs.eye_in_hand_rgb": {"dtype": "uint8",   "shape": [null, 1, 128, 128, 3], "kind": "image_wrist"},
+    "obs.ee_pos":          {"dtype": "float32", "shape": [null, 1, 3],           "kind": "proprio_pos"},
+    "actions":             {"dtype": "float32", "shape": [null, 4, 7],           "kind": "action"}
+  },
+  "captured_at": "2026-05-04T06:31:56+00:00",
+  "captured_via": "/nautilus:train policy=diffusion_policy benchmark=libero",
+  "gripper_convention": {"open": -1, "close": 1, "binary": true, "index": 6},
+  "extra_notes": "batch_schema overridden after capture to reflect reader runtime windowed shapes (horizon=4, n_obs_steps=1) instead of raw HDF5 file shape (T=148). Capture probe enhancement is a known follow-up."
+}
