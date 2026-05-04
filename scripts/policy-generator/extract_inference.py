@@ -263,9 +263,14 @@ def build_draft(repo: Path, model_name: str, found: Dict[str, Any]) -> Dict[str,
             "shape": [7],
             "dtype": "float64",
             "controller": "<UNKNOWN>",
-            "is_chunk": False,
-            "chunk_horizon": 1,
-            "execute_steps_default": 1,
+            # T11-001: don't claim a default for chunked-action fields — those are
+            # policy-specific (OpenVLA-OFT chunks 8 steps, OpenPI 50, ACT 100…) and
+            # silently writing False/1/1 lets the LLM skip them.  Force the human or
+            # downstream LLM to pick a value.  render_policy_server.py:_require_filled
+            # bails out cleanly if these are still "<UNKNOWN>" at render time.
+            "is_chunk": "<UNKNOWN>",
+            "chunk_horizon": "<UNKNOWN>",
+            "execute_steps_default": "<UNKNOWN>",
             "gripper_convention": {"open": "<UNKNOWN>", "close": "<UNKNOWN>", "binary": "<UNKNOWN>"},
         },
         "compatible_benchmarks": [],

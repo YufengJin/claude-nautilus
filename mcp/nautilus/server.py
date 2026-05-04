@@ -188,10 +188,11 @@ def _match_entry(entry: dict, query: str) -> str | None:
 def list_benchmarks(status: str | None = "verified", category: str | None = None) -> dict:
     """List benchmarks. Defaults to status=verified. Pass status=null to list all."""
     _, items = _load(BENCH_YAML, "benchmarks")
+    cat_norm = category.lower() if category else None
     filtered = [
         b for b in items
         if (status is None or b.get("status") == status)
-        and (category is None or b.get("category") == category)
+        and (cat_norm is None or (b.get("category") or "").lower() == cat_norm)
     ]
     headers = ["name", "user_id", "image", "category", "status", "verified_at", "github"]
     rows = [[b.get(h, "") for h in headers] for b in filtered]

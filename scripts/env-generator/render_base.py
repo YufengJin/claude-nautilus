@@ -832,6 +832,12 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
         "{{CONDITIONAL_RENDERING_LIBS}}": "",
         "{{THIRD_PARTY_DEPS}}": "",
         "{{EXTRA_PIP_INSTALLS}}": "",
+        # T10-001: was missing — `# {{EXTRA_ENV_VARS}}` in the Dockerfile template
+        # (the P2-11 ENV insertion anchor) leaked through to the rendered output
+        # as a literal Jinja-style token.  Empty default keeps the comment line
+        # as a clean `# ` so render --force users can still drop ENV lines under
+        # the anchor manually without seeing the placeholder syntax.
+        "{{EXTRA_ENV_VARS}}": "",
         "{{EXTRA_ENTRYPOINT_STEPS}}": "",
         "{{INSTALL_BLOCK}}": install_block,
         "{{POST_INSTALL_HOOK}}": post_install_hook,

@@ -30,9 +30,18 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
-BENCHMARK_REGISTRY = SKILLS_ROOT / "benchmark-generator" / "registry"
-POLICY_REGISTRY = SKILLS_ROOT / "policy-generator" / "registry"
-BENCH_REGISTRY_YAML = SKILLS_ROOT / "benchmark" / "registry.yaml"
+# T14-001: registry layout migrated from skills/benchmark-generator/registry/
+# (plus policy-generator + benchmark) to mcp/nautilus/specs/{benchmarks,policies}/
+# and mcp/nautilus/data/. Keep legacy paths as fallback for any pre-migration repos.
+_NEW_BENCH_DIR  = SKILLS_ROOT / "mcp" / "nautilus" / "specs" / "benchmarks"
+_NEW_POLICY_DIR = SKILLS_ROOT / "mcp" / "nautilus" / "specs" / "policies"
+_NEW_BENCH_YAML = SKILLS_ROOT / "mcp" / "nautilus" / "data" / "benchmarks.yaml"
+_OLD_BENCH_DIR  = SKILLS_ROOT / "benchmark-generator" / "registry"
+_OLD_POLICY_DIR = SKILLS_ROOT / "policy-generator" / "registry"
+_OLD_BENCH_YAML = SKILLS_ROOT / "benchmark" / "registry.yaml"
+BENCHMARK_REGISTRY  = _NEW_BENCH_DIR  if _NEW_BENCH_DIR.is_dir()   else _OLD_BENCH_DIR
+POLICY_REGISTRY     = _NEW_POLICY_DIR if _NEW_POLICY_DIR.is_dir()  else _OLD_POLICY_DIR
+BENCH_REGISTRY_YAML = _NEW_BENCH_YAML if _NEW_BENCH_YAML.is_file() else _OLD_BENCH_YAML
 
 
 def _load_json(path: Path) -> Dict[str, Any]:

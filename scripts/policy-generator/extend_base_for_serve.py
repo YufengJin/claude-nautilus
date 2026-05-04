@@ -240,11 +240,17 @@ def main() -> int:
     if not args.repo.is_dir():
         print(f"ERROR: {args.repo} not a directory", file=sys.stderr)
         return 1
-    if not args.compose_only:
-        extend_dockerfile(args.repo)
-    render_compose(args.repo,
-                   server_script=args.server_script,
-                   compose_name=args.compose_name)
+    # T13-001: catch _insert_before_anchor's "anchor not found" so the user
+    # gets a single-line stderr instead of a 6-frame Python traceback.
+    try:
+        if not args.compose_only:
+            extend_dockerfile(args.repo)
+        render_compose(args.repo,
+                       server_script=args.server_script,
+                       compose_name=args.compose_name)
+    except RuntimeError as e:
+        print(f"extend_base_for_serve: {e}", file=sys.stderr)
+        return 1
     return 0
 
 

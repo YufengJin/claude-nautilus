@@ -39,9 +39,12 @@ declare -a DANGEROUS_PATTERNS=(
 
 for pat in "${DANGEROUS_PATTERNS[@]}"; do
     if [[ "$cmd" =~ $pat ]]; then
-        cat <<EOF
-{"decision":"block","reason":"nautilus PreToolUse hook: refusing dangerous pattern '$pat'. If you really mean it, run from a shell outside Claude Code."}
-EOF
+        reason="nautilus PreToolUse hook: refusing dangerous pattern: ${pat}. If you really mean it, run from a shell outside Claude Code."
+        if command -v jq >/dev/null 2>&1; then
+            jq -nc --arg reason "$reason" '{decision: "block", reason: $reason}'
+        else
+            printf '%s\n' '{"decision":"block","reason":"nautilus PreToolUse hook: refusing dangerous pattern (jq unavailable for full reason)"}'
+        fi
         exit 2
     fi
 done

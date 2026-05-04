@@ -372,9 +372,18 @@ def _gen_inference_blocks(model_spec: Dict[str, Any]) -> Tuple[str, str]:
         attr = fn[4:] if fn.startswith("get_") else fn
         pos_args.append(f"self._{attr}")
     pos_args.append("model_obs")
+    # T12-001 (H-C): thread init_kwargs into the call as keyword args so
+    # complex callables like openvla-oft's
+    #   get_vla_action(cfg, vla, processor, obs, task_label, *, action_head=...)
+    # actually receive task_label / action_head.  Without this, the
+    # init_kwargs become dead `self._<k>` assignments and the call falls
+    # short by exactly the kwargs count, surfacing as a TypeError on the
+    # first forward pass — far from the root cause.
+    kw_args = [f"{k}=self._{k}" for k in init_kwargs]
+    all_args = pos_args + kw_args
     call_lines = [
         "# Spec-driven inference call (edit if the callable's signature differs).",
-        "actions = self._inference(" + ", ".join(pos_args) + ")",
+        "actions = self._inference(" + ", ".join(all_args) + ")",
     ]
     call_block = "\n".join(call_lines)
     return init_block, call_block
@@ -383,6 +392,22 @@ def _gen_inference_blocks(model_spec: Dict[str, Any]) -> Tuple[str, str]:
 # ---------------------------------------------------------------------------
 # Top-level render
 # ---------------------------------------------------------------------------
+
+def _require_filled(d: dict, *keys: str, ctx: str = "") -> None:
+    """T11-002: bail out cleanly if any spec field still holds the <UNKNOWN>
+    placeholder.  Without this guard, ``bool("<UNKNOWN>")`` silently coerces
+    to True (chunked behavior wrongly enabled) and ``int("<UNKNOWN>")``
+    crashes deeper in the pipeline with a confusing ValueError.
+    """
+    bad = [k for k in keys if d.get(k) == "<UNKNOWN>"]
+    if bad:
+        prefix = f"{ctx}." if ctx else ""
+        raise RuntimeError(
+            "Unfilled <UNKNOWN> placeholder(s) in policy spec: "
+            + ", ".join(f"{prefix}{k}" for k in bad)
+            + " — fill these in the draft spec before rendering."
+        )
+
 
 def render_naive(model_spec_path: Path, repo: Path, output_rel: Path) -> Path:
     """Render scripts/policy_server_naive.py — no benchmark adapters.
@@ -405,6 +430,7 @@ def render_naive(model_spec_path: Path, repo: Path, output_rel: Path) -> Path:
     init_block, call_block = _gen_inference_blocks(model_spec)
 
     action_output = model_spec["action_output"]
+    _require_filled(action_output, "is_chunk", "chunk_horizon", "execute_steps_default", ctx="action_output")
     is_chunk = bool(action_output.get("is_chunk", False))
     chunk_horizon = int(action_output.get("chunk_horizon", 1))
     execute_default = int(action_output.get("execute_steps_default", chunk_horizon if is_chunk else 1))
@@ -561,6 +587,7 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
     init_block, call_block = _gen_inference_blocks(model_spec)
 
     action_output = model_spec["action_output"]
+    _require_filled(action_output, "is_chunk", "chunk_horizon", "execute_steps_default", ctx="action_output")
     is_chunk = bool(action_output["is_chunk"])
     chunk_horizon = int(action_output.get("chunk_horizon", 1))
     execute_default = int(action_output.get("execute_steps_default", chunk_horizon if is_chunk else 1))
