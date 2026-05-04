@@ -1,0 +1,29 @@
+{
+  "name": "maniskill-pickcube-rgbd",
+  "schema_version": 2,
+  "source": "benchmark-native",
+  "format": "robomimic_hdf5",
+  "linked_benchmark": "maniskill",
+  "url": "https://huggingface.co/datasets/haosulab/ManiSkill-Demos",
+  "download_cmd": "huggingface-cli download haosulab/ManiSkill-Demos PickCube-v1/trajectory.h5 --local-dir ~/data/maniskill/PickCube-v1",
+  "host_root": "~/data/maniskill/PickCube-v1",
+  "mount_point": "/data/maniskill/PickCube-v1",
+  "loader": {
+    "options": {
+      "hdf5_glob": "trajectory.h5",
+      "data_key": "data",
+      "obs_keys": ["agentview_rgb", "wrist_rgb", "ee_pos"],
+      "action_key": "actions",
+      "horizon": 4,
+      "n_obs_steps": 1
+    }
+  },
+  "batch_schema": {
+    "obs.image":       {"dtype": "uint8",   "shape": [null, 224, 224, 3], "kind": "image_primary"},
+    "obs.wrist_image": {"dtype": "uint8",   "shape": [null, 224, 224, 3], "kind": "image_wrist"},
+    "obs.state":       {"dtype": "float32", "shape": [null, 9],            "kind": "proprio_joint"},
+    "actions":         {"dtype": "float32", "shape": [null, 50, 7],        "kind": "action"}
+  },
+  "captured_at": "2026-05-04T10:00:00Z",
+  "captured_via": "/nautilus:train policy=openpi benchmark=maniskill"
+}

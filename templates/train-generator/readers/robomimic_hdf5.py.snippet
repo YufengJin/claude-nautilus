@@ -1,0 +1,72 @@
+# reader: robomimic_hdf5
+# Generic HDF5 reader for the robomimic-style schema:
+#   data/demo_<i>/
+#     actions             (T, A)
+#     obs/<key_a>         (T, ...)
+#     obs/<key_b>         (T, ...)
+# Covers libero / robocasa / robotwin / maniskill / act-style demos.
+# Bind-mount the dataset dir at MOUNT_POINT; this reader does not import any
+# benchmark-specific Python package.
+
+import glob as _glob
+import h5py
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+
+class _RobomimicHDF5Dataset(Dataset):
+    def __init__(self, root: str, hdf5_glob: str, data_key: str,
+                 obs_keys: list[str], action_key: str,
+                 horizon: int, n_obs_steps: int):
+        self.files = sorted(_glob.glob(f"{root}/{hdf5_glob}"))
+        if not self.files:
+            raise RuntimeError(f"no HDF5 files matched {root}/{hdf5_glob}")
+        self.data_key = data_key
+        self.obs_keys = obs_keys
+        self.action_key = action_key
+        self.horizon = horizon
+        self.n_obs_steps = n_obs_steps
+        self._index = []  # [(file_idx, demo_name, t_start), ...]
+        for fi, fn in enumerate(self.files):
+            with h5py.File(fn, "r") as f:
+                root_grp = f[data_key]
+                for demo in sorted(root_grp.keys()):
+                    T = root_grp[demo][action_key].shape[0]
+                    for t in range(0, max(1, T - horizon + 1)):
+                        self._index.append((fi, demo, t))
+
+    def __len__(self):
+        return len(self._index)
+
+    def __getitem__(self, idx):
+        fi, demo, t0 = self._index[idx]
+        with h5py.File(self.files[fi], "r") as f:
+            grp = f[self.data_key][demo]
+            actions = grp[self.action_key][t0 : t0 + self.horizon]  # (H, A)
+            out = {"actions": torch.from_numpy(np.asarray(actions, dtype=np.float32))}
+            for key in self.obs_keys:
+                # Take last n_obs_steps frames before t0 (clamp with repeat at start)
+                t1 = max(0, t0 - self.n_obs_steps + 1)
+                window = np.asarray(grp[f"obs/{key}"][t1 : t0 + 1])
+                if window.shape[0] < self.n_obs_steps:
+                    pad = np.repeat(window[:1], self.n_obs_steps - window.shape[0], axis=0)
+                    window = np.concatenate([pad, window], axis=0)
+                # Image keys: leave uint8 (mapper / model normalize); else float32
+                if window.dtype == np.uint8:
+                    out[f"obs.{key}"] = torch.from_numpy(window)
+                else:
+                    out[f"obs.{key}"] = torch.from_numpy(window.astype(np.float32))
+            return out
+
+
+def _build_raw_loader():
+    return _RobomimicHDF5Dataset(
+        root={{MOUNT_POINT_REPR}},
+        hdf5_glob={{LOADER_HDF5_GLOB_REPR}},
+        data_key={{LOADER_DATA_KEY_REPR}},
+        obs_keys={{LOADER_OBS_KEYS_REPR}},
+        action_key={{LOADER_ACTION_KEY_REPR}},
+        horizon={{LOADER_HORIZON_REPR}},
+        n_obs_steps={{LOADER_N_OBS_STEPS_REPR}},
+    )

@@ -154,6 +154,73 @@
         }
       }
     },
+    "training": {
+      "type": "object",
+      "required": ["entry_script", "dataloader_factory", "framework", "batch_schema"],
+      "additionalProperties": false,
+      "description": "Captured lazily by /nautilus:train Phase 0 when first training run is invoked. Describes the policy repo's native training entry-point so the train-generator subagent can call into it while supplying its own dataloader.",
+      "properties": {
+        "entry_script": {
+          "type": "string",
+          "description": "Path inside the policy repo (relative to repo root) of the training entry script, e.g. 'src/openpi/training/train.py'."
+        },
+        "dataloader_factory": {
+          "type": "string",
+          "description": "Dotted callable that constructs the trainer's dataloader, e.g. 'src.openpi.training.config.create_loader'. This is the seam train-generator hooks into."
+        },
+        "framework": {
+          "enum": ["pytorch", "jax"]
+        },
+        "batch_schema": {
+          "type": "object",
+          "description": "What the trainer expects to consume per batch. Map flat-dotted-key -> {dtype, shape}. Shape uses null for dynamic dims.",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["dtype", "shape"],
+            "additionalProperties": false,
+            "properties": {
+              "dtype": {"type": "string"},
+              "shape": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {"type": "integer", "minimum": 0},
+                    {"type": "null"}
+                  ]
+                }
+              },
+              "kind": {
+                "enum": [
+                  "image_primary", "image_wrist", "image_other",
+                  "depth", "pointcloud", "segmentation",
+                  "proprio_state", "proprio_pos", "proprio_quat", "proprio_axisangle",
+                  "proprio_joint", "proprio_velocity", "proprio_gripper", "proprio_other",
+                  "scalar", "language", "task_text", "task_id",
+                  "action", "<UNKNOWN>"
+                ]
+              },
+              "notes": {"type": "string"}
+            }
+          }
+        },
+        "config_schema": {
+          "anyOf": [
+            {"type": "string"},
+            {"type": "null"}
+          ],
+          "description": "Optional dotted import path of a dataclass / pydantic model that documents the trainer's CLI/config surface."
+        },
+        "requires": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "description": "Runtime version constraints checked by /nautilus:train Phase 0.0 via probe_runtime.assert_torch_compatible. Keys: 'python', 'torch', 'torchvision'. Values: comparison + version like '>=1.13' or '<2.5'."
+        },
+        "policy_class": {
+          "type": "string",
+          "description": "Dotted import path of the policy class (e.g. 'diffusion_policy.policy.diffusion_unet_image_policy.DiffusionUnetImagePolicy'). Phase 0.5 import-policy-class probe targets this; failures surface dependency gaps in seconds rather than at smoke time."
+        }
+      }
+    },
     "extra_notes": {"type": "string"}
   }
 }

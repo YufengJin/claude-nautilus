@@ -1,0 +1,126 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://anthropic.com/claude-skills/train-generator/registry/_schema.json",
+  "title": "Training dataset spec",
+  "description": "schema_version 2: bind-mount architecture. Datasets live on the host (host_root) and are bind-mounted into the policy container at mount_point at `docker run` time. The render templates use a generic format-specific reader (e.g. h5py for robomimic-style HDF5) instead of importing the benchmark's Python loader class.",
+  "type": "object",
+  "required": [
+    "name",
+    "schema_version",
+    "source",
+    "format",
+    "url",
+    "download_cmd",
+    "host_root",
+    "mount_point",
+    "batch_schema",
+    "captured_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "description": "Filename stem; lowercase + - / _ / . only."
+    },
+    "schema_version": {"type": "integer", "minimum": 2,
+      "description": "v1 (loader.import_path-based) is deprecated; v2 uses bind-mount + format-based readers."},
+    "source": {
+      "enum": ["benchmark-native", "lerobot-hf"],
+      "description": "Whether dataset comes from a verified benchmark's repo or HuggingFace LeRobot hub."
+    },
+    "format": {
+      "enum": ["robomimic_hdf5", "lerobot_hf", "custom_hdf5"],
+      "description": "Selects which reader snippet template to inline into train_<bench>.py. robomimic_hdf5 covers libero/robocasa/robotwin/maniskill/act-style HDF5 (data/demo_X/{actions,obs/<key>}). lerobot_hf wraps the official LeRobotDataset. custom_hdf5 is the fallback for non-robomimic HDF5 with caller-supplied loader.options."
+    },
+    "linked_benchmark": {
+      "anyOf": [
+        {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        {"type": "null"}
+      ],
+      "description": "Benchmark this dataset is associated with (Mode A); null for lerobot-hf."
+    },
+    "url": {
+      "type": "string",
+      "description": "Canonical download / browse URL (HuggingFace dataset page, GitHub release, etc.)."
+    },
+    "download_cmd": {
+      "type": "string",
+      "description": "Single shell command that runs ON THE HOST and fetches the dataset to host_root. (v1 ran this inside the container; v2 runs it outside since the policy container does not have benchmark code installed.)"
+    },
+    "host_root": {
+      "type": "string",
+      "pattern": "^(/|~|\\$)",
+      "description": "Absolute (or env-var-prefixed) path on the host where the dataset directory lives after download_cmd succeeds. Bind-mounted to mount_point in the container at `docker run` time."
+    },
+    "mount_point": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "Where host_root is bind-mounted inside the policy container. The rendered train script reads files from here."
+    },
+    "loader": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reader-specific options. Required keys differ by format. Optional overall.",
+      "properties": {
+        "options": {
+          "type": "object",
+          "description": "Free-form options passed to the rendered reader (e.g. obs_keys, hdf5_data_key, episode_glob, repo_id, lerobot delta_timestamps). The render template per format documents what it consumes."
+        }
+      }
+    },
+    "batch_schema": {
+      "type": "object",
+      "description": "What the rendered reader yields per record. Map flat-dotted-key -> {dtype, shape}. Shape uses null for dynamic dims (typically the leading time/batch dim).",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["dtype", "shape"],
+        "additionalProperties": false,
+        "properties": {
+          "dtype": {
+            "type": "string",
+            "examples": ["uint8", "float32", "float64", "int32", "bool"]
+          },
+          "shape": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {"type": "integer", "minimum": 0},
+                {"type": "null"}
+              ]
+            }
+          },
+          "kind": {
+            "enum": [
+              "image_primary", "image_wrist", "image_other",
+              "depth", "pointcloud", "segmentation",
+              "proprio_state", "proprio_pos", "proprio_quat", "proprio_axisangle",
+              "proprio_joint", "proprio_velocity", "proprio_gripper", "proprio_other",
+              "scalar", "language", "task_text", "task_id",
+              "action", "<UNKNOWN>"
+            ],
+            "description": "Optional semantic hint to help the mapper. Same vocabulary as benchmark obs_spec.kind plus 'action'."
+          },
+          "notes": {"type": "string"}
+        }
+      }
+    },
+    "gripper_convention": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. For Mode A (benchmark-native) usually copied from the linked benchmark's action_spec.gripper_convention at capture time. For Mode B (lerobot-hf) the user supplies it if the policy's gripper convention differs from the dataset's; otherwise the mapper assumes identical.",
+      "properties": {
+        "open":   {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
+        "close":  {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
+        "binary": {"anyOf": [{"type": "boolean"}, {"const": "<UNKNOWN>"}]},
+        "index":  {"type": "integer"}
+      }
+    },
+    "captured_at": {"type": "string", "format": "date-time"},
+    "captured_via": {
+      "type": "string",
+      "description": "The slash-command invocation that triggered capture (audit trail)."
+    },
+    "extra_notes": {"type": "string"}
+  }
+}
