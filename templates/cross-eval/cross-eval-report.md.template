@@ -78,21 +78,24 @@ Audit details:
 
 ## Reproduce
 
+Every `-f` below is an absolute path, so each step is independently runnable
+from any cwd — copy/paste a single block into a fresh shell and it just works.
+No `cd` is required (and `cd`-then-paste-step-3-elsewhere can't silently
+re-resolve `-f docker/...` to the wrong repo's compose file).
+
 ```bash
 # 1) Bring up the policy serve (port {{PORT}}, naive serve auto-torn-down)
-cd {{POLICY_REPO_PATH}}
-docker compose -f docker/docker-compose.serve.yaml down 2>/dev/null || true
-PORT={{PORT}} docker compose -f docker/docker-compose.serve.{{BENCHMARK_NAME}}.yaml up -d
+docker compose -f {{POLICY_REPO_PATH}}/docker/docker-compose.serve.yaml down 2>/dev/null || true
+PORT={{PORT}} docker compose -f {{POLICY_REPO_PATH}}/docker/docker-compose.serve.{{BENCHMARK_NAME}}.yaml up -d
 docker logs -f {{POLICY_CONTAINER_NAME}}_serve_{{BENCHMARK_NAME}}   # wait for "Policy server on ws://"
 
 # 2) Bring up the bench WITH the override (so /cross-eval-logs binds to policy_repo)
-cd {{BENCHMARK_REPO_PATH}}
-docker compose -f docker/docker-compose.headless.yaml \
+docker compose -f {{BENCHMARK_REPO_PATH}}/docker/docker-compose.headless.yaml \
                -f {{POLICY_REPO_PATH}}/docker/cross-eval-mount.{{BENCHMARK_NAME}}.yaml \
                up -d
 
-# 3) Run eval, logs go to policy repo's cross-eval-logs (NOT bench repo)
-docker compose -f docker/docker-compose.headless.yaml \
+# 3) Run eval — logs go to policy repo's cross-eval-logs (NOT bench repo)
+docker compose -f {{BENCHMARK_REPO_PATH}}/docker/docker-compose.headless.yaml \
                -f {{POLICY_REPO_PATH}}/docker/cross-eval-mount.{{BENCHMARK_NAME}}.yaml \
                exec -T {{BENCHMARK_SERVICE_NAME}} \
     python scripts/run_eval.py \
