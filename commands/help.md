@@ -31,6 +31,7 @@ The user wants a tour of everything this plugin offers. **Print the static block
 | `/nautilus:policy list [verified\|unverified\|all]` | — |
 | `/nautilus:policy submit` | — (asks for `compatible_benchmarks` from a live multi-select of verified benchmarks) |
 | `/nautilus:policy verify <name>` | — (also reminds maintainer to confirm checkpoint info in repo README) |
+| `/nautilus:eval policy=<name-or-url> benchmark=<name-or-url> [port=<n>]` | Cross-evaluate a policy against a benchmark end-to-end: clone both repos, env-gen + (bench-gen / policy-gen if needed) in parallel, render the obs/action adapter on the policy side, bring up both containers, run a 1-episode smoke. |
 | `/nautilus:robot` | Stub for ROS / Franka / RealSense workflows. **Not implemented.** |
 
 ## Skills (description auto-load)
@@ -69,11 +70,14 @@ The MCP server has **no write API**. Registry mutation goes through `scripts/reg
 
 ## Lifecycle hooks
 
-| Hook | Effect |
-|---|---|
-| `SessionStart` | Inject one line: `[nautilus] benchmarks=N verified \| policies=M verified \| last update=<date>`. |
-| `PostToolUse` | Truncate noisy Bash stdout to keep the conversation lean. |
-| `Stop` / `SubagentStop` | Append a one-line audit entry. |
+Configured in `hooks/hooks.json`. Each row maps a Claude Code event to the bash script that runs it.
+
+| Event | Script | Effect |
+|---|---|---|
+| `SessionStart` | `session_start_inject_registry.sh` | Inject one line: `[nautilus] benchmarks=N verified \| policies=M verified \| last update=<date>`. |
+| `PreToolUse` | `pretool_safety_check.sh` | Refuse obviously-destructive Bash commands before they reach the tool. |
+| `PostToolUse` | `post_tool_truncate.sh` | Truncate noisy Bash stdout to keep the conversation lean. |
+| `Stop` / `SubagentStop` | `stop_audit_log.sh` | Append a one-line audit entry. |
 
 ## Where to learn more
 
