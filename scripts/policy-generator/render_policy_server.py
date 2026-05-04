@@ -77,54 +77,6 @@ def _has_upside_down(notes: str | None) -> bool:
     return ("upside-down" in n) or ("flipud" in n and "fliplr" in n)
 
 
-def _model_preprocess_for_kind(model_spec: Dict[str, Any], kind: str) -> List[str]:
-    """Return the ``preprocess`` tag list declared on the model's image key matched by ``kind``.
-
-    Model spec authors record per-camera training-time preprocessing on
-    ``expected_obs[<key>].preprocess`` — a list of tags applied (in order) to
-    the raw benchmark image before the model sees it. The renderer unions
-    these with benchmark-derived transforms so the adapter ends up doing
-    everything either side asks for, even when only one side knows about it.
-
-    Returns ``[]`` when the matched key has no ``preprocess`` field, when no
-    matching key exists, or when ``expected_obs`` is missing entirely.
-    Backward-compatible — every spec written before this field was introduced
-    keeps producing the same adapter.
-
-    Recognized tags (others are ignored with a warning at render time):
-      * ``"rotate_180"`` — emit ``np.fliplr(np.flipud(img))``.
-    """
-    for v in (model_spec.get("expected_obs") or {}).values():
-        if isinstance(v, dict) and v.get("kind") == kind:
-            tags = v.get("preprocess") or []
-            return list(tags) if isinstance(tags, list) else []
-    return []
-
-
-_KNOWN_PREPROCESS_TAGS = {"rotate_180"}
-
-
-def _warn_unknown_preprocess(model_spec: Dict[str, Any]) -> None:
-    """Print a one-line warning for every preprocess tag the renderer doesn't recognise.
-
-    Keeps unknown tags visible (instead of silently ignored) so downstream
-    contributors can either add support for the tag or fix a typo.
-    """
-    seen: List[str] = []
-    for k, v in (model_spec.get("expected_obs") or {}).items():
-        if not isinstance(v, dict):
-            continue
-        for tag in (v.get("preprocess") or []):
-            if isinstance(tag, str) and tag not in _KNOWN_PREPROCESS_TAGS and tag not in seen:
-                seen.append(tag)
-                print(
-                    f"  warn: expected_obs[{k!r}].preprocess tag {tag!r} not recognised by "
-                    "render_policy_server.py — will be IGNORED. Recognised tags: "
-                    f"{sorted(_KNOWN_PREPROCESS_TAGS)}",
-                    file=sys.stderr,
-                )
-
-
 # ---------------------------------------------------------------------------
 # Per-benchmark prepare_obs block generation
 # ---------------------------------------------------------------------------
@@ -153,27 +105,8 @@ def _gen_prepare_block(
 
     primary_notes = bench_spec["obs_spec"].get(primary_key, {}).get("notes", "") if primary_key else ""
     wrist_notes = bench_spec["obs_spec"].get(wrist_key, {}).get("notes", "") if wrist_key else ""
-    primary_bench_flip = _has_upside_down(primary_notes)
-    wrist_bench_flip = _has_upside_down(wrist_notes)
-    # Model-side preprocess tags: training-time per-camera transforms the model
-    # checkpoint expects to be applied BEFORE inference, regardless of what the
-    # benchmark physically renders. Union with benchmark-derived flips so the
-    # adapter applies everything either side declares (deduped — one flip line
-    # max per camera, even when both sides ask for rotate_180).
-    primary_model_pp = _model_preprocess_for_kind(model_spec, "image_primary")
-    wrist_model_pp = _model_preprocess_for_kind(model_spec, "image_wrist")
-    primary_model_rot = "rotate_180" in primary_model_pp
-    wrist_model_rot = "rotate_180" in wrist_model_pp
-    primary_flip = primary_bench_flip or primary_model_rot
-    wrist_flip = wrist_bench_flip or wrist_model_rot
-
-    def _flip_source_comment(bench_flip: bool, model_rot: bool) -> str:
-        """Build the inline comment that explains where this flip came from."""
-        if bench_flip and model_rot:
-            return "  # rotate_180 (benchmark spec note + model spec preprocess)"
-        if bench_flip:
-            return "  # rotate_180 (benchmark spec note: render is upside-down)"
-        return "  # rotate_180 (model spec preprocess)"
+    primary_flip = _has_upside_down(primary_notes)
+    wrist_flip = _has_upside_down(wrist_notes)
 
     # State semantics: if model expects 8-D [eef_pos(3), axis_angle(3), gripper(2)]
     # and bench gives quat — convert. Otherwise pass concat as-is. Robosuite-y
@@ -192,18 +125,12 @@ def _gen_prepare_block(
     if primary_key and model_primary:
         lines.append(f"    primary = np.asarray(raw_obs[{primary_key!r}])")
         if primary_flip:
-            lines.append(
-                "    primary = np.fliplr(np.flipud(primary))"
-                + _flip_source_comment(primary_bench_flip, primary_model_rot)
-            )
+            lines.append("    primary = np.fliplr(np.flipud(primary))")
         lines.append(f"    out[{model_primary!r}] = primary")
     if wrist_key and model_wrist:
         lines.append(f"    wrist = np.asarray(raw_obs[{wrist_key!r}])")
         if wrist_flip:
-            lines.append(
-                "    wrist = np.fliplr(np.flipud(wrist))"
-                + _flip_source_comment(wrist_bench_flip, wrist_model_rot)
-            )
+            lines.append("    wrist = np.fliplr(np.flipud(wrist))")
         lines.append(f"    out[{model_wrist!r}] = wrist")
     if model_state:
         if eef_pos_key and state_components_have_quat and gripper_key:
@@ -536,7 +463,6 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
             f"refusing to render from draft spec {model_spec_path.name}; "
             "rename to <model>.json after user confirmation."
         )
-    _warn_unknown_preprocess(model_spec)
 
     if single_benchmark is not None:
         bench_targets = [(single_benchmark, benchmark_spec_file)]

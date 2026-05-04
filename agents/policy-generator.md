@@ -124,7 +124,6 @@ The extractor leaves `<UNKNOWN>` / `<UNKNOWN_PRIMARY>` / `<UNKNOWN_STATE>` place
 - `inference_entry.module` is a real importable dotted path (no hyphens; verify with a quick `python -c 'import <module>'` inside the container).
 - `inference_entry.callable` exists in that module.
 - `expected_obs` keys match what the inference function actually destructures (read the function body).
-- `expected_obs[<image_key>].preprocess` (optional list) records training-time per-camera transforms the model expects to see *before* inference, regardless of what the benchmark physically renders. Currently the renderer recognises `"rotate_180"` (emits `np.fliplr(np.flipud(img))`). Read the policy README / checkpoint card / training-time data-pipeline code to figure out which cameras were rotated/flipped during training. **This is the field most often missed in cross-eval — if the benchmark says only the agentview is upside-down but the model was trained on rotated wrist images too, the eval will run cleanly to max steps and silently score 0 % success.** Leave the field omitted (or set to `[]`) when the model expects raw benchmark frames.
 - `captured_from.checkpoint_default` is either a valid HF id, a URL, or empty.
 
 After self-filling, persist the spec to `<repo>/.nautilus/policy-spec.json`. Only if a field is genuinely ambiguous after reading the code do you AskUserQuestion — one round, no iteration.
