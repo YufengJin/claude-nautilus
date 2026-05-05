@@ -179,7 +179,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/policy-generator/extend_base_for_serve.py
 Inserts above `# <<<EXTENSION_INSERT_ABOVE>>>` in `docker/Dockerfile`:
 
 ```dockerfile
-RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
+RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git@bugfix/policy-server-bad-reset
 EXPOSE 8000
 ```
 

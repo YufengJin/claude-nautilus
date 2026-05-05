@@ -6,7 +6,7 @@
 # Policy WebSocket runtime (server side) — same library benchmark-generator
 # uses on the client side, so deployed servers and benchmark eval clients stay
 # wire-compatible.
-RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
+RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git@bugfix/policy-server-bad-reset
 
 # Logging deps (wandb + tensorboard) — preinstalled for convenience; opt-in at runtime.
 RUN uv pip install wandb tensorboard tensorboardX
