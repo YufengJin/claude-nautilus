@@ -323,6 +323,8 @@ If audit fails, that means cross-eval adapter / log-mount / `PYTHONDONTWRITEBYTE
 
 Then render `${CLAUDE_PLUGIN_ROOT}/templates/cross-eval/cross-eval-report.md.template` to `${workspace}/cross-eval-${policy_slug}--${bench_slug}-${TS}.md`. English-only by contract (CLAUDE.md hard constraint #1). Fill placeholders from the captured Step 1–8 data plus the audit results.
 
+**Path placeholder rule:** every path placeholder (`{{POLICY_REPO_PATH}}`, `{{BENCHMARK_REPO_PATH}}`, `{{WORKSPACE_PATH}}`, `{{EVAL_LOGS_HOST_PATH}}`, `{{OVERRIDE_FILE_PATH}}`) MUST be filled with the verbatim absolute path captured in the corresponding shell variable (`$policy_repo`, `$bench_repo`, `$workspace`, `$LOGS_HOST`, `$OVERRIDE_FILE`). Do NOT shorten with the Unicode horizontal ellipsis `…` (U+2026), do NOT shorten with ASCII `...`, do NOT replace any path prefix with `~`, do NOT swap to a relative form like `../openvla`. The Reproduce bash block is meant to be copy-pasteable and gets executed verbatim by the user — any abbreviation breaks `cd` and `-f <override>`. The same rule applies to the Inputs table and the Adapter / Audit sections: long paths are fine, abbreviated paths are a bug. (The only fields where compression is acceptable are opaque digests like `sha256:<hex>` shortened mid-string in prose — never paths.)
+
 Print the receipt path to the user as the final output of the slash command.
 
 ## Constraints
