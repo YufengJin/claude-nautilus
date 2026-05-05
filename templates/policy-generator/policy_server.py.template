@@ -144,6 +144,10 @@ class GeneratedPolicy:
         actions_array = actions_array[: self.cfg.execute_steps]
         return {"actions": actions_array}
 
+    def reset(self):
+        """Reset inner policy's state. Mostly no-op."""
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Server
