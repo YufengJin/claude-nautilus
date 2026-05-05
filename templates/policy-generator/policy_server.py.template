@@ -13,9 +13,10 @@ Usage:
         --pretrained_checkpoint {{CHECKPOINT_DEFAULT}}
 
 Client:
-    Speak the `policy_websocket` protocol. The init obs may carry
-    `action_dim` only (no images) for handshake; subsequent obs must
-    carry the keys for one of the compatible benchmarks listed above.
+    Speak the `policy_websocket` protocol.
+    ``client.reset()`` will wire to the ``server.reset()``;
+    inference steps must carry the keys for one of
+    the compatible benchmarks listed above.
 """
 from __future__ import annotations
 
@@ -132,14 +133,6 @@ class GeneratedPolicy:
         {{INFERENCE_INIT_BLOCK}}
 
     def infer(self, obs: Dict[str, Any]) -> Dict[str, Any]:
-        # Init handshake: obs has action_dim only, no images.
-        has_images = any(
-            k in obs and obs.get(k) is not None
-            for k in ({{IMAGE_DETECTION_KEYS}})
-        )
-        if "action_dim" in obs and not has_images:
-            return {"actions": np.zeros(int(obs["action_dim"]), dtype=np.float64)}
-
         model_obs, _bench = remap_obs_to_model(obs)
         {{INFERENCE_CALL_BLOCK}}
 
@@ -151,9 +144,6 @@ class GeneratedPolicy:
         actions_array = actions_array[: self.cfg.execute_steps]
         return {"actions": actions_array}
 
-    def reset(self) -> None:
-        pass
-
 
 # ---------------------------------------------------------------------------
 # Server
@@ -162,11 +152,7 @@ class GeneratedPolicy:
 def main() -> None:
     import argparse
 
-    from policy_websocket import (
-        ActionChunkBroker,
-        BasePolicy,
-        WebsocketPolicyServer,
-    )
+    from policy_websocket import ResetOnInitPolicy, ActionChunkBroker, WebsocketPolicyServer
 
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[1] if __doc__ else "",
@@ -197,24 +183,7 @@ def main() -> None:
 
     if cfg.execute_steps > 1:
         broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-
-        class _ResetOnInit(BasePolicy):
-            def __init__(self, p: BasePolicy) -> None:
-                self._p = p
-
-            def infer(self, obs):
-                has_images = any(
-                    k in obs and obs.get(k) is not None
-                    for k in ({{IMAGE_DETECTION_KEYS}})
-                )
-                if "action_dim" in obs and not has_images:
-                    self._p.reset()
-                return self._p.infer(obs)
-
-            def reset(self) -> None:
-                self._p.reset()
-
-        policy = _ResetOnInit(broker)
+        policy = ResetOnInitPolicy(broker, {{IMAGE_DETECTION_KEYS}})
     else:
         policy = inner
 
