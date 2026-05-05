@@ -202,7 +202,7 @@ env-generator's `docker/Dockerfile` reserves an `# {{EXTRA_PIP_INSTALLS}}` comme
 ```dockerfile
 # Capture base numpy version so we can restore it if msgpack downgrades it.
 RUN python -c "import numpy; print(numpy.__version__)" > /tmp/numpy.frozen 2>/dev/null || true
-RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git@bugfix/policy-server-bad-reset
+RUN uv pip install git+https://github.com/YufengJin/policy_websocket.git
 RUN _NP=$(cat /tmp/numpy.frozen 2>/dev/null) && \
     if [ -n "$_NP" ]; then \
         uv pip install --force-reinstall "numpy==$_NP" --index-strategy unsafe-best-match; \
