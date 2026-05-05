@@ -11,13 +11,13 @@ server that implements the same protocol.
 
 Server protocol (see `policy_websocket` package):
  - client connects → server sends metadata dict (e.g. {"action_dim": N})
+ - between episodes: client.reset() (clears server-side per-episode state)
  - per step: client.infer(payload) → {"actions": ndarray}
    payload always carries `__meta__` (envelope schema v1):
        {"__meta__": {"v": 1, "benchmark": "<name>", "task": "<id>",
                      "task_description": "<lang>", "phase": "step"|"init"},
         ...flattened obs (dict) or "observation": ndarray}
-   The server uses `__meta__["benchmark"]` to dispatch the right obs adapter,
-   and `__meta__["phase"]` to distinguish init handshake from real inference.
+   The server uses `__meta__["benchmark"]` to dispatch the right obs adapter.
 
 Logs and videos land under `<log_dir>/eval/<task>--<YYYYMMDD_HHMMSS>/` so every
 run is its own auditable directory; the text log is a stdout mirror (same
@@ -85,7 +85,7 @@ def _build_payload(args, raw_obs, phase: str, *, task_description: str = "",
     """Assemble the request payload with the `__meta__` envelope.
 
     Dict obs is flattened alongside `__meta__`; ndarray obs goes under
-    `"observation"`. `extra` (e.g. handshake `action_dim`) is merged last.
+    `"observation"`. `extra` (anything benchmark-specific, e.g. handshake `action_dim`) is merged last.
     """
     payload: dict = {
         "__meta__": {
@@ -207,6 +207,11 @@ def main():
             except TypeError:
                 reset_out = env.reset()
             obs = reset_out[0] if isinstance(reset_out, tuple) and len(reset_out) == 2 else reset_out
+
+            # Sends a reset request to the policy server. Required when the server
+            # holds episode-scoped state or cache — e.g. an ActionChunkBroker would
+            # otherwise replay its cached chunk from the previous episode into this one.
+            client.reset()
             ep_return = 0.0
             success = False
             frames = []  # one RGB frame per step when --save_video

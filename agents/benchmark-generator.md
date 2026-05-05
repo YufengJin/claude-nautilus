@@ -312,7 +312,7 @@ Never loop. Never modify docker/ silently. The contract is: env-generator delive
 
 - **Source is mounted**, never `COPY . .`. env-generator's compose does this; benchmark-generator never adds COPY lines.
 - **IL category — `tests/test_random_policy_server.py` is mandatory** even when upstream has `record_*.py` / `collect_*.py`. Those are not WebSocket policy servers; the shipped image will `ConnectionRefused` on first eval without it.
-- **IL category — `__meta__` envelope (mandatory)**: every payload `scripts/run_demo.py` and `scripts/run_eval.py` send to the policy server MUST include `obs["__meta__"]`:
+- **IL category — `__meta__` envelope (mandatory)**: every inference payload `scripts/run_demo.py` and `scripts/run_eval.py` send to the policy server MUST include `obs["__meta__"]`:
   ```python
   obs["__meta__"] = {
       "v": 1,
@@ -322,7 +322,8 @@ Never loop. Never modify docker/ silently. The contract is: env-generator delive
       "phase":     "step" | "init",
   }
   ```
-  Inject every step. The companion `tests/test_random_policy_server.py` ignores `__meta__`. Reserved name — never use it for anything else.
+  Inject every inference step. The companion `tests/test_random_policy_server.py` ignores `__meta__`. Reserved name — never use it for anything else.
+- **IL category — `client.reset()` between episodes (mandatory)**: `scripts/run_eval.py` MUST call `client.reset()` after every `env.reset()`. This is to prevent leaking states across episodes (e.g. `ActionChunkBroker` cache), and to make sure the first trial in the next episode runs correctly. `scripts/run_demo.py` does the same after its single `env.reset()`.
 - **Log persistence** (`scripts/run_eval.py` and `scripts/run_demo.py`): both accept `--log_dir` (default `./logs`); per-run dir `<log_dir>/{eval|demo}/<task>--<YYYYMMDD_HHMMSS>/` with `eval.log` / `demo.log`. Dump argparse args at log head; flush on every write; close cleanly on SIGINT/SIGTERM/atexit.
 - **Video saving** (`scripts/run_eval.py` and `scripts/run_demo.py`): both accept `--save_video` (default off). `run_eval.py` writes one MP4 per episode; `run_demo.py` writes a single `demo.mp4`. Wrap `env.launch` in try/except for Qt-based sims.
 - **L3_IL port = 8765** (matches `policy_websocket` library default). Do NOT use 8000.

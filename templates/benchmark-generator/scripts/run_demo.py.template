@@ -62,13 +62,14 @@ def log(msg: str, log_file: Optional["os.PathLike"] = None) -> None:
 # ---------------------------------------------------------------------------
 # IL obs-envelope contract (see SKILL.md "IL — __meta__ envelope (mandatory)")
 #
-# Every payload sent to the policy server MUST include `__meta__` so the server
-# can dispatch the right obs adapter without sniffing image keys. Fields:
+# Every inference payload sent to the policy server MUST include `__meta__`
+# so the server can dispatch the right obs adapter without sniffing image
+# keys. Fields:
 #   v                — envelope schema version (currently 1)
 #   benchmark        — registry/<name>.json key; the dispatch token
 #   task             — benchmark-specific task identifier (suite/task_id, name, …)
 #   task_description — natural-language instruction (VLA prompt source)
-#   phase            — "init" (handshake / reset) or "step" (real inference)
+#   phase            — "init" (first frame of episode) or "step" (subsequent)
 # ---------------------------------------------------------------------------
 
 ENVELOPE_VERSION = 1
@@ -81,7 +82,7 @@ def _build_payload(args, raw_obs, phase: str, *, task_description: str = "",
 
     `raw_obs` may be a dict (robosuite-style) or an ndarray. Dict keys are
     flattened into the payload alongside `__meta__`; arrays are placed under
-    `"observation"`. `extra` is merged last (handshake fields like `action_dim`).
+    `"observation"`. `extra` is merged last (benchmark-specific, e.g. handshake `action_dim`).
     """
     payload: dict = {
         "__meta__": {
@@ -185,6 +186,11 @@ def main():
     except TypeError:
         reset_out = env.reset()
     obs = reset_out[0] if isinstance(reset_out, tuple) and len(reset_out) == 2 else reset_out
+
+    # Sends a reset request to the policy server. Required when the server
+    # holds episode-scoped state / cache — e.g. an ActionChunkBroker would
+    # otherwise replay its cached chunk from a previous run into this one.
+    client.reset()
 
     try:
         total_reward = 0.0

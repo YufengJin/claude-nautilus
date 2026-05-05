@@ -42,13 +42,12 @@ Driven by `action_output.is_chunk` in the model spec.
 | `is_chunk: false`, `execute_steps_default: 1` | Single-step: `infer()` returns shape `(1, action_dim)` and the broker layer is bypassed. |
 | `is_chunk: true`, `execute_steps_default: H` | `GeneratedPolicy.infer` returns `(H, action_dim)`; `main()` wraps in `ActionChunkBroker(action_horizon=H)` so the client sees one row per call until the chunk drains, then the next chunk is queried. |
 
-The `_ResetOnInit` wrapper (only present when `is_chunk: true`) calls
-`broker.reset()` whenever the init handshake arrives — guaranteeing the
-broker doesn't replay stale actions across episodes.
+`client.reset()` at the begin of each episode. When `is_chunk: true`, it
+propagates to `ActionChunkBroker.reset()`, clearing the cached chunk.
 
 References for both flavors:
 - single step: `policy_websocket/examples/policy_server.py`
-- chunk: `policy_websocket/examples/policy_server_ac.py`
+- chunk: `policy_websocket/examples/policy_server_ac.py` (uses `ActionChunkBroker` directly)
 
 ## Obs format detection
 

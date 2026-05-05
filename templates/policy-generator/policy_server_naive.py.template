@@ -19,9 +19,10 @@ Usage:
         --pretrained_checkpoint {{CHECKPOINT_DEFAULT}}
 
 Client:
-    Speak the `policy_websocket` protocol. Init obs may carry `action_dim`
-    only (no real obs) for handshake; subsequent obs must carry the model's
-    native keys: {{MODEL_NATIVE_OBS_KEYS_DOC}}
+    Speak the `policy_websocket` protocol.
+    ``client.reset()`` will wire to the ``server.reset()``;
+    inference steps must carry the model's native keys:
+    {{MODEL_NATIVE_OBS_KEYS_DOC}}
 """
 from __future__ import annotations
 
@@ -89,13 +90,6 @@ class GeneratedNaivePolicy:
         {{INFERENCE_INIT_BLOCK}}
 
     def infer(self, obs: Dict[str, Any]) -> Dict[str, Any]:
-        # Init handshake: obs has action_dim only, no real model obs.
-        has_native_obs = any(
-            k in obs and obs.get(k) is not None for k in MODEL_NATIVE_OBS_KEYS
-        )
-        if "action_dim" in obs and not has_native_obs:
-            return {"actions": np.zeros(int(obs["action_dim"]), dtype=np.float64)}
-
         # Drop the cross-eval envelope if present; naive server ignores it.
         model_obs = {k: v for k, v in obs.items() if k != "__meta__"}
         _validate_native_obs(model_obs)
@@ -108,9 +102,6 @@ class GeneratedNaivePolicy:
         actions_array = actions_array[: self.cfg.execute_steps]
         return {"actions": actions_array}
 
-    def reset(self) -> None:
-        pass
-
 
 # ---------------------------------------------------------------------------
 # Server
@@ -119,11 +110,7 @@ class GeneratedNaivePolicy:
 def main() -> None:
     import argparse
 
-    from policy_websocket import (
-        ActionChunkBroker,
-        BasePolicy,
-        WebsocketPolicyServer,
-    )
+    from policy_websocket import ResetOnInitPolicy, ActionChunkBroker, WebsocketPolicyServer
 
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[1] if __doc__ else "",
@@ -162,24 +149,7 @@ def main() -> None:
 
     if cfg.execute_steps > 1:
         broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-
-        class _ResetOnInit(BasePolicy):
-            def __init__(self, p: BasePolicy) -> None:
-                self._p = p
-
-            def infer(self, obs):
-                has_native_obs = any(
-                    k in obs and obs.get(k) is not None
-                    for k in MODEL_NATIVE_OBS_KEYS
-                )
-                if "action_dim" in obs and not has_native_obs:
-                    self._p.reset()
-                return self._p.infer(obs)
-
-            def reset(self) -> None:
-                self._p.reset()
-
-        policy = _ResetOnInit(broker)
+        policy = ResetOnInitPolicy(broker, MODEL_NATIVE_OBS_KEYS)
     else:
         policy = inner
 
