@@ -63,6 +63,29 @@ def _validate_keys(obs: Dict[str, Any], required, fmt: str) -> None:
         )
 
 
+def _flatten_dotted_keys(obs: Dict[str, Any]) -> Dict[str, Any]:
+    """Make nested-dict obs addressable by dotted keys without losing the original.
+
+    Many gym envs deliver nested image/proprio dicts over the wire
+    (e.g. ``obs['images'] = {'top': ..., 'wrist': ...}``) while benchmark specs
+    enumerate the same fields as flat dotted keys (``images.top``,
+    ``images.wrist``). Looking up ``obs['images.top']`` against the wire form
+    raises ``KeyError`` even though the data is present. This helper returns a
+    shallow copy where every nested-dict child is *also* exposed at its dotted
+    path, so downstream code can use whichever convention the spec settled on.
+    Non-dict values (numpy arrays, scalars, strings) pass through unchanged;
+    the input dict is never mutated. Existing flat dotted keys take precedence
+    over any same-named expansion (``setdefault`` semantics)."""
+    if not isinstance(obs, dict):
+        return obs
+    flat = dict(obs)
+    for k, v in obs.items():
+        if isinstance(v, dict):
+            for sub_k, sub_v in v.items():
+                flat.setdefault(f"{k}.{sub_k}", sub_v)
+    return flat
+
+
 {{PER_BENCHMARK_PREPARE_BLOCKS}}
 
 
@@ -74,6 +97,7 @@ def remap_obs_to_model(obs: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
     action conventions can differ per benchmark, so postprocess MUST know which
     one was just used.
     """
+    obs = _flatten_dotted_keys(obs)
     {{OBS_FORMAT_DETECTION}}
     raise ValueError(
         "Observation format not recognized. Compatible formats: "
