@@ -102,6 +102,10 @@ class GeneratedNaivePolicy:
         actions_array = actions_array[: self.cfg.execute_steps]
         return {"actions": actions_array}
 
+    def reset(self):
+        """Reset inner policy's state. Mostly no-op."""
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Server
@@ -149,7 +153,7 @@ def main() -> None:
 
     if cfg.execute_steps > 1:
         broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-        policy = ResetOnInitPolicy(broker, MODEL_NATIVE_OBS_KEYS)
+        policy = ResetOnInitPolicy(broker, image_keys=MODEL_NATIVE_OBS_KEYS)
     else:
         policy = inner
 
