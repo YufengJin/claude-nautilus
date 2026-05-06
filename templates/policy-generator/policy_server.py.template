@@ -207,13 +207,10 @@ def main() -> None:
         execute_steps=args.execute_steps,
     )
     logger.info("Loading checkpoint: %s", cfg.pretrained_checkpoint)
-    inner = GeneratedPolicy(cfg)
-
+    policy = GeneratedPolicy(cfg)
     if cfg.execute_steps > 1:
-        broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-        policy = ResetOnInitPolicy(broker, image_keys={{IMAGE_DETECTION_KEYS}})
-    else:
-        policy = inner
+        policy = ActionChunkBroker(policy, action_horizon=cfg.execute_steps)
+    policy = ResetOnInitPolicy(policy, image_keys={{IMAGE_DETECTION_KEYS}})
 
     metadata = {
         "policy_name": "{{POLICY_NAME}}",

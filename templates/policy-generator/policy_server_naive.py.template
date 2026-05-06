@@ -149,13 +149,10 @@ def main() -> None:
         logger.warning("--mock set: random-init weights; actions will be unstructured noise")
     else:
         logger.info("Loading checkpoint: %s", cfg.pretrained_checkpoint)
-    inner = GeneratedNaivePolicy(cfg)
-
+    policy = GeneratedNaivePolicy(cfg)
     if cfg.execute_steps > 1:
-        broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-        policy = ResetOnInitPolicy(broker, image_keys=MODEL_NATIVE_OBS_KEYS)
-    else:
-        policy = inner
+        policy = ActionChunkBroker(policy, action_horizon=cfg.execute_steps)
+    policy = ResetOnInitPolicy(policy, image_keys=MODEL_NATIVE_OBS_KEYS)
 
     metadata = {
         "policy_name": "{{POLICY_NAME}}",
