@@ -520,8 +520,17 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
     action_dim = int(action_output["shape"][0])
 
     image_keys_unique = sorted(set(image_keys_all))
-    image_detection_keys_repr = ", ".join(repr(k) for k in image_keys_unique) + (
-        "," if len(image_keys_unique) == 1 else ""
+    # Emit a tuple literal — the template substitutes this directly into
+    # `ResetOnInitPolicy(wrapped, {{IMAGE_DETECTION_KEYS}})`, whose second
+    # positional arg is `image_keys: Sequence[str]`. Without the surrounding
+    # parens a multi-key spec collapses into multiple positional args and
+    # the wrapper raises `TypeError: __init__() takes from 2 to 3 positional
+    # arguments but N were given` at boot.
+    image_detection_keys_repr = (
+        "("
+        + ", ".join(repr(k) for k in image_keys_unique)
+        + ("," if len(image_keys_unique) == 1 else "")
+        + ")"
     )
 
     template = TEMPLATE_PATH.read_text()
@@ -559,7 +568,7 @@ def render(model_spec_path: Path, repo: Path, output_rel: Path,
         "EXECUTE_STEPS_DEFAULT": str(execute_default),
         "CHECKPOINT_DEFAULT":
             (model_spec.get("captured_from", {}).get("checkpoint_default") or ""),
-        "IMAGE_DETECTION_KEYS": image_detection_keys_repr or "''",
+        "IMAGE_DETECTION_KEYS": image_detection_keys_repr or "()",
     }
     rendered = template
     for k, v in subs.items():

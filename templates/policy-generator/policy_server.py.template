@@ -211,7 +211,7 @@ def main() -> None:
 
     if cfg.execute_steps > 1:
         broker = ActionChunkBroker(inner, action_horizon=cfg.execute_steps)
-        policy = ResetOnInitPolicy(broker, {{IMAGE_DETECTION_KEYS}})
+        policy = ResetOnInitPolicy(broker, image_keys={{IMAGE_DETECTION_KEYS}})
     else:
         policy = inner
 
