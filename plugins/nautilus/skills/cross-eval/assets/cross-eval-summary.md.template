@@ -1,0 +1,84 @@
+<!-- Fill every {{SLOT}}. Write absolute paths in full: no `~`, no `…`, no `../`.
+     The Reproduce block is pasted and run verbatim, so an abbreviated path is a bug.
+     Delete this comment. English only, whatever language the conversation is in. -->
+# Cross-eval: {{POLICY_NAME}} on {{BENCHMARK_NAME}}
+
+**{{STATUS}}** — success rate **{{SUCCESS_RATE}}** over {{TOTAL_EPISODES}} episodes
+({{SUCCESSES}} succeeded). Machine-readable result: `{{RESULT_JSON_PATH}}`.
+
+## What ran
+
+| | |
+|---|---|
+| Policy | `{{POLICY_NAME}}` at `{{POLICY_REPO_PATH}}` |
+| Benchmark | `{{BENCHMARK_NAME}}` at `{{BENCHMARK_REPO_PATH}}`, suite `{{SUITE}}` |
+| Endpoint | `{{HOST}}:{{PORT}}` |
+| Wall time | {{WALL_TIME}} |
+| Run directory | `{{RUN_DIR}}` |
+| Graded log | `{{RUN_LOG_PATH}}` |
+
+## How the sides were prepared
+
+| Side | Prepared by | Notes |
+|---|---|---|
+| benchmark | {{BENCH_PREPARED_BY}} | {{BENCH_PREPARE_NOTES}} |
+| policy | {{POLICY_PREPARED_BY}} | {{POLICY_PREPARE_NOTES}} |
+
+`{{BENCH_PREPARED_BY}}` is `package-benchmark` or `fast path (already prepared)`; likewise
+`serve-policy` for the policy side. If a fast path was taken, name the files that proved it.
+
+## The negotiated contract
+
+Taken verbatim from `{{CONTRACT_JSON_PATH}}`.
+
+| | |
+|---|---|
+| Policy id / checkpoint | `{{CONTRACT_POLICY_ID}}` / `{{CONTRACT_CHECKPOINT}}` |
+| Cameras | {{CONTRACT_CAMERAS}} |
+| State | {{CONTRACT_STATE}} |
+| Language required | {{CONTRACT_LANGUAGE_REQUIRED}} |
+| Action | dim {{ACTION_DIM}}, horizon {{ACTION_HORIZON}}, dt {{ACTION_DT}}, space `{{ACTION_SPACE}}` |
+| Execute horizon / merge | {{EXECUTE_HORIZON}} / `{{ACTION_MERGE}}` |
+
+List each camera as `name: shape dtype layout color origin codec`. That line is where a
+transposed or upside-down frame becomes visible to a reader.
+
+## Result
+
+The rate above was read from this line of `{{RUN_LOG_PATH}}`:
+
+```
+{{SUCCESS_RATE_LINE}}
+```
+
+{{EPISODE_TABLE_OR_NOTE}}
+
+Last lines of the run log:
+
+```
+{{RUN_LOG_TAIL}}
+```
+
+## Reproduce
+
+```bash
+# 1) policy server
+{{SERVER_CMD}}
+
+# 2) confirm the handshake before spending a rollout
+policy-websocket-probe --addr {{HOST}}:{{PORT}} --json
+
+# 3) benchmark client
+{{CLIENT_CMD}}
+```
+
+Both sides were left running.
+
+## Caveats
+
+{{CAVEATS}}
+
+Everything that qualifies the number goes here and nowhere else: notes emitted by
+`collect_result.py`, a skipped source-pin check because a tree has no `.git`, a benchmark
+tree that changed during the run, a container name that had to be changed, an episode
+count that disagreed with the parsed episodes. Write "none" only when there are none.

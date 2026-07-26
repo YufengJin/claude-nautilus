@@ -558,9 +558,39 @@ def run_up(repo: Path, compose_file: Path) -> str:
 # Orchestration
 # ---------------------------------------------------------------------------
 
-def derive_container_name(repo: Path) -> str:
-    """Mirror render_base._slug() — keep in sync with Probe.project_name."""
+def derive_container_name(repo: Path, compose: Path | None = None) -> str:
+    """The name of the container this repo's compose file actually creates.
+
+    Read it out of the rendered compose rather than recomputing it. The old
+    version mirrored `render_base._slug()` applied to the *directory* name, but
+    `render_base.probe_repo()` prefers `pyproject.toml`'s `[project] name` when
+    there is one, so any repo whose directory name differs from its package name
+    got a container name that does not exist -- and the probe then reported
+    `container_up: fail` on a container that was running fine.
+
+    Falls back to `.nautilus/probe.json`'s captured `project_name`, then to the
+    directory name, so a repo that has not been rendered yet still gets an
+    answer.
+    """
+    if compose is None:
+        compose = repo / "docker" / "docker-compose.headless.yaml"
+    if compose.is_file():
+        # A regex, not a YAML parse: PyYAML is not guaranteed inside the agent
+        # image, and one scalar does not justify the dependency.
+        for line in compose.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = re.match(r"\s*container_name:\s*(\S+)\s*$", line)
+            if match:
+                return match.group(1).strip("'\"")
+
     name = repo.resolve().name
+    probe = repo / ".nautilus" / "probe.json"
+    if probe.is_file():
+        try:
+            captured = json.loads(probe.read_text(encoding="utf-8")).get("project_name")
+            if isinstance(captured, str) and captured.strip():
+                name = captured.strip()
+        except (OSError, ValueError):
+            pass
     slug = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-") or "app"
     return f"{slug}-headless"
 
@@ -584,7 +614,10 @@ def compute_overall(s: SmokeResult) -> str:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("repo", type=Path)
-    p.add_argument("--container", help="Container name (default: <slug>-headless)")
+    p.add_argument(
+        "--container",
+        help="Container name (default: the compose file's own container_name)",
+    )
     p.add_argument("--build", action="store_true", help="Run docker compose build first")
     p.add_argument("--up", action="store_true", help="Run docker compose up -d first")
     p.add_argument("--check-prereqs", action="store_true", help="Run host check_prereqs.sh first")
@@ -596,8 +629,8 @@ def main() -> int:
         print(json.dumps({"error": f"repo {repo} is not a directory"}), file=sys.stderr)
         return 2
 
-    container = args.container or derive_container_name(repo)
     compose = repo / (args.compose_file or "docker/docker-compose.headless.yaml")
+    container = args.container or derive_container_name(repo, compose)
 
     s = SmokeResult()
 

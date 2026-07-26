@@ -13,10 +13,15 @@ slash command still worked when a human typed it, but the model had no
 description to match on, so the plugin's two registry entry points were
 invisible to autonomous selection for months.
 
-Nothing else catches this: `claude plugin validate` stops at the manifest,
-`skills-ref` only looks at `skills/`, and pytest never opens a prompt.
+Nothing else catches this: `claude plugin validate` stops at the manifest when a
+marketplace manifest sits beside it, `skills-ref` only looks at `skills/`, and
+pytest never opens a prompt.
 
-Exit status: 0 if every file parses, 1 otherwise.
+Finding no Markdown at all is a failure, not a pass -- the same reasoning as the
+sibling gates. A checker that reports success because it looked in the wrong
+directory is the failure mode this whole `lib/ci/` directory exists to prevent.
+
+Exit status: 0 if files were found and every one parses, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -29,6 +34,9 @@ import yaml
 
 DELIMITER = "---"
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "build", "dist"}
+
+# lib/ci/check_frontmatter.py -> lib/ci -> lib -> plugin root -> plugins -> repo.
+DEFAULT_ROOTS = [Path(__file__).resolve().parents[4]]
 
 
 def split_frontmatter(text: str) -> str | None:
@@ -86,7 +94,11 @@ def iter_markdown(roots: list[Path]):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("roots", nargs="*", default=["."], type=Path)
+    # `type=Path` is NOT applied to an argparse default: with `nargs="*"` the
+    # default object is returned verbatim, so a `default=["."]` yields a list of
+    # `str` and every `Path` method downstream raises AttributeError. Keep the
+    # default a list of Path, and re-wrap below for the explicit-argument case.
+    ap.add_argument("roots", nargs="*", default=DEFAULT_ROOTS, type=Path)
     ap.add_argument(
         "--require-frontmatter",
         action="store_true",
@@ -95,10 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true", help="list files that parse cleanly")
     args = ap.parse_args(argv)
 
+    roots = [Path(r) for r in args.roots] or DEFAULT_ROOTS
     failures: list[tuple[Path, str]] = []
     parsed = missing = 0
 
-    for path in iter_markdown(args.roots or [Path(".")]):
+    for path in iter_markdown(roots):
         status, detail = check_file(path)
         if status == "fail":
             failures.append((path, detail or "unknown"))
@@ -110,6 +123,14 @@ def main(argv: list[str] | None = None) -> int:
             parsed += 1
             if args.verbose:
                 print(f"ok    {path}  [{detail}]")
+
+    if parsed + missing + len(failures) == 0:
+        print(
+            "frontmatter: FAIL no Markdown found under "
+            + ", ".join(str(r) for r in roots),
+            file=sys.stderr,
+        )
+        return 1
 
     print(f"frontmatter: {parsed} parsed, {missing} without frontmatter, {len(failures)} failed")
     for path, detail in failures:

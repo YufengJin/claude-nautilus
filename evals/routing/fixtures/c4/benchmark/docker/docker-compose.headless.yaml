@@ -1,0 +1,5 @@
+services:
+  bench:
+    build: .
+    runtime: nvidia
+    command: tail -f /dev/null

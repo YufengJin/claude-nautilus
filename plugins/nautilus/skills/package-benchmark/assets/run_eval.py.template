@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Evaluate a policy server against this benchmark and record what happened.
+
+Purpose
+-------
+Runs N episodes against a `policy-websocket` server and writes a results file
+that is the run's only record. Everything benchmark-independent -- the
+handshake, the declared camera and state conversions, action chunking, logging
+-- lives here already and is driven by `.nautilus/benchmark-spec.json`. Four
+functions marked REQUIRED are the only benchmark-specific code.
+
+The declarations sent in the handshake come from that spec file, not from this
+script, so a spec that lies about a camera's origin or a state's width fails at
+the handshake rather than as a quietly worse success rate.
+
+Example
+-------
+    # one terminal: a random policy built from the same spec
+    python tests/stub_policy_server.py --spec .nautilus/benchmark-spec.json
+
+    # another: a single-episode demo, then a real 50-episode run
+    python scripts/run_eval.py --policy-addr 127.0.0.1:8000 --episodes 1
+    python scripts/run_eval.py --policy-addr gpu-box:8000 --episodes 50 --task <id>
+
+Results
+-------
+`<log-dir>/eval/<task>--<timestamp>/results.json` holds one record per episode
+plus the totals. It is evidence: never edit it, never regenerate it by hand,
+and never report a number that is not in it. A failed run that says so is a
+usable result; an edited one is not.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+# The repo root is not on sys.path when this file is run as `python
+# scripts/run_eval.py`, and several benchmarks (LIBERO among them) have a nested
+# `<repo>/<pkg>/<pkg>` layout where the editable install only exposes the inner
+# package. Insert the root before importing anything from the benchmark.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from policy_websocket import CameraDecl, ChunkQueue, PolicyClient, StateDecl  # noqa: E402
+
+# REQUIRED 1/4 -- import the benchmark package here, then delete this comment.
+# {{BENCHMARK_IMPORTS}}
+
+NUMPY_DTYPE = {
+    "uint8": "|u1", "uint16": "<u2", "int16": "<i2", "int32": "<i4",
+    "int64": "<i8", "float32": "<f4", "float64": "<f8",
+}
+
+
+# REQUIRED 2/4 ---------------------------------------------------------------
+def make_env(task_id: str, seed: int) -> tuple[Any, str]:
+    """Build the environment for `task_id` and return it with its instruction.
+
+    Returning both from one function is deliberate. When the instruction is
+    fetched somewhere else, it reaches the policy as the empty string and every
+    language-conditioned checkpoint then scores like an unconditioned one --
+    with no error anywhere. If the benchmark has no instruction, return `""` and
+    set `language.required` to false in the spec.
+
+    Must be headless: no viewer, no `render_mode="human"`, no GUI flag.
+    """
+    raise NotImplementedError("{{MAKE_ENV}}")
+
+
+# REQUIRED 3/4 ---------------------------------------------------------------
+def extract(raw_obs: Any) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """Pull the declared buffers out of one raw observation.
+
+    Return `(images, state)` keyed by exactly the names in the spec's `images`
+    and `state` blocks. Do not resize, transpose, flip or rescale anything: the
+    spec says what these arrays are and the client library converts them to what
+    the policy demanded. Converting here as well applies the correction twice.
+    """
+    raise NotImplementedError("{{EXTRACT_OBS}}")
+
+
+# REQUIRED 4/4 ---------------------------------------------------------------
+def is_success(reward: float, terminated: bool, truncated: bool, info: Any) -> bool:
+    """Decide whether the episode just ended in success.
+
+    Use the benchmark's own predicate -- `info["success"]`, `env.is_success()`,
+    whatever it publishes. Never invent one, never loosen one, and never treat
+    "no failure yet" as success.
+    """
+    raise NotImplementedError("{{IS_SUCCESS}}")
+
+
+# --- nothing below here is benchmark-specific --------------------------------
+
+
+def load_spec(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise SystemExit(f"no spec at {path}; capture it before evaluating")
+    return json.loads(path.read_text())
+
+
+def declarations(spec: dict[str, Any]) -> tuple[dict[str, CameraDecl], dict[str, StateDecl]]:
+    """Turn the spec into the handshake declarations, verbatim."""
+    cameras = {
+        name: CameraDecl(
+            shape=tuple(image["shape"]),
+            dtype=np.dtype(NUMPY_DTYPE[image["dtype"]]),
+            layout=image["layout"],
+            color=image["color"],
+            origin=image["origin"],
+        )
+        for name, image in spec.get("images", {}).items()
+    }
+    state = {
+        name: StateDecl(
+            dim=int(entry["dim"]),
+            dtype=np.dtype(NUMPY_DTYPE[entry["dtype"]]),
+            layout=tuple(entry.get("layout") or ()) or None,
+        )
+        for name, entry in spec.get("state", {}).items()
+    }
+    return cameras, state
+
+
+def step_env(env: Any, action: np.ndarray) -> tuple[Any, float, bool, bool, Any]:
+    """Normalise gym's 4-tuple and gymnasium's 5-tuple into one shape."""
+    out = env.step(action)
+    if len(out) == 5:
+        obs, reward, terminated, truncated, info = out
+        return obs, float(reward), bool(terminated), bool(truncated), info
+    obs, reward, done, info = out
+    return obs, float(reward), bool(done), False, info
+
+
+def reset_env(env: Any, seed: int) -> Any:
+    """Seed the reset when the benchmark supports it, silently when it does not."""
+    try:
+        out = env.reset(seed=seed)
+    except TypeError:
+        out = env.reset()
+    return out[0] if isinstance(out, tuple) and len(out) == 2 else out
+
+
+class Log:
+    """Stdout mirrored to a file, flushed on every line so `tail -f` keeps up."""
+
+    def __init__(self, path: Path) -> None:
+        self.handle = path.open("w", encoding="utf-8")
+
+    def __call__(self, message: str) -> None:
+        print(message, flush=True)
+        self.handle.write(message + "\n")
+        self.handle.flush()
+
+    def close(self) -> None:
+        if not self.handle.closed:
+            self.handle.close()
+
+
+def run(args: argparse.Namespace) -> int:
+    spec = load_spec(args.spec)
+    cameras, state_decls = declarations(spec)
+    task_id = args.task or spec["captured_from"]["env_id"]
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    run_dir = args.log_dir / "eval" / f"{str(task_id).replace('/', '_')}--{stamp}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log = Log(run_dir / "eval.log")
+    log(f"args      {vars(args)}")
+    log(f"benchmark {spec['benchmark_name']} task {task_id}")
+
+    frames: list[np.ndarray] = []
+    video_key = next(
+        (n for n, i in spec.get("images", {}).items() if i.get("role") == "primary"), None
+    )
+    episodes: list[dict[str, Any]] = []
+    started = time.perf_counter()
+
+    try:
+        with PolicyClient(
+            args.policy_addr,
+            cameras=cameras,
+            state=state_decls,
+            control_hz=float(spec["control_hz"]),
+            language=bool(spec["language"]["required"]),
+            client_name=f"{spec['benchmark_name']}-nautilus/1",
+        ) as client:
+            contract = client.contract
+            if contract is None:
+                log("FAIL server did not negotiate a version-1 contract")
+                return 1
+            action_spec = contract.action_spec
+            log(f"policy    {contract.policy.id} @ {contract.policy.checkpoint}")
+            log(f"actions   {action_spec.dim}-D x {action_spec.horizon} @ {action_spec.dt}s "
+                f"space={action_spec.space} merge={action_spec.merge}")
+            for key, cam in contract.obs_spec.cameras.items():
+                log(f"camera    {key} <- {cam.source}: {cam.tag.describe()} codec={cam.codec}")
+
+            env_dim = int(spec["action"]["dim"])
+            if action_spec.dim != env_dim:
+                message = (
+                    f"policy returns {action_spec.dim}-D actions, this benchmark takes "
+                    f"{env_dim}-D ({spec['action']['space']})"
+                )
+                if not args.allow_action_dim_mismatch:
+                    log(f"FAIL {message}. Rerun with --allow-action-dim-mismatch only to "
+                        "smoke-test the wire, never to produce a score.")
+                    return 1
+                log(f"WARN {message}; --allow-action-dim-mismatch is set, so this run "
+                    "measures the transport and nothing else.")
+
+            # The queue re-requests when half the last chunk is left, which is
+            # what `recommended_execute_horizon` is advising; the client is the
+            # only party that knows which rows were actually executed.
+            queue = ChunkQueue(merge=action_spec.merge, threshold=0.5)
+
+            for episode in range(args.episodes):
+                env, language = make_env(task_id, args.seed + episode)
+                raw = reset_env(env, args.seed + episode)
+                # Discard the previous episode's un-executed chunk on both sides.
+                # Skipping this replays its tail into the new episode, silently.
+                client.reset(episode=episode, task=language or None, seed=args.seed + episode)
+                queue.clear()
+
+                success, total_reward, steps = False, 0.0, 0
+                while steps < args.max_steps:
+                    if queue.below_threshold():
+                        images, state = extract(raw)
+                        values: dict[str, Any] = {"images": images, "state": state}
+                        if language:
+                            values["language"] = language
+                        queue.push(client.get_action(values))
+                    action = queue.pop()[:env_dim]
+                    raw, reward, terminated, truncated, info = step_env(env, action)
+                    total_reward += reward
+                    steps += 1
+                    if args.save_video and video_key and isinstance(raw, dict):
+                        frame = raw.get(video_key)
+                        if frame is not None:
+                            frames.append(np.asarray(frame))
+                    if terminated or truncated:
+                        success = is_success(reward, terminated, truncated, info)
+                        break
+
+                episodes.append({
+                    "episode": episode, "task": str(task_id), "steps": steps,
+                    "return": total_reward, "success": bool(success),
+                    "seed": args.seed + episode,
+                })
+                log(f"episode {episode}: steps={steps} return={total_reward:.3f} success={success}")
+                if hasattr(env, "close"):
+                    env.close()
+
+        successes = sum(1 for e in episodes if e["success"])
+        results = {
+            "benchmark": spec["benchmark_name"],
+            "task": str(task_id),
+            "policy_addr": args.policy_addr,
+            "episodes": len(episodes),
+            "successes": successes,
+            "success_rate": successes / len(episodes) if episodes else 0.0,
+            "mean_return": float(np.mean([e["return"] for e in episodes])) if episodes else 0.0,
+            "wall_seconds": round(time.perf_counter() - started, 3),
+            "action_dim_mismatch_allowed": bool(args.allow_action_dim_mismatch),
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "per_episode": episodes,
+        }
+        (run_dir / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+        log(f"success_rate {results['success_rate']:.3f} over {results['episodes']} episode(s)")
+        log(f"results   {run_dir / 'results.json'}")
+
+        if args.save_video and frames:
+            write_video(run_dir / "episode.mp4", frames, spec, video_key, log)
+        return 0
+    finally:
+        log.close()
+
+
+def write_video(path: Path, frames: list[np.ndarray], spec: dict[str, Any],
+                key: str | None, log: Log) -> None:
+    """Best effort: a missing encoder must not fail a run that already happened."""
+    try:
+        import imageio.v2 as imageio
+    except ImportError:
+        log("WARN --save-video needs imageio[ffmpeg]; skipping the MP4")
+        return
+    origin = spec["images"][key]["origin"] if key else "upper"
+    stack = [np.flipud(f) if origin == "lower" else f for f in frames]
+    imageio.mimwrite(path, stack, fps=max(1, int(spec["control_hz"])))
+    log(f"video     {path} ({len(stack)} frames)")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--policy-addr", required=True, help="host:port of the policy server")
+    parser.add_argument("--spec", type=Path, default=REPO_ROOT / ".nautilus" / "benchmark-spec.json")
+    parser.add_argument("--task", default=None, help="Task id; defaults to the spec's captured task.")
+    parser.add_argument("--episodes", type=int, default=10)
+    parser.add_argument("--max-steps", type=int, default=500)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--log-dir", type=Path, default=REPO_ROOT / "logs")
+    parser.add_argument("--save-video", action="store_true", help="Write one MP4 of the primary camera.")
+    parser.add_argument(
+        "--allow-action-dim-mismatch", action="store_true",
+        help="Run even though the policy's action width differs from this benchmark's. "
+             "For wire smoke tests only; the resulting success rate is meaningless.",
+    )
+    return run(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -290,11 +290,27 @@ def ensure_lerobot_installed(container: str, *, timeout_s: int = 600) -> None:
     )
 
 
+# `lerobot.common.*` was flattened to `lerobot.*` in lerobot 0.5 -- which is the
+# very release the LEROBOT_MIN_PYTHON >= 3.12 gate above exists for, so pinning
+# the old path meant the probe could only succeed on a version this file already
+# refuses to run. Try both, newest first, and report every path tried when none
+# imports rather than the last exception alone.
 _LEROBOT_PROBE = r"""
 import importlib, json, sys
 repo_id = sys.argv[1]
+CANDIDATES = ("lerobot.datasets.lerobot_dataset", "lerobot.common.datasets.lerobot_dataset")
+LRD = None
+tried = []
+for module_path in CANDIDATES:
+    try:
+        LRD = getattr(importlib.import_module(module_path), "LeRobotDataset")
+        break
+    except Exception as e:
+        tried.append(f"{module_path}: {type(e).__name__}: {e}")
+if LRD is None:
+    print(json.dumps({"error": "no LeRobotDataset import path worked -- " + " | ".join(tried)}))
+    sys.exit(2)
 try:
-    LRD = importlib.import_module("lerobot.common.datasets.lerobot_dataset").LeRobotDataset
     ds = LRD(repo_id=repo_id)
     rec = ds[0]
 except Exception as e:

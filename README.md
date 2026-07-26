@@ -9,10 +9,6 @@ It is an [Agent Skills](https://agentskills.io/specification) plugin. The same `
 runs on **Claude Code**, **Codex CLI**, **OpenCode** and **OpenHands** with no build step and
 no per-host fork.
 
-> **Status:** this branch is a ground-up rewrite. The repository layout, manifests and CI
-> gates are in place; `plugins/nautilus/skills/` is being authored. Until it lands, the
-> carried-over `commands/` and `agents/` describe the previous version's behaviour.
-
 ## What it does
 
 | Skill | Use it when |
@@ -23,7 +19,6 @@ no per-host fork.
 | `serve-policy` | A policy must answer `get_action` over the `policy-websocket` protocol. |
 | `cross-eval` | A policy must be evaluated against a benchmark it was not trained on. |
 | `train-policy` | A policy must be trained or finetuned on a benchmark-native or LeRobot dataset. |
-| `karpathy-guidelines` | Any code is being written or reviewed. |
 
 Plus an MCP server holding the curated registry of verified benchmark and policy images, and
 a set of deterministic Python CLIs under `plugins/nautilus/lib/` that the skills call for

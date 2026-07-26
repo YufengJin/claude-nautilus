@@ -1,0 +1,62 @@
+# Policy server. Sibling profile to docker/docker-compose.headless.yaml:
+#
+#     docker compose -f docker/docker-compose.serve.yaml up -d --build
+#     docker compose -f docker/docker-compose.serve.yaml logs      # "Policy server on ws://"
+#     HOST=0.0.0.0 docker compose -f docker/docker-compose.serve.yaml up -d
+#     EXTRA_ARGS=--random-weights docker compose -f docker/docker-compose.serve.yaml up -d
+#
+# Copy `environment:` and `volumes:` from the base headless compose verbatim
+# rather than inventing them here. That file is the one that was tested, and the
+# two must agree on where the repository and the model cache are mounted — a
+# bind mount written relative to this file resolves against the *daemon's*
+# filesystem, which is not this container's when the agent itself runs in one.
+
+services:
+  TODO(nautilus)-serve:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    # `SERVE_IMAGE` is deliberately not `IMAGE`: the headless profile's .env sets
+    # `IMAGE`, and sharing the name would silently serve the base image.
+    image: ${SERVE_IMAGE:-TODO(nautilus)-serve:local}
+    container_name: TODO(nautilus)-serve
+    network_mode: host
+    ipc: host
+
+    environment:
+      - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      # Loopback under host networking is already reachable from the host and
+      # from any other host-networked container. Set HOST=0.0.0.0 only when the
+      # client is on a bridge network or another machine — that is an exposure
+      # decision, which is why it has to be typed out.
+      - HOST=${HOST:-127.0.0.1}
+      - PORT=${PORT:-8000}
+      - EXTRA_ARGS=${EXTRA_ARGS:-}
+      # TODO(nautilus): the rest, copied from docker-compose.headless.yaml
+
+    # TODO(nautilus): replace with the list copied verbatim from
+    # docker-compose.headless.yaml. Left empty rather than guessed: an empty
+    # mount set fails at once with "no such file: scripts/policy_server.py",
+    # while a guessed one mounts the wrong directory and looks like it worked.
+    volumes: []
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+
+    ulimits:
+      memlock: -1
+      stack: 67108864
+
+    # Shell form so the variables above expand at container start. `exec` makes
+    # python PID 1, so `docker compose stop` reaches it instead of timing out.
+    command:
+      - sh
+      - -c
+      - 'exec python scripts/policy_server.py --host "$$HOST" --port "$$PORT" $$EXTRA_ARGS'

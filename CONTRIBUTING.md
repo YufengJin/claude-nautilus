@@ -112,10 +112,16 @@ python3 -m pytest plugins/nautilus/tests -q
 ```
 
 `validate_manifests.sh` runs `claude plugin validate --strict` on both manifests and tolerates
-exactly one warning: `plugin.json` declares no `version`. That is deliberate — without it,
-Claude Code falls back to the git commit SHA, so installs track the branch. Pinning a version
-means users receive nothing until someone bumps it, which is why the previous manifest sat at
-`0.1.0` for its entire lifetime.
+nothing. Pointed at `plugins/nautilus` the CLI finds a `plugin.json` with no marketplace
+manifest beside it, so it descends into `commands/`, `agents/` and `skills/` and parses every
+frontmatter block; pointed at the repo root it validates the marketplace entry. That descent
+is the reason the two manifests are in different directories — in the single-directory layout
+the CLI stopped at the marketplace and pronounced the repo clean while two command files had
+frontmatter that did not parse.
+
+Each of the four Python gates fails when it finds nothing to check. Their argparse defaults
+resolve from `__file__` rather than the current directory, so they are correct run bare; the
+explicit roots above are belt and braces.
 
 ## Evals
 

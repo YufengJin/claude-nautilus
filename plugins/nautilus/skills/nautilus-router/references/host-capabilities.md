@@ -1,0 +1,71 @@
+# What each host gives you, and what nautilus does without it
+
+Nautilus ships as an [Agent Skills](https://agentskills.io/specification) package and runs
+unmodified on Claude Code, Codex CLI, OpenCode and OpenHands. The skills themselves are
+portable; the machinery around them is not. Nothing whose absence changes an *outcome* is
+allowed to live in that machinery — this file exists so you can tell a missing convenience
+from a missing capability.
+
+| | Claude Code | Codex CLI | OpenCode | OpenHands |
+|---|---|---|---|---|
+| Reads `SKILL.md` | yes | yes | yes | yes |
+| Subagents | yes | yes, opt-in | yes | yes |
+| MCP client | yes | yes | yes | yes, per-skill |
+| Hooks | yes | no | yes | no |
+| Slash commands | yes | converted to skills | yes | via `inputs:` |
+| Per-tool allowlist honoured | yes | via config | no | no |
+
+## Delegation
+
+Every host can run subagents, so "one stage, one subagent" is available everywhere. Two
+wrinkles:
+
+- **Codex requires an explicit request.** Its base prompt injects a guard telling the model
+  not to spawn subagents *unless a skill, `AGENTS.md`, or the user asks for it*. A nautilus
+  skill saying "delegate this stage" is exactly that request; without it, Codex silently runs
+  everything in one thread.
+- **Nesting is fine.** Claude Code allows subagents to spawn subagents to depth 3 by default,
+  and Codex's own prompt says sub-agents may spawn their own. If a stage naturally splits,
+  split it. The previous version of this plugin forbade nesting in seven files and measured
+  zero delegations across every archived run as a result.
+
+Pass **paths** to a subagent, never findings. A subagent that receives `repo_path` and reads
+the repo is reproducible; one that receives a summary of the repo inherits whatever the
+summary got wrong.
+
+## Hooks
+
+Claude Code and OpenCode only. `plugins/nautilus/hooks/` truncates noisy output, refuses
+obviously destructive shell commands and appends an audit line. On Codex and OpenHands none
+of that runs. That is why the safety rules are written into the skills as instructions rather
+than left to `pretool_safety_check.sh`, and why the previous SessionStart registry hook was
+replaced by prose in `nautilus-router` — two of four hosts never saw it.
+
+If a hook degrades (a missing interpreter, an unreadable file), it must say so out loud. A
+hook that silently returns success is worse than no hook, because the run looks guarded.
+
+## MCP
+
+All four hosts are MCP clients, but they are configured differently, and OpenHands is the
+awkward one: for a skill in AgentSkills format it takes MCP servers **only** from a
+`.mcp.json` sibling to that skill's `SKILL.md`. The plugin's server is declared once at
+`plugins/nautilus/.mcp.json`, which Claude Code, Codex and OpenCode pick up and OpenHands does
+not.
+
+Practical consequence: on OpenHands the registry tools may be absent. Say so once and carry
+on — no nautilus skill requires the registry to complete its work. See
+`references/registry-tools.md` for what you lose.
+
+## Tool allowlists are not a sandbox
+
+`allowed-tools` in skill frontmatter is advisory at best; OpenCode does not implement it at
+all. Do not rely on it to prevent anything. Where a real restriction is needed it belongs in
+the host's own permission configuration, and where a rule must hold regardless of host it
+belongs in the skill body as an instruction — which is where nautilus keeps the
+anti-fabrication, transport-library and container-ownership rules.
+
+## Vocabulary
+
+Skills describe **actions**, not tool names: "open the file", not "use the Read tool". Codex's
+models have no `Read`/`Bash` vocabulary and OpenCode's tool names are lowercase. If you find
+yourself writing a host's tool name into a skill, write what the tool *does* instead.

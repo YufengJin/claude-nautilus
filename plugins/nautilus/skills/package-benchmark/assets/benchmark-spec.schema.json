@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/YufengJin/claude-nautilus/schemas/benchmark-spec-2.json",
+  "title": "Benchmark observation/action spec, version 2",
+  "description": "What a benchmark actually produces and consumes. Every field is required and none has a default: a spec that annotates only the surprising case leaves the reader to guess the ordinary one, and the guess is silent when it is wrong. Vocabularies here are the single source of truth -- validate_spec.py reads its enums and required lists out of this file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "benchmark_name",
+    "schema_version",
+    "captured_at",
+    "captured_from",
+    "control_hz",
+    "images",
+    "state",
+    "action",
+    "language",
+    "step_signature"
+  ],
+  "properties": {
+    "benchmark_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "description": "Lowercase family name, e.g. libero, robocasa, maniskill."
+    },
+    "schema_version": {"const": 2},
+    "captured_at": {"type": "string", "description": "ISO-8601 timestamp of the capture."},
+    "captured_from": {"$ref": "#/definitions/captured_from"},
+    "control_hz": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "Environment control rate. Sent in the handshake as control_hz; a policy uses it to reconcile its own dt with the benchmark's."
+    },
+    "images": {
+      "type": "object",
+      "description": "Camera key as the environment emits it -> what that frame really is.",
+      "additionalProperties": {"$ref": "#/definitions/image"}
+    },
+    "state": {
+      "type": "object",
+      "description": "State key as the environment emits it -> its width and ordered contents.",
+      "additionalProperties": {"$ref": "#/definitions/state"}
+    },
+    "action": {"$ref": "#/definitions/action"},
+    "language": {"$ref": "#/definitions/language"},
+    "step_signature": {
+      "type": "string",
+      "description": "Return shape of env.step, e.g. '4-tuple obs, reward, done, info' or '5-tuple obs, reward, terminated, truncated, info'."
+    },
+    "dropped_keys": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Observation keys deliberately excluded because they are task-specific rather than part of the robot interface (per-object poses, aggregated object-state). Audit trail only."
+    },
+    "provenance": {"$ref": "#/definitions/provenance"},
+    "notes": {"type": "string"}
+  },
+  "definitions": {
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "recorded_at", "cross_task_verified"],
+      "description": "How the values below came to be, so a reader can tell a measurement from a well-founded guess. Optional for a spec a skill just captured -- that one was measured by definition. Required for any spec shipped in the registry, where the reader was not present at capture and has no other way to ask.",
+      "properties": {
+        "method": {
+          "enum": ["captured", "migrated", "declared"],
+          "description": "captured = every value read off a live environment in this recording session. migrated = carried over from an earlier capture of the same environment, with the fields the older format did not record filled by the rules in `derived`. declared = read from the upstream source rather than from a running environment."
+        },
+        "recorded_at": {"type": "string", "description": "ISO-8601 date or timestamp of this recording."},
+        "recorded_in": {
+          "type": "string",
+          "description": "Where it ran: an image tag, a container name, or a host description. Absent means it did not run anywhere."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "description": "Package versions the capture observed, e.g. {\"robosuite\": \"1.4.0\"}. Two captures of the same benchmark under different versions may honestly disagree."
+        },
+        "cross_task_verified": {
+          "type": "boolean",
+          "description": "Whether `captured_from.verify_env_id` was actually built and stepped in this session. False means the verify task is named so someone can run it, not that anyone has."
+        },
+        "derived": {
+          "type": "array",
+          "description": "One entry per required field whose value was not read off the environment. An empty list is the claim that nothing was inferred.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "rule"],
+            "properties": {
+              "field": {"type": "string", "description": "Dotted path, e.g. images.agentview_image.color."},
+              "rule": {"type": "string", "description": "The stated reason the value is what it is, specific enough to be checked or refuted."}
+            }
+          }
+        }
+      }
+    },
+    "captured_from": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo_path", "env_id", "make_expr", "verify_env_id", "verify_make_expr", "category"],
+      "description": "Both task expressions are recorded so the cross-task check is reproducible by someone who was not there. A spec captured from one scene is a description of that scene.",
+      "properties": {
+        "repo_path": {"type": "string"},
+        "env_id": {"type": "string"},
+        "make_expr": {"type": "string", "description": "One-line expression building the env for env_id."},
+        "verify_env_id": {"type": "string", "description": "A DIFFERENT task, used to confirm the spec describes the benchmark."},
+        "verify_make_expr": {"type": "string"},
+        "category": {"enum": ["IL", "RL"]},
+        "container": {"type": "string", "description": "Container the introspection ran in."}
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "layout", "dtype", "range", "color", "origin", "role"],
+      "properties": {
+        "shape": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"type": "integer", "minimum": 1},
+          "description": "Frame shape in `layout` order. Rank 3 always: a (H, W) grayscale frame is (H, W, 1)."
+        },
+        "layout": {
+          "enum": ["HWC", "CHW"],
+          "description": "Axis order of `shape`. Never inferred from shape -- (3, 224, 224) and (224, 224, 3) are both valid images."
+        },
+        "dtype": {"enum": ["uint8", "uint16", "int16", "float32", "float64"]},
+        "range": {
+          "enum": ["uint8", "unit", "signed_unit", "depth_mm", "depth_m"],
+          "description": "Numeric range of a pixel: uint8 = 0..255, unit = 0..1, signed_unit = -1..1, depth_mm/depth_m = metric depth."
+        },
+        "color": {
+          "enum": ["rgb", "bgr", "gray", "depth16"],
+          "description": "Channel semantics. Three channels are not necessarily RGB."
+        },
+        "origin": {
+          "enum": ["upper", "lower"],
+          "description": "Which end of the array is the top of the scene. `lower` = row 0 is the bottom, which is what robosuite, LIBERO, RoboCasa and everything else rendering through OpenGL produce. Declaring this honestly is what lets a policy contract demand the flip."
+        },
+        "role": {
+          "enum": ["primary", "wrist", "secondary", "depth", "segmentation"],
+          "description": "How a policy should think of this view. At most one `primary`."
+        },
+        "notes": {"type": "string"}
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dim", "dtype", "layout"],
+      "properties": {
+        "dim": {"type": "integer", "minimum": 1},
+        "dtype": {"enum": ["float32", "float64", "int32", "int64", "uint8"]},
+        "layout": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*:[1-9][0-9]*$"},
+          "description": "Ordered `name:width` slots whose widths sum to `dim`. This is what lets a policy bind to an unfamiliar benchmark without a hand-written adapter, and it is the only place the xyzw-vs-wxyz quaternion question gets an answer."
+        },
+        "notes": {"type": "string"}
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["space", "dim", "dtype", "layout", "units", "low", "high", "gripper"],
+      "properties": {
+        "space": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable identifier for the control space, e.g. osc_pose_delta, joint_position_abs, joint_velocity, eef_delta_rpy. Free-form, but the same benchmark must always report the same string."
+        },
+        "dim": {"type": "integer", "minimum": 1},
+        "dtype": {"enum": ["float32", "float64"]},
+        "layout": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*:[1-9][0-9]*$"},
+          "description": "Ordered `name:width` slots whose widths sum to `dim`."
+        },
+        "units": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"enum": ["m", "m/s", "rad", "rad/s", "quat_xyzw", "quat_wxyz", "normalized", "binary", "N", "Nm", "unitless"]},
+          "description": "One entry per `layout` slot, same order. `normalized` means the benchmark rescales it internally; say so rather than leaving a reader to assume metres."
+        },
+        "low": {"$ref": "#/definitions/bound"},
+        "high": {"$ref": "#/definitions/bound"},
+        "gripper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "open", "close", "binary"],
+          "description": "Explicit null on every field when the action has no gripper dimension -- an absent block and an unanswered question look identical.",
+          "properties": {
+            "index": {"type": ["integer", "null"], "minimum": 0},
+            "open": {"type": ["number", "null"]},
+            "close": {"type": ["number", "null"]},
+            "binary": {"type": ["boolean", "null"], "description": "Whether intermediate values are meaningless."}
+          }
+        },
+        "notes": {"type": "string"}
+      }
+    },
+    "bound": {
+      "description": "Per-dimension bound, length `dim`, or the literal string \"unbounded\". JSON has no infinity, and an omitted bound reads as an oversight rather than a decision.",
+      "anyOf": [
+        {"type": "array", "items": {"type": "number"}},
+        {"const": "unbounded"}
+      ]
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "source"],
+      "description": "Where the task instruction comes from. A language-conditioned policy prompted with the empty string still returns finite actions and a plausible-looking failure, so this is required even when the answer is that there is none.",
+      "properties": {
+        "required": {"type": "boolean", "description": "Whether the benchmark's tasks are only defined by their instruction."},
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Expression yielding the instruction for the current task, e.g. `task.language`, `env.get_language_instruction()`, or the literal `<NONE>`."
+        }
+      }
+    }
+  }
+}

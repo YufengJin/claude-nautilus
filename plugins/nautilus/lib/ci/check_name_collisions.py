@@ -17,7 +17,14 @@ Component names are collected from `skills/*/SKILL.md` (frontmatter `name`),
 Commands and agents live in different namespaces on Claude Code, so a command
 and an agent may share a name; two agents may not.
 
-Exit status: 0 if all names are unique and well-formed, 1 otherwise.
+Collecting zero components is a failure, not a pass. The default plugin root was
+once the relative path `.`, so running this from the repo root found no
+`skills/`, `commands/` or `agents/` at all, printed "0 components checked" and
+exited 0. The default is now derived from this file's own location and an empty
+collection exits 1.
+
+Exit status: 0 if components were found and all names are unique and
+well-formed, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -33,6 +40,9 @@ import yaml
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MAX_NAME_LEN = 64
+
+# lib/ci/check_name_collisions.py -> lib/ci -> lib -> the plugin root.
+DEFAULT_PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 
 def frontmatter(path: Path) -> dict:
@@ -92,7 +102,7 @@ def collect(plugin_root: Path) -> tuple[dict[str, list[tuple[str, Path]]], list[
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("plugin_root", nargs="?", default=Path("."), type=Path)
+    ap.add_argument("plugin_root", nargs="?", default=DEFAULT_PLUGIN_ROOT, type=Path)
     ap.add_argument(
         "--fail-on-duplicates",
         action="store_true",
@@ -105,7 +115,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
-    buckets, problems = collect(args.plugin_root)
+    plugin_root = Path(args.plugin_root)
+    buckets, problems = collect(plugin_root)
+
+    if not any(buckets.values()):
+        print(
+            f"name collisions: FAIL no skills, commands or agents found under {plugin_root}",
+            file=sys.stderr,
+        )
+        print(
+            "      A gate that checks nothing must not report success. Pass the "
+            "plugin root (the directory containing skills/, commands/ and agents/).",
+            file=sys.stderr,
+        )
+        return 1
 
     duplicates: list[str] = []
     total = 0

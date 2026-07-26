@@ -12,9 +12,7 @@ See `ARCHITECTURE.md` for why the layout is shaped that way.
 
 ## Skill map
 
-> Status: `plugins/nautilus/skills/` is empty at this commit. The tree has just been
-> restructured; the skills below are the agreed inventory and are being authored. Delete this
-> note when they land.
+Six skills, all authored and all discovered by Claude Code, Codex, OpenCode and OpenHands.
 
 | Skill | Use it when |
 |---|---|
@@ -24,7 +22,10 @@ See `ARCHITECTURE.md` for why the layout is shaped that way.
 | `serve-policy` | A policy must answer `get_action` over the `policy-websocket` protocol. |
 | `cross-eval` | A policy must be evaluated against a benchmark it was not trained on. |
 | `train-policy` | A policy must be trained or finetuned on a benchmark-native or LeRobot dataset. |
-| `karpathy-guidelines` | Any code is being written or reviewed. |
+
+The router resolves an unnamed target — "this policy", "my dataset", "the repo" — from what
+is on disk, then opens the skill in the same turn. It is not a place to stop and ask.
+`evals/routing/` is the table that holds it to that.
 
 The registry of verified benchmark and policy images is an MCP server
 (`plugins/nautilus/mcp/nautilus/`), not a skill. Query it through its tools; never read its

@@ -15,7 +15,14 @@ The remedy is never a smaller font. Move whole sections into
 it. Gotchas stay inline: an agent cannot recognise the trigger for a gotcha it
 has not read.
 
-Exit status: 0 if every skill fits, 1 otherwise.
+Finding nothing to check is a failure, not a pass. This script used to default
+its root to the relative path `skills`, which stopped resolving the day the
+components moved under `plugins/nautilus/`; run from the repo root it printed
+"no SKILL.md found (nothing to check)" and exited 0. A gate that reports success
+because it looked in the wrong place is worse than no gate. The default is now
+derived from this file's own location, and an empty result set exits 1.
+
+Exit status: 0 if at least one skill was found and every one fits, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -26,6 +33,10 @@ from pathlib import Path
 
 DEFAULT_MAX_BYTES = 8192
 DEFAULT_MAX_LINES = 500
+
+# lib/ci/check_skill_size.py -> lib/ci -> lib -> the plugin root.
+PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_ROOTS = [PLUGIN_ROOT / "skills"]
 
 
 def find_skills(roots: list[Path]) -> list[Path]:
@@ -40,15 +51,27 @@ def find_skills(roots: list[Path]) -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("roots", nargs="*", default=["skills"], type=Path)
+    # `type=Path` is NOT applied to an argparse default -- the default object is
+    # handed back verbatim -- so the default must already be a list of Path.
+    ap.add_argument("roots", nargs="*", default=DEFAULT_ROOTS, type=Path)
     ap.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
     ap.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
     args = ap.parse_args(argv)
 
-    skills = find_skills([Path(r) for r in (args.roots or ["skills"])])
+    roots = [Path(r) for r in args.roots] or DEFAULT_ROOTS
+    skills = find_skills(roots)
     if not skills:
-        print("skill size: no SKILL.md found (nothing to check)")
-        return 0
+        print(
+            "skill size: FAIL no SKILL.md found under "
+            + ", ".join(str(r) for r in roots),
+            file=sys.stderr,
+        )
+        print(
+            "      A gate that checks nothing must not report success. Either the "
+            "roots are wrong or the skills are missing.",
+            file=sys.stderr,
+        )
+        return 1
 
     failures = 0
     for path in skills:

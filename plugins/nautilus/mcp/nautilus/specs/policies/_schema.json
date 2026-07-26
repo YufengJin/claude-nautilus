@@ -1,15 +1,15 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://anthropic.com/claude-skills/policy-generator/registry/_schema.json",
-  "title": "Model / policy deployment spec",
+  "$id": "https://github.com/YufengJin/claude-nautilus/schemas/policy-spec.json",
+  "title": "Policy deployment spec",
+  "description": "Shape of a repo-local <repo>/.nautilus/policy-spec.json: what a policy checkpoint consumes and produces, and how to train it. This is NOT registry data -- there is no policy registry. It lives beside the benchmark specs because train-policy resolves it from this path and moving it would break that.",
   "type": "object",
   "required": [
     "model_name",
     "schema_version",
     "inference_entry",
     "expected_obs",
-    "action_output",
-    "compatible_benchmarks"
+    "action_output"
   ],
   "additionalProperties": false,
   "properties": {
@@ -67,9 +67,14 @@
           },
           "required": {"type": "boolean"},
           "kind": {
+            "description": "Same vocabulary as training.batch_schema.kind below. The two lists were once different lengths, which made two of the specs shipped with this plugin invalid against their own schema for using proprio_pos here.",
             "enum": [
               "image_primary", "image_wrist", "image_other",
-              "proprio_state", "task_text", "scalar", "<UNKNOWN>"
+              "depth", "pointcloud", "segmentation",
+              "proprio_state", "proprio_pos", "proprio_quat", "proprio_axisangle",
+              "proprio_joint", "proprio_velocity", "proprio_gripper", "proprio_other",
+              "scalar", "language", "task_text", "task_id",
+              "action", "<UNKNOWN>"
             ]
           },
           "notes": {"type": "string"}
@@ -116,9 +121,10 @@
     },
     "compatible_benchmarks": {
       "type": "array",
+      "description": "Optional, and rarely worth filling in. Under the policy-websocket handshake a server states its contract and the benchmark states its observations, and the negotiated result decides compatibility per connection -- so a hand-maintained list here is a prediction, not a fact. It was required until the handshake existed, which is why the naive serving flow could not produce a valid spec.",
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9_]*$"
+        "pattern": "^[a-z][a-z0-9_-]*$"
       },
       "minItems": 1
     },

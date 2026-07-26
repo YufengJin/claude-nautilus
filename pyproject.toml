@@ -1,0 +1,30 @@
+# The plugin ships no importable Python package — `plugins/nautilus/lib/` is a
+# set of standalone CLIs a skill shells out to.  This file exists so that the
+# test suite and the CI gates are runnable from a fresh clone with one command:
+#
+#     uv run pytest
+#
+# Without it the dependency list lived only inside .github/workflows/validate.yml,
+# which meant CI could pass while nobody could reproduce it locally.
+
+[project]
+name = "nautilus-plugin"
+version = "2.0.0"
+description = "Agent skills for dockerizing robot-learning repos, packaging benchmarks, and serving policies."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+# Kept in lock-step with .github/workflows/validate.yml.  jsonschema validates
+# the registry specs, h5py backs the dataset-spec capture tests, numpy is used
+# by the observation/action mapping tests.
+dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8"]
+
+[tool.pytest.ini_options]
+testpaths = ["plugins/nautilus/tests", "tests"]
+# The routing table under evals/ drives real models and costs money; it is run
+# deliberately via evals/routing/run.sh, never as part of `pytest`.
+norecursedirs = ["evals", ".git", "*.egg-info"]

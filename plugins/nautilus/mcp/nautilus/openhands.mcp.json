@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "nautilus": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--no-project",
+        "${SKILL_ROOT}/../../mcp/nautilus/server.py"
+      ]
+    }
+  }
+}

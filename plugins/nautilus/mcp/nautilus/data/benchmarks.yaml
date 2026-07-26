@@ -1,6 +1,34 @@
-schema_version: 1
+# The nautilus benchmark registry.
+#
+# Maintainer-curated and read-only at runtime: the MCP server never writes here,
+# so "what the registry says" is one answer for everybody rather than a
+# per-session one. Adding an entry means editing this file and going through
+# review -- see ../../README.md.
+#
+# Every scalar date is quoted. Unquoted `2026-05-03` is a `datetime.date` to
+# PyYAML, which a plain `json.dumps` of the entry then refuses to serialise.
+#
+# Per-entry contract, checked by lib/ci/validate_registry.py:
+#   status: verified    the image exists and the digest below was read from it;
+#                       image, image_id, image_digest, size and verified_at are
+#                       all required and non-empty.
+#   status: unverified  no image yet. The source pin and, where present, the
+#                       spec are still usable -- that is most of what packaging
+#                       one needs.
+#   spec: <name>        specs/benchmarks/<name>.json exists and validates.
+#   spec: null          the entry deliberately ships no observation/action spec,
+#                       and spec_absent_reason says why. An entry may not be
+#                       silent about this: a bare "not found" with no reason is
+#                       what made the old registry unusable.
+#
+# Entries are alphabetical so a new one lands in a predictable place.
+
+schema_version: 2
+
 benchmarks:
 - name: act
+  status: verified
+  category: il
   image: yufengjin/act:latest
   image_id: 4f94bcba4962
   image_digest: sha256:b197965c214aa44b141e3f431d6e599bdf9dce975c418ef7a8061652f0aa96cf
@@ -9,11 +37,17 @@ benchmarks:
   branch: main
   commit: b4565f9
   user_id: YufengJin
-  category: il
-  status: verified
-  verified_at: 2026-05-03
-  notes: ''
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: act
+  notes: >-
+    ACT's bundled bimanual ALOHA simulation, not the ACT policy. Shares its
+    MuJoCo model with gym-aloha; the two specs agree, which is what let this one
+    be migrated when three others could not.
+
 - name: dexteroushands
+  status: verified
+  category: rl
   image: yufengjin/dexteroushands:latest
   image_id: 457df47eceee
   image_digest: sha256:fa5d21208977eff45566a5a03bdbd5e61970c84791851cec7db6f325170e2c38
@@ -22,63 +56,37 @@ benchmarks:
   branch: main
   commit: 588f252
   user_id: YufengJin
-  category: rl
-  status: verified
-  verified_at: 2026-05-03
-  notes: IsaacGym (Python 3.8, sibling mount)
-- name: loco-mujoco
-  image: yufengjin/loco-mujoco:latest
-  image_id: 4bc361239ead
-  image_digest: sha256:6e745d7e3eee69995b73d3d97a0bd0171e078e95eeb7b439547068084b3d2d5b
-  size: 14.1GB
-  github: https://github.com/YufengJin/loco-mujoco
-  branch: master
-  commit: b5face8
-  user_id: YufengJin
-  category: rl
-  status: verified
-  verified_at: 2026-05-03
-  notes: ''
-- name: maniskill
-  image: yufengjin/maniskill:latest
-  image_id: 0ac6aa90394c
-  image_digest: sha256:7a9d80958f7a16e56758dbf29ec7d185cf75ea13063740be7c8fa3f50ba5e547
-  size: 13.6GB
-  github: https://github.com/YufengJin/ManiSkill
-  branch: main
-  commit: c121da60
-  user_id: YufengJin
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: null
+  spec_absent_reason: >-
+    Reinforcement-learning training environment on IsaacGym. It exposes a
+    GPU-vectorised training loop, not the single-environment observation/action
+    interface a policy server binds to over the wire, so an observation/action
+    spec has nothing to describe. The entry stands for the image and the source
+    pin: train in it, do not try to cross-evaluate against it.
+  notes: IsaacGym, Python 3.8, sibling mount for the IsaacGym distribution.
+
+- name: gym-aloha
+  status: unverified
   category: il
-  status: verified
-  verified_at: 2026-05-03
-  notes: ''
-- name: robocasa
-  image: yufengjin/robocasa:latest
-  image_id: cc577b5938ea
-  image_digest: sha256:ab51d3728e1b2c0a7969bcf7502ff90dabe19101100185fff53e134136967a26
-  size: 18.6GB
-  github: https://github.com/YufengJin/robocasa
+  github: https://github.com/ventusff/gym-aloha
   branch: main
-  commit: d41f2138
-  user_id: YufengJin
-  category: il
-  status: verified
-  verified_at: 2026-05-03
-  notes: ''
-- name: robotwin
-  image: yufengjin/robotwin:latest
-  image_id: 0aa50ec82ad4
-  image_digest: sha256:b14661a15374ebcfdd3e72b92f67bbef764b71366e7c137b3d2594b25290f8b9
-  size: 18.5GB
-  github: https://github.com/YufengJin/RoboTwin
-  branch: main
-  commit: 135d197
-  user_id: YufengJin
-  category: mixed
-  status: verified
-  verified_at: 2026-05-03
-  notes: ''
+  commit: 34fd2a0
+  user_id: ventusff
+  submitted_at: '2026-07-26'
+  spec: gym-aloha
+  notes: >-
+    No published image yet -- packaging it is the remaining work, and until then
+    list_benchmarks() will not show this entry unless you pass status=null. The
+    spec is nonetheless real: captured 2026-07-26 from this exact tree, whose
+    gym_aloha package is byte-identical to the released gym-aloha 0.1.3. This
+    mirror is the tree the workspace pins; upstream is
+    https://github.com/huggingface/gym-aloha, and either URL finds this entry.
+
 - name: libero
+  status: verified
+  category: il
   image: yufengjin/libero:latest
   image_id: 005a8ee480d5
   image_digest: sha256:28a5b57f2f57f6acd62acd1e40dbe4b907e31fc166db8df87151dad6859f5530
@@ -87,8 +95,99 @@ benchmarks:
   branch: master
   commit: 49ffb15
   user_id: YufengJin
-  category: il
+  submitted_at: '2026-05-04'
+  verified_at: '2026-05-04'
+  spec: libero
+  notes: >-
+    Spec re-captured 2026-07-26 inside this image and cross-checked against a
+    second suite. Importing libero.libero prompts on stdin the first time unless
+    ~/.libero/config.yaml already exists, which hangs a headless run.
+
+- name: loco-mujoco
   status: verified
-  submitted_at: 2026-05-04
-  verified_at: 2026-05-04
+  category: rl
+  image: yufengjin/loco-mujoco:latest
+  image_id: 4bc361239ead
+  image_digest: sha256:6e745d7e3eee69995b73d3d97a0bd0171e078e95eeb7b439547068084b3d2d5b
+  size: 14.1GB
+  github: https://github.com/YufengJin/loco-mujoco
+  branch: master
+  commit: b5face8
+  user_id: YufengJin
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: null
+  spec_absent_reason: >-
+    Locomotion imitation/RL environment. Like dexteroushands it is built to be
+    trained in rather than served to, and it was never introspected, so there is
+    no observation/action spec to publish. The entry stands for the image and
+    the source pin.
+  notes: ''
+
+- name: maniskill
+  status: verified
+  category: il
+  image: yufengjin/maniskill:latest
+  image_id: 0ac6aa90394c
+  image_digest: sha256:7a9d80958f7a16e56758dbf29ec7d185cf75ea13063740be7c8fa3f50ba5e547
+  size: 13.6GB
+  github: https://github.com/YufengJin/ManiSkill
+  branch: main
+  commit: c121da60
+  user_id: YufengJin
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: null
+  spec_absent_reason: >-
+    The 2026-04-26 capture failed and was published anyway: it recorded both
+    sensors as `dtype: Tensor, shape: []` and captured no state keys at all, so
+    the camera resolution, layout, colour order and image origin are simply
+    unknown. Nothing can be carried forward from it without guessing. The
+    capture is kept verbatim at specs/benchmarks/unmigrated/maniskill.v1.json;
+    re-introspect inside this image to publish a real one.
+  notes: ''
+
+- name: robocasa
+  status: verified
+  category: il
+  image: yufengjin/robocasa:latest
+  image_id: cc577b5938ea
+  image_digest: sha256:ab51d3728e1b2c0a7969bcf7502ff90dabe19101100185fff53e134136967a26
+  size: 18.6GB
+  github: https://github.com/YufengJin/robocasa
+  branch: main
+  commit: d41f2138
+  user_id: YufengJin
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: null
+  spec_absent_reason: >-
+    The 2026-04-26 capture is real but predates the fields that make a spec
+    bindable: no control rate, no image origin or colour order, no ordering for
+    the 68-wide robot0_proprio-state, and no second task to check the spec
+    against. Filling those in from the robosuite family resemblance would be a
+    guess wearing a measurement's clothes. Kept at
+    specs/benchmarks/unmigrated/robocasa.v1.json; re-introspect to publish.
+  notes: ''
+
+- name: robotwin
+  status: verified
+  category: mixed
+  image: yufengjin/robotwin:latest
+  image_id: 0aa50ec82ad4
+  image_digest: sha256:b14661a15374ebcfdd3e72b92f67bbef764b71366e7c137b3d2594b25290f8b9
+  size: 18.5GB
+  github: https://github.com/YufengJin/RoboTwin
+  branch: main
+  commit: 135d197
+  user_id: YufengJin
+  submitted_at: '2026-05-03'
+  verified_at: '2026-05-03'
+  spec: null
+  spec_absent_reason: >-
+    The 2026-04-26 capture says in its own notes that no cross-task check was
+    performed and that the environment has no env.step -- actions go through
+    TASK_ENV.take_action after a YAML-driven setup_demo. It also records no
+    control rate and no image origin or colour order. Kept at
+    specs/benchmarks/unmigrated/robotwin.v1.json; re-introspect to publish.
   notes: ''

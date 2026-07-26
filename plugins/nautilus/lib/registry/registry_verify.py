@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
-"""
-Promote a registry entry from status=unverified to status=verified, and fill
-image_id + size from `docker image inspect`.
+"""Promote a registry entry from unverified to verified.
 
-Used by the /benchmark verify <name> and /policy verify <name> skill flows.
-Pure line-replacement within the targeted entry's range — no YAML round-trip,
-so the rest of the file is untouched byte-for-byte.
+Fills image_id and size from `docker image inspect`, so the numbers in the
+registry are read off the image rather than typed. Line replacement inside the
+one entry's range, never a YAML round-trip, so the rest of the file is untouched
+byte for byte.
 
-Usage:
-    python3 registry_verify.py --kind {benchmark|policy} --name <name>
+    registry_verify.py --name <name>
         [--no-docker --image-id <id> --size <human-size>]
-        [--verified-at <YYYY-MM-DD>]
-        [--dry-run]
+        [--repo-path <dir>] [--verified-at YYYY-MM-DD] [--dry-run]
 
 Exit codes: 0 ok, 1 bad args, 2 entry not found / docker failure.
 """
@@ -28,7 +25,7 @@ from pathlib import Path
 
 PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[2])
 DATA_DIR = PLUGIN_ROOT / "mcp" / "nautilus" / "data"
-_PLURAL = {"benchmark": "benchmarks", "policy": "policies"}
+BENCH_YAML = DATA_DIR / "benchmarks.yaml"
 
 
 def _humanize_bytes(n: int) -> str:
@@ -119,8 +116,8 @@ def _read_status(lines: list[str], start: int, end: int) -> str | None:
 
 def _set_or_insert_field(lines: list[str], start: int, end: int,
                          key: str, value: str, before_key: str = "notes") -> tuple[bool, int]:
-    """P1-11 helper: set `<key>: <value>` in the entry, or insert before `before_key`
-    if the field doesn't exist yet. Returns (replaced_or_inserted, new_end).
+    """Set `<key>: <value>` in the entry, inserting it before `before_key` when the
+    field is absent. Returns (True, new_end); new_end grows by one on an insert.
 
     Existing lines list is mutated in place; new_end is end + 1 if a line was
     inserted, else unchanged.
@@ -141,7 +138,7 @@ def _set_or_insert_field(lines: list[str], start: int, end: int,
 
 
 def _capture_git_state(repo_path: Path) -> tuple[str | None, str | None]:
-    """P1-11 helper: return (commit_short, branch) from a local git repo, or
+    """Return (commit_short, branch) from a local git repo, or
     (None, None) if the path isn't a git repo / git is missing. Silent (no warn)
     on the no-op case so the script remains usable without --repo-path.
     """
@@ -166,7 +163,6 @@ def _capture_git_state(repo_path: Path) -> tuple[str | None, str | None]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--kind", required=True, choices=["benchmark", "policy"])
     p.add_argument("--name", required=True)
     p.add_argument("--image-id", dest="image_id",
                    help="Override image_id (12-char). Required with --no-docker.")
@@ -175,9 +171,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="Skip `docker image inspect`; use --image-id/--size as-is.")
     p.add_argument("--repo-path", dest="repo_path", default=None,
                    help="If given, capture `git rev-parse HEAD` + branch from "
-                        "this path and write to commit/branch yaml fields. "
-                        "P1-11 fix: pins verified state to a known commit. "
-                        "Silent no-op if path is not a git repo.")
+                        "this path and write them to the entry, pinning the "
+                        "verified image to the tree it was built from. Silent "
+                        "no-op when the path is not a git repo.")
     p.add_argument("--verified-at", dest="verified_at",
                    default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true")
@@ -186,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_docker and not (args.image_id and args.size):
         p.error("--no-docker requires both --image-id and --size")
 
-    yaml_path = DATA_DIR / (_PLURAL[args.kind] + ".yaml")
+    yaml_path = BENCH_YAML
     if not yaml_path.exists():
         print(f"[error] registry file not found: {yaml_path}", file=sys.stderr)
         return 1
@@ -195,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     rng = _find_entry_range(text, args.name)
     if rng is None:
         print(f"[error] no entry named '{args.name}' in {yaml_path.name}.\n"
-              f"        try /{args.kind} list all to see candidates.", file=sys.stderr)
+              "        run `mcp/nautilus/registry.py list --status any` to see candidates.",
+              file=sys.stderr)
         return 2
     start, end = rng
 
@@ -231,25 +228,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.size:
             size = args.size
 
-    # In-place line replacements for the four mutable fields.
-    changed_status = _replace_in_range(lines, start, end, "status", "verified")
-    changed_image_id = _replace_in_range(lines, start, end, "image_id", image_id)
-    changed_size = _replace_in_range(lines, start, end, "size", size)
-    changed_verified_at = _replace_in_range(lines, start, end, "verified_at",
-                                            args.verified_at)
-
-    if not (changed_status and changed_image_id and changed_size and changed_verified_at):
-        missing = [k for k, v in [
-            ("status", changed_status), ("image_id", changed_image_id),
-            ("size", changed_size), ("verified_at", changed_verified_at),
-        ] if not v]
-        print(f"[error] entry '{args.name}' is missing required field(s): "
-              f"{', '.join(missing)}. registry schema may have drifted.",
-              file=sys.stderr)
+    # A freshly submitted entry carries no image_id, size or verified_at at all,
+    # so these are set-or-insert rather than replace. verified_at is written
+    # quoted: unquoted, PyYAML resolves it to a datetime.date and a plain
+    # json.dumps of the entry raises.
+    if not _replace_in_range(lines, start, end, "status", "verified"):
+        print(f"[error] entry '{args.name}' has no `status:` field.", file=sys.stderr)
         return 2
+    _, end = _set_or_insert_field(lines, start, end, "image_id", image_id)
+    _, end = _set_or_insert_field(lines, start, end, "size", size)
+    _, end = _set_or_insert_field(lines, start, end, "verified_at", f"'{args.verified_at}'")
 
-    # P1-11: capture git commit/branch when --repo-path given. Silent if path
-    # isn't a git repo. Insert fields before `notes:` if absent.
+    # Re-pin the source when --repo-path is given. Silent when the path is not
+    # a git repo -- the registry entry stays as submitted rather than half-set.
     if args.repo_path:
         commit, branch = _capture_git_state(Path(args.repo_path))
         if commit:
@@ -270,14 +261,10 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"[ok] {args.name} -> status=verified, image_id={image_id}, size={size}, "
           f"verified_at={args.verified_at}")
-    print("\n[next steps] stage and commit:")
-    print(f"  git add mcp/nautilus/data/{_PLURAL[args.kind]}.yaml")
-    print(f"  git commit -m 'verify({args.kind}): {args.name}'")
-    if args.kind == "policy":
-        print("\n[checklist] confirm the policy repo's README documents:")
-        print("  - HuggingFace URL or other public weight host")
-        print("  - file names + sha256 of released checkpoint(s)")
-        print("  - eval scores on the compatible benchmarks")
+    print("\n[next steps] check, then stage and commit:")
+    print("  python3 lib/ci/validate_registry.py")
+    print("  git add plugins/nautilus/mcp/nautilus/data/benchmarks.yaml")
+    print(f"  git commit -m 'verify(benchmark): {args.name}'")
     return 0
 
 

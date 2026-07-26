@@ -139,7 +139,7 @@ class Probe:
     # and re-writes probe.json.
     classification: str = "unknown"    # "benchmark" | "policy" | "robot" | "plain" | "unknown"
     classification_reason: str = ""    # one-sentence rationale, ideally quoting README
-    classification_confidence: str = "" # see references/env-generator/decision-protocol.md
+    classification_confidence: str = "" # see the classification table in skills/dockerize-repo/SKILL.md
 
 
 def _collect_dep_text(repo: Path) -> str:
@@ -440,8 +440,8 @@ def read_probe_json(repo: Path) -> dict | None:
 def read_install_plan_json(repo: Path) -> dict | None:
     """Load <repo>/.nautilus/install_plan.json if present; return None otherwise.
 
-    The plan is written by the env-generator agent after reading README + markdown
-    (see references/env-generator/install-plan-schema.md). When absent, the
+    The plan is written by the dockerize-repo skill after reading README + markdown
+    (see skills/dockerize-repo/references/install-plan.md). When absent, the
     renderer falls back to the legacy Option A / Option C heuristic from probe alone.
     """
     p = repo / ".nautilus" / "install_plan.json"
@@ -608,7 +608,7 @@ def _legacy_install_block(p: Probe) -> str:
 def _plan_install_block(plan: dict, p: Probe) -> str:
     """Render install block from InstallationPlan + probe quirks.
 
-    See references/env-generator/install-plan-schema.md for the schema.
+    See skills/dockerize-repo/references/install-plan.md for the schema.
     """
     lines: list[str] = []
     system_apt = set(plan.get("system_apt_packages") or [])
@@ -659,6 +659,15 @@ def _plan_install_block(plan: dict, p: Probe) -> str:
             step_args = list(step.get("args") or [])
             if "--active" not in step_args:
                 step_args.insert(0, "--active")
+            # Every resolving uv line carries --index-strategy unsafe-best-match:
+            # robot-learning stacks routinely pull one package from PyPI and the
+            # next from a CUDA or nightly index, and uv's default first-index
+            # strategy resolves those to "not found". `_legacy_install_block` and
+            # Dockerfile.template already do this; a plan-driven sync that did not
+            # was the one path where the rule silently stopped applying. A no-op
+            # under --frozen, correct everywhere else.
+            if "--index-strategy" not in step_args:
+                step_args += ["--index-strategy", "unsafe-best-match"]
             args = " ".join(shlex.quote(a) for a in step_args)
             lines.append(f"RUN uv sync {args}".rstrip())
         elif kind == "uv_pip_install":

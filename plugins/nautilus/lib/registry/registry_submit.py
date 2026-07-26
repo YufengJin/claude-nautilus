@@ -1,256 +1,197 @@
 #!/usr/bin/env python3
+"""Append an unverified entry to mcp/nautilus/data/benchmarks.yaml.
+
+Text append, never a YAML round-trip: the rest of the file keeps its comments,
+its blank lines and its byte order, so the diff in review is the new entry and
+nothing else.
+
+There is one registry and it holds benchmarks. A policy's compatibility is
+decided per connection by the policy-websocket handshake rather than by a list
+somebody maintained by hand, so there is nothing left for a policy registry to
+be right about.
+
+    registry_submit.py --name <name> --user-id <gh-user> --github <url>
+        --branch <branch> --commit <sha> --category {il|rl|mixed}
+        (--image <tag> | --docker-user <user>) --image-digest sha256:<...>
+        (--spec <name> | --spec-absent-reason <text>)
+        [--tag-from-local <tag>] [--push] [--notes <text>] [--dry-run]
+
+The entry lands as `status: unverified`. `registry_verify.py` promotes it once
+the image is somewhere anyone can pull from.
+
+Exit codes: 0 ok, 1 bad args, 2 duplicate name, 3 docker step failed.
 """
-Append an unverified entry to mcp/nautilus/data/{benchmarks,policies}.yaml.
 
-Used by the /benchmark submit and /policy submit skill flows. Pure text append:
-no YAML round-trip is performed, so the existing file's formatting is preserved
-exactly. The new block is written with the project's flush-left sequence style
-(`- name:` aligned with `benchmarks:`, two-space sub-keys).
-
-Usage (benchmark):
-    python3 registry_submit.py \
-        --kind benchmark \
-        --name <name> --user-id <gh-user> --github <url> --image <docker-tag> \
-        --branch <branch> --commit <short-sha> --image-digest sha256:<...> \
-        --category {il|rl|mixed} --notes <text>
-
-Usage (policy):
-    python3 registry_submit.py \
-        --kind policy \
-        --name <name> --user-id <gh-user> --github <url> --image <docker-tag> \
-        --branch <branch> --commit <short-sha> --image-digest sha256:<...> \
-        --compatible-benchmarks <a,b,c> --notes <text>
-
-The submit slash command is responsible for collecting branch/commit/digest via
-`git ls-remote` and `docker manifest inspect`; this script just validates format
-and writes the YAML block.
-
-Exit codes: 0 ok, 1 bad args, 2 duplicate name.
-"""
 from __future__ import annotations
 
 import argparse
 import datetime as _dt
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
-
 PLUGIN_ROOT = Path(os.environ.get("CLAUDE_PLUGIN_ROOT") or Path(__file__).resolve().parents[2])
-DATA_DIR = PLUGIN_ROOT / "mcp" / "nautilus" / "data"
+BENCH_YAML = PLUGIN_ROOT / "mcp" / "nautilus" / "data" / "benchmarks.yaml"
+SPEC_DIR = PLUGIN_ROOT / "mcp" / "nautilus" / "specs" / "benchmarks"
 
-_PLURAL = {"benchmark": "benchmarks", "policy": "policies"}
+#: Short enough to type, long enough that "n/a" does not clear it. Matched to
+#: lib/ci/validate_registry.py, which rejects the entry otherwise.
+MIN_REASON_CHARS = 60
 
 
-def _yaml_quote(s: str) -> str:
-    """Return YAML single-quoted scalar; doubles any internal single quote."""
+def _quote(s: str) -> str:
+    """YAML single-quoted scalar; doubles internal quotes.
+
+    Dates go through here too. Unquoted `2026-07-26` is a `datetime.date` to
+    PyYAML, and a plain json.dumps of the entry then refuses to serialise it.
+    """
     return "'" + s.replace("'", "''") + "'"
 
 
-def _entry_block_benchmark(args: argparse.Namespace) -> str:
-    return (
-        f"- name: {args.name}\n"
-        f"  image: {args.image}\n"
-        f"  image_id: ''\n"
-        f"  image_digest: {args.image_digest}\n"
-        f"  size: ''\n"
-        f"  github: {args.github}\n"
-        f"  branch: {args.branch}\n"
-        f"  commit: {args.commit}\n"
-        f"  user_id: {args.user_id}\n"
-        f"  category: {args.category}\n"
-        f"  status: unverified\n"
-        f"  submitted_at: {args.submitted_at}\n"
-        f"  verified_at: ''\n"
-        f"  notes: {_yaml_quote(args.notes)}\n"
-    )
-
-
-def _entry_block_policy(args: argparse.Namespace) -> str:
-    if args.compatible_benchmarks:
-        items = [b.strip() for b in args.compatible_benchmarks.split(",") if b.strip()]
-        cb_inline = "[" + ", ".join(items) + "]"
+def _entry_block(args: argparse.Namespace) -> str:
+    lines = [
+        f"- name: {args.name}",
+        "  status: unverified",
+        f"  category: {args.category}",
+        f"  image: {args.image}",
+        f"  image_digest: {args.image_digest}",
+        f"  github: {args.github}",
+        f"  branch: {args.branch}",
+        f"  commit: {args.commit}",
+        f"  user_id: {args.user_id}",
+        f"  submitted_at: {_quote(args.submitted_at)}",
+    ]
+    if args.spec:
+        lines.append(f"  spec: {args.spec}")
     else:
-        cb_inline = "[]"
-    return (
-        f"- name: {args.name}\n"
-        f"  image: {args.image}\n"
-        f"  image_id: ''\n"
-        f"  image_digest: {args.image_digest}\n"
-        f"  size: ''\n"
-        f"  github: {args.github}\n"
-        f"  branch: {args.branch}\n"
-        f"  commit: {args.commit}\n"
-        f"  user_id: {args.user_id}\n"
-        f"  compatible_benchmarks: {cb_inline}\n"
-        f"  status: unverified\n"
-        f"  submitted_at: {args.submitted_at}\n"
-        f"  verified_at: ''\n"
-        f"  notes: {_yaml_quote(args.notes)}\n"
-    )
+        lines.append("  spec: null")
+        lines.append(f"  spec_absent_reason: {_quote(args.spec_absent_reason)}")
+    lines.append(f"  notes: {_quote(args.notes)}")
+    return "\n" + "\n".join(lines) + "\n"
 
 
 def _name_exists(text: str, name: str) -> bool:
-    pattern = re.compile(rf"^- name: {re.escape(name)}\s*$", re.MULTILINE)
-    return bool(pattern.search(text))
+    return bool(re.search(rf"^- name: {re.escape(name)}\s*$", text, re.MULTILINE))
 
 
-def _ensure_top_list_present(text: str, top_key: str) -> str:
-    """Replace `<top_key>: []` with `<top_key>:` so the new entry can be appended.
-
-    If the top key already has at least one item (`<top_key>:` followed by a `- name:`
-    line later in the file), no transformation is needed.
-    """
-    empty_pattern = re.compile(rf"^{re.escape(top_key)}:\s*\[\s*\]\s*$", re.MULTILINE)
-    return empty_pattern.sub(f"{top_key}:", text, count=1)
-
-
-def _next_steps_message(kind: str, name: str) -> str:
-    branch = f"registry/submit-{kind}-{name}"
-    plural = _PLURAL[kind]
+def _next_steps(name: str) -> str:
     return (
-        "\n[next steps] open a PR (run from the plugin repo root):\n"
-        f"  git checkout -b {branch}\n"
-        f"  git add mcp/nautilus/data/{plural}.yaml\n"
-        f"  git commit -m 'submit({kind}): {name}'\n"
-        f"  git push -u origin {branch}\n"
-        "  gh pr create --fill   # or open the URL git push prints\n"
+        "\n[next steps] open a PR from the plugin repo root:\n"
+        f"  git checkout -b registry/submit-{name}\n"
+        "  git add plugins/nautilus/mcp/nautilus/data/benchmarks.yaml\n"
+        f"  git commit -m 'submit(benchmark): {name}'\n"
+        f"  git push -u origin registry/submit-{name}\n"
+        "  gh pr create --fill\n"
     )
 
 
-def _policy_reminder() -> str:
-    return (
-        "\n[reminder] Document your checkpoint release in the repo README before\n"
-        "maintainer verification:\n"
-        "  - HuggingFace URL or other public weight host\n"
-        "  - file names + sha256 of the released checkpoint(s)\n"
-        "  - eval scores on the compatible benchmarks\n"
-    )
+def _run(cmd: list[str], why: str, hint: str) -> int:
+    print(f"[step] {' '.join(cmd)}", file=sys.stderr)
+    rc = subprocess.run(cmd, check=False).returncode
+    if rc != 0:
+        print(f"[error] {why} failed (rc={rc}); nothing written. {hint}", file=sys.stderr)
+    return rc
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--kind", required=True, choices=["benchmark", "policy"])
     p.add_argument("--name", required=True)
-    p.add_argument("--user-id", dest="user_id", required=True,
-                   help="GitHub username — stored as user_id (reviewer ping).")
+    p.add_argument("--user-id", dest="user_id", required=True, help="GitHub username; who to ask about this entry.")
     p.add_argument("--github", required=True)
-    p.add_argument("--docker-user", dest="docker_user", default=None,
-                   help="Docker Hub username (may differ from --user-id). "
-                        "If given without --image, image auto-constructed as "
-                        "<docker_user>/<name>:latest. P0-3 fix.")
-    p.add_argument("--image", default=None,
-                   help="Full image tag (e.g. user/name:tag). If omitted, "
-                        "constructed from --docker-user + --name + ':latest'.")
-    p.add_argument("--tag-from-local", dest="tag_from_local", default=None,
-                   help="If given, run 'docker tag <tag-from-local> <image>' "
-                        "after validation, before yaml write. Typical value "
-                        "is '<name>:local'. P0-4 fix.")
-    p.add_argument("--push", action="store_true",
-                   help="If set, run 'docker push <image>' after tag. P0-4 fix.")
-    p.add_argument("--branch", required=True,
-                   help="Git branch the entry was submitted from (e.g. main).")
-    p.add_argument("--commit", required=True,
-                   help="Git commit SHA, 7-40 hex chars, captured via git ls-remote.")
-    p.add_argument("--image-digest", dest="image_digest", required=True,
-                   help="Docker manifest digest, must start with 'sha256:'.")
+    p.add_argument("--branch", required=True)
+    p.add_argument("--commit", required=True, help="7-40 hex characters, from `git ls-remote`.")
+    p.add_argument("--category", required=True, choices=["il", "rl", "mixed"])
+    p.add_argument("--image-digest", dest="image_digest", required=True, help="From `docker manifest inspect`.")
+    p.add_argument(
+        "--docker-user",
+        dest="docker_user",
+        default=None,
+        help="Docker Hub username, which need not equal --user-id. With no --image the tag "
+        "becomes <docker-user>/<name>:latest, so nobody hand-types it.",
+    )
+    p.add_argument("--image", default=None, help="Full image tag. Overrides --docker-user.")
+    p.add_argument("--spec", default=None, help="Spec file stem under specs/benchmarks/. Must already exist.")
+    p.add_argument(
+        "--spec-absent-reason",
+        dest="spec_absent_reason",
+        default="",
+        help="Why this entry ships no observation/action spec. get_benchmark_spec returns it "
+        "verbatim, so write it for the reader who just asked and got nothing.",
+    )
+    p.add_argument("--tag-from-local", dest="tag_from_local", default=None, help="e.g. <name>:local")
+    p.add_argument("--push", action="store_true")
     p.add_argument("--notes", default="")
-    p.add_argument("--category", choices=["il", "rl", "mixed"],
-                   help="Required when --kind=benchmark.")
-    p.add_argument("--compatible-benchmarks", dest="compatible_benchmarks", default="",
-                   help="Required when --kind=policy. Comma-separated benchmark names.")
-    p.add_argument("--submitted-at", dest="submitted_at",
-                   default=_dt.date.today().isoformat())
-    p.add_argument("--dry-run", action="store_true",
-                   help="Print the would-be entry block and exit; do not write.")
+    p.add_argument("--submitted-at", dest="submitted_at", default=_dt.date.today().isoformat())
+    p.add_argument("--dry-run", action="store_true", help="Print the entry and exit.")
     args = p.parse_args(argv)
 
-    # P0-3 fix: derive --image from --docker-user + --name when --image omitted.
-    # Docker Hub username may differ from GitHub username (--user-id), so the two
-    # are explicitly separate flags; users no longer hand-type the full image tag
-    # (eliminates typos like "yufeng/" vs "yufengjin/" or missing ":latest").
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", args.name):
+        p.error(f"--name {args.name!r} must start with a letter and hold only lowercase, digits, - or _")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.commit):
+        p.error(f"--commit {args.commit!r} is not a 7-40 character hex SHA")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", args.image_digest):
+        p.error(f"--image-digest {args.image_digest!r} must be sha256: followed by 64 hex characters")
+
     if not args.image:
         if not args.docker_user:
-            p.error("must give either --image or --docker-user "
-                    "(image will be auto-constructed as <docker_user>/<name>:latest)")
+            p.error("give --image, or --docker-user to build <docker-user>/<name>:latest")
         args.image = f"{args.docker_user}/{args.name}:latest"
-        print(f"[info] image auto-constructed: {args.image}", file=sys.stderr)
+        print(f"[info] image tag: {args.image}", file=sys.stderr)
 
-    if args.kind == "benchmark" and not args.category:
-        p.error("--category is required when --kind=benchmark")
-    if args.kind == "policy" and not args.compatible_benchmarks:
-        # Allow empty list explicitly via --compatible-benchmarks "" but warn
-        print("[info] --compatible-benchmarks is empty; this policy will not match"
-              " any list_policies(compatible_benchmark=...) lookups.", file=sys.stderr)
+    # An entry with neither a spec nor a reason is the failure this registry was
+    # rebuilt to remove: the caller gets a silent negative and cannot tell it
+    # from a broken tool.
+    if args.spec and args.spec_absent_reason:
+        p.error("give --spec or --spec-absent-reason, not both")
+    if args.spec:
+        spec_path = SPEC_DIR / f"{args.spec}.json"
+        if not spec_path.exists():
+            p.error(f"--spec {args.spec!r} names {spec_path}, which does not exist. Land the spec first.")
+    elif len(args.spec_absent_reason.strip()) < MIN_REASON_CHARS:
+        p.error(
+            "--spec-absent-reason must say something a reader can act on "
+            f"(at least {MIN_REASON_CHARS} characters), or pass --spec"
+        )
 
-    if not re.fullmatch(r"[a-z][a-z0-9-]*", args.name):
-        p.error(f"--name {args.name!r} must be lowercase letters/digits/hyphens, "
-                "starting with a letter.")
-
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.commit):
-        p.error(f"--commit {args.commit!r} must be 7-40 hex chars (git SHA).")
-    if not args.image_digest.startswith("sha256:") or len(args.image_digest) < 14:
-        p.error(f"--image-digest {args.image_digest!r} must start with 'sha256:'.")
-
-    yaml_path = DATA_DIR / (_PLURAL[args.kind] + ".yaml")
-    top_key = _PLURAL[args.kind]
-    if not yaml_path.exists():
-        print(f"[error] registry file not found: {yaml_path}", file=sys.stderr)
+    if not BENCH_YAML.exists():
+        print(f"[error] registry file not found: {BENCH_YAML}", file=sys.stderr)
         return 1
-
-    text = yaml_path.read_text(encoding="utf-8")
-
+    text = BENCH_YAML.read_text(encoding="utf-8")
     if _name_exists(text, args.name):
-        print(f"[error] entry '{args.name}' already exists in {yaml_path.name}.\n"
-              f"        run /{args.kind} verify {args.name} to graduate it, or pick"
-              f" a different --name.", file=sys.stderr)
+        print(
+            f"[error] '{args.name}' is already in the registry. Run registry_verify.py to "
+            "promote it, or choose a different name.",
+            file=sys.stderr,
+        )
         return 2
 
-    block = (_entry_block_benchmark(args) if args.kind == "benchmark"
-             else _entry_block_policy(args))
-
+    block = _entry_block(args)
     if args.dry_run:
         print(block, end="")
         return 0
 
-    # P0-4 fix: optionally tag local image + push to Hub BEFORE writing yaml.
-    # Order matters — if push fails, no yaml entry should reference an image
-    # that doesn't exist on the registry anyone can pull from.
-    if args.tag_from_local:
-        import subprocess
-        print(f"[step] docker tag {args.tag_from_local} {args.image}", file=sys.stderr)
-        rc = subprocess.run(
-            ["docker", "tag", args.tag_from_local, args.image], check=False
-        ).returncode
-        if rc != 0:
-            print(f"[error] docker tag failed (rc={rc}); aborting before yaml write. "
-                  f"Hint: confirm image '{args.tag_from_local}' exists locally "
-                  "(docker images | grep ...).", file=sys.stderr)
-            return 3
+    # Tag and push before writing. If the push fails, the registry must not
+    # already be naming an image nobody can pull.
+    if args.tag_from_local and _run(
+        ["docker", "tag", args.tag_from_local, args.image],
+        "docker tag",
+        f"Confirm {args.tag_from_local} exists locally.",
+    ):
+        return 3
+    if args.push and _run(
+        ["docker", "push", args.image], "docker push", "Run `docker login`, or check repository permissions."
+    ):
+        return 3
 
-    if args.push:
-        import subprocess
-        print(f"[step] docker push {args.image}", file=sys.stderr)
-        rc = subprocess.run(["docker", "push", args.image], check=False).returncode
-        if rc != 0:
-            print(f"[error] docker push failed (rc={rc}); aborting before yaml write. "
-                  "Hint: 'docker login' first, or check Hub repo permissions.",
-                  file=sys.stderr)
-            return 3
-
-    text = _ensure_top_list_present(text, top_key)
     if not text.endswith("\n"):
         text += "\n"
-    text += block
+    BENCH_YAML.write_text(text + block, encoding="utf-8")
 
-    yaml_path.write_text(text, encoding="utf-8")
-
-    print(f"[ok] appended '{args.name}' to mcp/nautilus/data/{_PLURAL[args.kind]}.yaml "
-          f"as status=unverified")
-    print(_next_steps_message(args.kind, args.name), end="")
-    if args.kind == "policy":
-        print(_policy_reminder(), end="")
+    print(f"[ok] appended '{args.name}' to mcp/nautilus/data/benchmarks.yaml as status=unverified")
+    print("[next] run lib/ci/validate_registry.py before opening the PR", file=sys.stderr)
+    print(_next_steps(args.name), end="")
     return 0
 
 

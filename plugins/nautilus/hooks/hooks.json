@@ -6,8 +6,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start_inject_registry.sh\"",
-            "async": false
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start_router_note.py\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 10
           }
         ]
       }
@@ -18,8 +20,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/pretool_safety_check.sh\"",
-            "async": false
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pretool_bash_guard.py\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 10
           }
         ]
       }
@@ -30,19 +34,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/post_tool_truncate.sh\"",
-            "async": false
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/posttool_fold_output.py\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 20
           }
         ]
       }
     ],
-    "Stop": [
+    "SubagentStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop_audit_log.sh\"",
-            "async": true
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/agent_audit_log.py\"",
+            "shell": "bash",
+            "async": true,
+            "timeout": 10
           }
         ]
       }
@@ -52,8 +60,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop_audit_log.sh\"",
-            "async": true
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/agent_audit_log.py\"",
+            "shell": "bash",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/agent_audit_log.py\"",
+            "shell": "bash",
+            "async": true,
+            "timeout": 10
           }
         ]
       }

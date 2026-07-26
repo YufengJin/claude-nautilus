@@ -1,0 +1,99 @@
+{
+  "benchmark_name": "libero",
+  "schema_version": 2,
+  "captured_at": "2026-07-26T09:12:44+00:00",
+  "captured_from": {
+    "repo_path": "/workspace/LIBERO",
+    "env_id": "libero_spatial/task_0",
+    "make_expr": "OffScreenRenderEnv(bddl_file_name=_bddl, controller='OSC_POSE', camera_heights=128, camera_widths=128)",
+    "verify_env_id": "libero_object/task_5",
+    "verify_make_expr": "OffScreenRenderEnv(bddl_file_name=_bddl_object_5, controller='OSC_POSE', camera_heights=128, camera_widths=128)",
+    "category": "IL",
+    "container": "libero_headless"
+  },
+  "control_hz": 20.0,
+  "images": {
+    "agentview_image": {
+      "shape": [128, 128, 3],
+      "layout": "HWC",
+      "dtype": "uint8",
+      "range": "uint8",
+      "color": "rgb",
+      "origin": "lower",
+      "role": "primary",
+      "notes": "robosuite renders through OpenGL, so row 0 is the floor of the scene. Declared, not corrected here: the policy contract asks for the flip and the client library performs it."
+    },
+    "robot0_eye_in_hand_image": {
+      "shape": [128, 128, 3],
+      "layout": "HWC",
+      "dtype": "uint8",
+      "range": "uint8",
+      "color": "rgb",
+      "origin": "lower",
+      "role": "wrist"
+    }
+  },
+  "state": {
+    "robot0_eef_pos": {
+      "dim": 3,
+      "dtype": "float64",
+      "layout": ["eef_pos:3"]
+    },
+    "robot0_eef_quat": {
+      "dim": 4,
+      "dtype": "float64",
+      "layout": ["eef_quat_xyzw:4"],
+      "notes": "MuJoCo stores wxyz internally; robosuite hands this one out as xyzw. Read the order off the env, never off the convention."
+    },
+    "robot0_gripper_qpos": {
+      "dim": 2,
+      "dtype": "float64",
+      "layout": ["gripper_qpos:2"]
+    },
+    "robot0_proprio-state": {
+      "dim": 39,
+      "dtype": "float64",
+      "layout": [
+        "joint_pos:7",
+        "joint_pos_cos:7",
+        "joint_pos_sin:7",
+        "joint_vel:7",
+        "eef_pos:3",
+        "eef_quat_xyzw:4",
+        "gripper_qpos:2",
+        "gripper_qvel:2"
+      ],
+      "notes": "Concatenation order comes from the robot's observable registration, not from the alphabet. Print the observable names in the container rather than assuming this ordering holds for another arm."
+    }
+  },
+  "action": {
+    "space": "osc_pose_delta",
+    "dim": 7,
+    "dtype": "float64",
+    "layout": ["eef_pos_delta:3", "eef_axangle_delta:3", "gripper:1"],
+    "units": ["normalized", "normalized", "binary"],
+    "low": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
+    "high": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    "gripper": {
+      "index": 6,
+      "open": -1.0,
+      "close": 1.0,
+      "binary": true
+    },
+    "notes": "The OSC controller rescales the first six dimensions internally to metres and radians, so they are 'normalized' on the wire and a policy trained in metric units needs the scale factor, not just the bounds."
+  },
+  "language": {
+    "required": true,
+    "source": "task.language"
+  },
+  "step_signature": "4-tuple obs, reward, done, info",
+  "dropped_keys": [
+    "object-state",
+    "akita_black_bowl_1_pos",
+    "akita_black_bowl_1_quat",
+    "akita_black_bowl_1_to_robot0_eef_pos",
+    "plate_1_pos",
+    "plate_1_quat"
+  ],
+  "notes": "Per-object pose keys are task-specific rather than part of the robot interface, so they are recorded in dropped_keys and not offered to a policy."
+}

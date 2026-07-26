@@ -1,162 +1,131 @@
 {
   "benchmark_name": "libero",
-  "schema_version": 1,
-  "captured_at": "2026-04-27T08:47:13+00:00",
+  "schema_version": 2,
+  "captured_at": "2026-07-26T14:07:00+00:00",
   "captured_from": {
-    "repo_path": "/home/yjin/repos/LIBERO",
-    "env_id": "libero_spatial",
-    "make_expr": "OffScreenRenderEnv(bddl_file_name=_bddl, controller='OSC_POSE', camera_heights=128, camera_widths=128)",
-    "category": "IL"
+    "repo_path": "/workspace/libero",
+    "env_id": "libero_spatial/task_0",
+    "make_expr": "OffScreenRenderEnv(bddl_file_name=os.path.join(get_libero_path('bddl_files'), task.problem_folder, task.bddl_file), camera_heights=128, camera_widths=128)",
+    "verify_env_id": "libero_object/task_0",
+    "verify_make_expr": "OffScreenRenderEnv(bddl_file_name=<libero_object task 0 bddl>, camera_heights=128, camera_widths=128)",
+    "category": "IL",
+    "container": "yufengjin/libero:latest"
   },
-  "obs_spec": {
-    "robot0_joint_pos": {
-      "dtype": "float64",
-      "shape": [
-        7
-      ],
-      "kind": "proprio_joint"
-    },
-    "robot0_joint_pos_cos": {
-      "dtype": "float64",
-      "shape": [
-        7
-      ],
-      "kind": "proprio_joint"
-    },
-    "robot0_joint_pos_sin": {
-      "dtype": "float64",
-      "shape": [
-        7
-      ],
-      "kind": "proprio_joint"
-    },
-    "robot0_joint_vel": {
-      "dtype": "float64",
-      "shape": [
-        7
-      ],
-      "kind": "proprio_velocity"
-    },
-    "robot0_eef_pos": {
-      "dtype": "float64",
-      "shape": [
-        3
-      ],
-      "kind": "proprio_pos"
-    },
-    "robot0_eef_quat": {
-      "dtype": "float64",
-      "shape": [
-        4
-      ],
-      "kind": "proprio_quat",
-      "notes": "xyzw layout (robosuite/mujoco convention)"
-    },
-    "robot0_gripper_qpos": {
-      "dtype": "float64",
-      "shape": [
-        2
-      ],
-      "kind": "proprio_gripper"
-    },
-    "robot0_gripper_qvel": {
-      "dtype": "float64",
-      "shape": [
-        2
-      ],
-      "kind": "proprio_velocity"
-    },
+  "control_hz": 20.0,
+  "images": {
     "agentview_image": {
+      "shape": [128, 128, 3],
+      "layout": "HWC",
       "dtype": "uint8",
-      "shape": [
-        128,
-        128,
-        3
-      ],
-      "kind": "image_primary",
-      "notes": "robosuite renders upside-down \u2014 flipud+fliplr for upright"
+      "range": "uint8",
+      "color": "rgb",
+      "origin": "lower",
+      "role": "primary",
+      "notes": "Row 0 is the bottom of the scene. Verified by writing the frame to a PNG and looking at it: the table is at the top and the robot hangs from it. robosuite gets there by leaving macros.IMAGE_CONVENTION at 'opengl'. Declared, not corrected here -- the policy contract asks for the flip and the client library performs it."
     },
     "robot0_eye_in_hand_image": {
+      "shape": [128, 128, 3],
+      "layout": "HWC",
       "dtype": "uint8",
-      "shape": [
-        128,
-        128,
-        3
-      ],
-      "kind": "image_wrist"
-    },
-    "robot0_proprio-state": {
-      "dtype": "float64",
-      "shape": [
-        39
-      ],
-      "kind": "proprio_other"
+      "range": "uint8",
+      "color": "rgb",
+      "origin": "lower",
+      "role": "wrist",
+      "notes": "Same render path, therefore the same origin as agentview_image."
     }
   },
-  "action_spec": {
-    "shape": [
-      7
-    ],
-    "dtype": "float64",
-    "low": [
-      -1.0,
-      -1.0,
-      -1.0,
-      -1.0,
-      -1.0,
-      -1.0,
-      -1.0
-    ],
-    "high": [
-      1.0,
-      1.0,
-      1.0,
-      1.0,
-      1.0,
-      1.0,
-      1.0
-    ],
-    "controller": "OSC_POSE",
-    "gripper_convention": {
-      "open": -1,
-      "close": 1,
-      "binary": true,
-      "index": 6
+  "state": {
+    "robot0_joint_pos": {
+      "dim": 7,
+      "dtype": "float64",
+      "layout": ["joint_pos:7"]
     },
-    "components": [
-      "dx",
-      "dy",
-      "dz",
-      "drx",
-      "dry",
-      "drz",
-      "gripper"
+    "robot0_eef_pos": {
+      "dim": 3,
+      "dtype": "float64",
+      "layout": ["eef_pos:3"]
+    },
+    "robot0_eef_quat": {
+      "dim": 4,
+      "dtype": "float64",
+      "layout": ["eef_quat_xyzw:4"],
+      "notes": "MuJoCo stores wxyz internally; robosuite hands this one out as xyzw. Read the order off the env, never off the convention."
+    },
+    "robot0_gripper_qpos": {
+      "dim": 2,
+      "dtype": "float64",
+      "layout": ["gripper_qpos:2"]
+    },
+    "robot0_proprio-state": {
+      "dim": 39,
+      "dtype": "float64",
+      "layout": [
+        "joint_pos:7",
+        "joint_pos_cos:7",
+        "joint_pos_sin:7",
+        "joint_vel:7",
+        "eef_pos:3",
+        "eef_quat_xyzw:4",
+        "gripper_qpos:2",
+        "gripper_qvel:2"
+      ],
+      "notes": "Concatenation order is the robot's observable registration order, not alphabetical. The slot widths sum to the captured dim of 39 and each matches the per-key dim captured alongside it."
+    }
+  },
+  "action": {
+    "space": "osc_pose_delta",
+    "dim": 7,
+    "dtype": "float64",
+    "layout": ["eef_pos_delta:3", "eef_axangle_delta:3", "gripper:1"],
+    "units": ["normalized", "normalized", "binary"],
+    "low": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
+    "high": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    "gripper": {
+      "index": 6,
+      "open": -1.0,
+      "close": 1.0,
+      "binary": true
+    },
+    "notes": "robosuite OperationalSpaceController in OSC_POSE mode. It rescales the first six dimensions internally to metres and radians, so they are 'normalized' on the wire: a policy trained in metric units needs the controller's output_max/output_min, not just these bounds."
+  },
+  "language": {
+    "required": true,
+    "source": "task.language"
+  },
+  "step_signature": "4-tuple obs, reward, done, info",
+  "dropped_keys": [
+    "robot0_joint_pos_cos",
+    "robot0_joint_pos_sin",
+    "robot0_joint_vel",
+    "robot0_gripper_qvel",
+    "object-state",
+    "<object>_pos",
+    "<object>_quat",
+    "<object>_to_robot0_eef_pos",
+    "<object>_to_robot0_eef_quat"
+  ],
+  "provenance": {
+    "method": "captured",
+    "recorded_at": "2026-07-26",
+    "recorded_in": "yufengjin/libero:latest (sha256:28a5b57f2f57f6acd62acd1e40dbe4b907e31fc166db8df87151dad6859f5530)",
+    "environment": {
+      "robosuite": "1.4.0",
+      "mujoco": "3.2.3",
+      "numpy": "1.22.4",
+      "python": "3.8.20",
+      "MUJOCO_GL": "egl"
+    },
+    "cross_task_verified": true,
+    "derived": [
+      {
+        "field": "images.*.color",
+        "rule": "Three uint8 channels off robosuite's OpenGL path are RGB. robosuite produces BGR only through camera_utils, which this env never calls."
+      },
+      {
+        "field": "images.*.range",
+        "rule": "dtype is uint8 and the captured frame spans 0..255, which is the only range the uint8 enum admits."
+      }
     ]
   },
-  "task_description_source": "_task.language",
-  "step_signature": "4-tuple",
-  "smoke_test_passed": true,
-  "dropped_task_specific_keys": [
-    "akita_black_bowl_1_pos",
-    "akita_black_bowl_1_quat",
-    "akita_black_bowl_1_to_robot0_eef_pos",
-    "akita_black_bowl_1_to_robot0_eef_quat",
-    "akita_black_bowl_2_pos",
-    "akita_black_bowl_2_quat",
-    "akita_black_bowl_2_to_robot0_eef_pos",
-    "akita_black_bowl_2_to_robot0_eef_quat",
-    "cookies_1_pos",
-    "cookies_1_quat",
-    "cookies_1_to_robot0_eef_pos",
-    "cookies_1_to_robot0_eef_quat",
-    "glazed_rim_porcelain_ramekin_1_pos",
-    "glazed_rim_porcelain_ramekin_1_quat",
-    "glazed_rim_porcelain_ramekin_1_to_robot0_eef_pos",
-    "glazed_rim_porcelain_ramekin_1_to_robot0_eef_quat",
-    "plate_1_pos",
-    "plate_1_quat",
-    "plate_1_to_robot0_eef_pos",
-    "plate_1_to_robot0_eef_quat",
-    "object-state"
-  ]
+  "notes": "Per-object pose keys are task-specific rather than part of the robot interface, so they appear in dropped_keys under an <object> placeholder and are not offered to a policy. Both captured suites -- libero_spatial and libero_object -- produced identical image shapes, state widths, action bounds and control rate, differing only in which per-object keys appeared."
 }
