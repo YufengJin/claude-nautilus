@@ -1,0 +1,37 @@
+{
+  "name": "nautilus",
+  "description": "Containerize a GPU Python robot-learning repo, package its benchmark, serve a policy over the policy_websocket protocol, and evaluate a policy against a benchmark end to end. Use when a repo must be made runnable in Docker, when a benchmark needs an evaluation entry point, when a policy must be exposed as an inference server, or when a policy has to run against a benchmark it was not trained on.",
+  "author": {
+    "name": "yufengjin",
+    "email": "jyf931118@gmail.com"
+  },
+  "homepage": "https://github.com/YufengJin/claude-nautilus",
+  "repository": "https://github.com/YufengJin/claude-nautilus",
+  "license": "MIT",
+  "keywords": [
+    "robotics",
+    "robot-learning",
+    "docker",
+    "gpu",
+    "benchmark",
+    "policy",
+    "vla",
+    "imitation-learning",
+    "reinforcement-learning",
+    "websocket"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Nautilus",
+    "shortDescription": "Dockerize, benchmark and serve robot-learning repos",
+    "longDescription": "Nautilus takes a GPU Python robot-learning repository from clone to a reproducible evaluation: it builds and smoke-tests a Docker image, wires the benchmark's evaluation entry point, exposes a policy as a policy_websocket inference server, and runs the policy against the benchmark, reporting whatever the run actually produced.",
+    "developerName": "yufengjin",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": [
+      "Dockerize this robot-learning repo and prove the smoke test passes.",
+      "Serve this policy over policy_websocket and evaluate it on LIBERO."
+    ],
+    "websiteURL": "https://github.com/YufengJin/claude-nautilus"
+  }
+}

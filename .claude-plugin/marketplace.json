@@ -1,24 +1,33 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
   "name": "nautilus",
+  "description": "Robot-learning harness skills: containerize a GPU repo, package a benchmark, serve a policy, cross-evaluate.",
   "owner": {
     "name": "yufengjin",
-    "email": "jyf931118@gmail.com"
-  },
-  "metadata": {
-    "description": "Marketplace for the nautilus plugin (dockerize Python GPU robotics repos, track verified benchmark / policy images).",
-    "version": "0.1.0"
+    "email": "jyf931118@gmail.com",
+    "url": "https://github.com/YufengJin"
   },
   "plugins": [
     {
       "name": "nautilus",
-      "source": "./",
-      "description": "Dockerize Python GPU repos and track verified benchmark/policy images. Includes env-generator + role-specific generator subagents, MCP registry server, and lifecycle hooks.",
-      "version": "0.1.0",
-      "author": {
-        "name": "yufengjin"
-      },
-      "keywords": ["robotics", "docker", "benchmark", "policy", "il", "rl", "vla"],
-      "category": "workflow"
+      "source": "./plugins/nautilus",
+      "description": "Containerize a GPU Python robot-learning repo, package its benchmark, serve a policy over the policy_websocket protocol, and evaluate a policy against a benchmark end to end. Use when a repo must be made runnable in Docker, when a benchmark needs an evaluation entry point, when a policy must be exposed as an inference server, or when a policy has to run against a benchmark it was not trained on.",
+      "displayName": "Nautilus",
+      "homepage": "https://github.com/YufengJin/claude-nautilus",
+      "license": "MIT",
+      "category": "workflow",
+      "keywords": [
+        "robotics",
+        "robot-learning",
+        "docker",
+        "gpu",
+        "benchmark",
+        "policy",
+        "vla",
+        "imitation-learning",
+        "reinforcement-learning",
+        "websocket"
+      ]
     }
   ]
 }

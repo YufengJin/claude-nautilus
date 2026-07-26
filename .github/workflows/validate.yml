@@ -1,0 +1,135 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec:
+    # Frontmatter, size, links and names. Everything here is a defect that no
+    # vendor validator reports, so this job is the one that must never be skipped.
+    name: spec and drift gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install checker dependencies
+        run: python -m pip install --upgrade pip pyyaml
+
+      - name: Frontmatter parses as YAML
+        # A command whose frontmatter fails to parse loads with EMPTY metadata:
+        # it still works when a human types it, but the model has no description
+        # to match on. That is invisible to every other gate.
+        run: python3 plugins/nautilus/lib/ci/check_frontmatter.py .
+
+      - name: SKILL.md fits the Codex truncation budget
+        run: >
+          python3 plugins/nautilus/lib/ci/check_skill_size.py plugins/nautilus/skills
+          --max-bytes 8192 --max-lines 500
+
+      - name: No dead local links
+        run: python3 plugins/nautilus/lib/ci/check_dead_links.py . --repo-root .
+
+      - name: No component name collisions
+        run: >
+          python3 plugins/nautilus/lib/ci/check_name_collisions.py plugins/nautilus
+          --fail-on-duplicates
+
+      - name: Symlinks are relative and resolve inside the plugin
+        # An absolute or outward-pointing symlink is skipped on install and
+        # yields a plugin with no skills, silently.
+        run: |
+          set -euo pipefail
+          root="$(pwd)/plugins/nautilus"
+          for link in "$root/.agents/skills" "$root/.claude/skills"; do
+            target="$(readlink "$link")"
+            case "$target" in
+              /*) echo "FAIL $link is absolute ($target)"; exit 1 ;;
+            esac
+            resolved="$(readlink -f "$link")"
+            case "$resolved" in
+              "$root"/*) echo "ok   $link -> $target" ;;
+              *) echo "FAIL $link resolves outside the plugin ($resolved)"; exit 1 ;;
+            esac
+          done
+
+  skills-ref:
+    # The normative Agent Skills validator. It is a hard error on any frontmatter
+    # key outside the spec, which is what keeps skills/ portable across hosts.
+    name: agentskills spec validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install skills-ref
+        run: >
+          python -m pip install
+          "git+https://github.com/agentskills/agentskills.git#subdirectory=skills-ref"
+
+      - name: Validate every skill
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          skills=(plugins/nautilus/skills/*/)
+          if [ ${#skills[@]} -eq 0 ]; then
+            echo "no skills authored yet - nothing to validate"
+            exit 0
+          fi
+          status=0
+          for skill in "${skills[@]}"; do
+            echo "== $skill"
+            skills-ref validate "$skill" || status=1
+          done
+          exit $status
+
+  plugin-manifest:
+    # Descends into components only because the marketplace manifest lives at the
+    # repo root rather than beside plugin.json. That separation is the fix, not a
+    # stylistic preference.
+    name: claude plugin validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Validate both manifests
+        # --strict, minus the one warning we take deliberately: plugin.json
+        # declares no "version", so installs track the git SHA instead of
+        # pinning to a string nobody remembers to bump. The wrapper explains it.
+        run: bash plugins/nautilus/lib/ci/validate_manifests.sh .
+
+  tests:
+    name: pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest jsonschema numpy h5py
+
+      - name: Run unit tests
+        # Container and e2e markers need a GPU host and pulled images.
+        run: python -m pytest plugins/nautilus/tests -q -m "not container and not e2e"
