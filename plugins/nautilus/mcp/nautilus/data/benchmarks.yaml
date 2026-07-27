@@ -68,21 +68,48 @@ benchmarks:
   notes: IsaacGym, Python 3.8, sibling mount for the IsaacGym distribution.
 
 - name: gym-aloha
-  status: unverified
+  status: verified
   category: il
+  image: ventusff/gym-aloha:latest
+  image_id: 019333606652
+  image_digest: sha256:0193336066525fefc72cc4945173110cf0500d1334f868c23f95d2fbf13b8460
+  size: 2.19GB
   github: https://github.com/ventusff/gym-aloha
-  branch: main
-  commit: 34fd2a0
+  branch: nautilus
+  commit: 4c687af
   user_id: ventusff
   submitted_at: '2026-07-26'
+  verified_at: '2026-07-27'
   spec: gym-aloha
   notes: >-
-    No published image yet -- packaging it is the remaining work, and until then
-    list_benchmarks() will not show this entry unless you pass status=null. The
-    spec is nonetheless real: captured 2026-07-26 from this exact tree, whose
-    gym_aloha package is byte-identical to the released gym-aloha 0.1.3. This
-    mirror is the tree the workspace pins; upstream is
+    Packaged on the `nautilus` branch, not on `main`: upstream gym-aloha ships
+    no image, no eval client and no success reporter. `main` @ 34fd2a0 is still
+    the untouched mirror the eval harness hands to the conditions that must
+    author the wiring themselves, so nothing may be staged into it. Everything
+    added lives on `nautilus` -- docker/, scripts/run_eval.py, tests/ -- the
+    same split as YufengJin/LIBERO's packaged tree. Upstream is
     https://github.com/huggingface/gym-aloha, and either URL finds this entry.
+
+    The image is a dependencies-only base, like yufengjin/libero:latest: the
+    benchmark tree is bind-mounted at /workspace/gym-aloha and installed
+    editable by the entrypoint, so it stays valid across benchmark commits.
+    2.19GB on disk, 569MB of content. It is a LOCAL build on proteus-u and has
+    not been pushed to a registry, so `docker pull ventusff/gym-aloha:latest`
+    will not find it -- rebuild with `docker build -f docker/Dockerfile -t
+    ventusff/gym-aloha:latest .` from a clone of the commit above. The digest
+    is the identity of the image that exists here and that the spec was
+    captured in; it is not reproducible across builds, because BuildKit's
+    provenance attestation puts build metadata in the manifest list. The tag
+    must not contain the word "nautilus": eval's prompt gate rejects that
+    string anywhere in a rendered task prompt, and the tag reaches the prompt
+    through the cell's preloaded-image list.
+
+    The image pins policy_websocket 1.0.0 from a wheel vendored at
+    docker/wheels/, because PyPI carries only 0.1.0 (the legacy dialect) and
+    the 1.0.0 commit is not yet pushed. The build asserts PROTOCOL_VERSION == 1
+    so a silent resolve to 0.1.0 fails the build rather than an evaluation.
+    Replace with `--build-arg POLICY_WEBSOCKET_SPEC=policy-websocket==1.0.0`
+    once that release exists.
 
 - name: libero
   status: verified
