@@ -12,6 +12,9 @@ sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
 
 import render_mapper as rm  # noqa: E402
 
+sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "policy-generator"))
+from render_policy_server import _gen_prepare_block  # noqa: E402
+
 
 # ---------- compute_diff ----------
 
@@ -336,3 +339,63 @@ def test_render_full_act_libero_combined():
     assert "import torch" in code
     assert "torch.cat" in code  # DimPad
     assert "_t.float() / 255.0" in code  # ImagePreprocess
+
+
+# --- proprio state must never be silently zeroed ----------------------------
+#
+# The adapter had two paths that substituted `np.zeros(8)` for the robot's
+# state: one at render time when the benchmark declares no state components,
+# one at runtime when a declared key is absent from an observation. Neither
+# said anything. The policy still runs, the episode still scores, and the
+# rate that comes out measures the model on a blank state vector -- a
+# confident number with nothing behind it.
+#
+# `_validate_keys` was already policing the IMAGE keys at runtime; the state
+# keys were simply never added to `required`.
+
+def _bench_spec(with_state=True):
+    obs = {
+        "agentview_image": {"kind": "image_primary", "notes": ""},
+        "robot0_eye_in_hand_image": {"kind": "image_wrist", "notes": ""},
+    }
+    if with_state:
+        obs.update({
+            "robot0_eef_pos": {"kind": "proprio_pos"},
+            "robot0_eef_quat": {"kind": "proprio_quat"},
+            "robot0_gripper_qpos": {"kind": "proprio_gripper"},
+        })
+    return {"benchmark_name": "libero", "obs_spec": obs}
+
+
+_MODEL_SPEC = {
+    "expected_obs": {
+        "observation/image": {"kind": "image_primary"},
+        "observation/wrist_image": {"kind": "image_wrist"},
+        "observation/state": {"kind": "proprio_state"},
+        "prompt": {"kind": "task_text"},
+    }
+}
+
+
+def test_state_keys_are_validated_at_runtime():
+    """A missing proprio key must raise, not become zeros.
+
+    Shape taken from a real archived benchmark-spec.json
+    (`libero_state` dim 8, layout eef_pos:3 / eef_axangle:3 / gripper:2).
+    """
+    _src, required, _ = _gen_prepare_block(_bench_spec(True), _MODEL_SPEC)
+    for key in ("robot0_eef_pos", "robot0_eef_quat", "robot0_gripper_qpos"):
+        assert key in required, required
+
+
+def test_a_spec_with_no_state_is_refused_not_zero_filled():
+    """Rendering would emit an adapter that sends zeros on EVERY step."""
+    with pytest.raises(RuntimeError, match="proprioceptive state"):
+        _gen_prepare_block(_bench_spec(False), _MODEL_SPEC)
+
+
+def test_a_real_shaped_spec_still_renders():
+    """The other direction: the refusal must not fire on a good spec."""
+    src, required, _ = _gen_prepare_block(_bench_spec(True), _MODEL_SPEC)
+    assert "observation/state" in src
+    assert "agentview_image" in required

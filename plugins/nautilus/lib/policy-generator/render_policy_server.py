@@ -113,6 +113,17 @@ def _gen_prepare_block(
     # benchmarks always provide eef_pos / eef_quat / gripper_qpos.
     state_components_have_quat = bool(eef_quat_key)
 
+    # The state keys belong here too. Without them `_validate_keys` policed
+    # the images and let the proprio keys through, and the adapter's `else`
+    # branch below quietly substituted `np.zeros(8)` for a step whose state
+    # was missing. The policy still runs, the episode still scores, and the
+    # rate that comes out measures the model on a blank state vector -- a
+    # confident number with nothing behind it, which is the one failure this
+    # whole toolchain exists to prevent. A named ValueError naming the
+    # missing key is worth more than an episode that completes.
+    if model_state and eef_pos_key and state_components_have_quat and gripper_key:
+        required += [k for k in (eef_pos_key, eef_quat_key, gripper_key) if k]
+
     lines: List[str] = []
     lines.append(f"REQUIRED_KEYS_{bench_name.upper()} = {tuple(required)!r}")
     lines.append("")
@@ -143,7 +154,23 @@ def _gen_prepare_block(
             lines.append("    else:")
             lines.append(f"        out[{model_state!r}] = np.zeros(8, dtype=np.float64)")
         else:
-            lines.append(f"    out[{model_state!r}] = np.zeros(8, dtype=np.float64)")
+            # REFUSE, rather than emit an adapter that feeds the model zeros
+            # for every single step. The model declares it needs proprio
+            # state; the benchmark spec exposes none of the components to
+            # build it from. There is no reading of that where the resulting
+            # success rate means anything, and it is not the agent's fault --
+            # so it must surface as a generator error at render time, not as
+            # a bad number hours later.
+            raise RuntimeError(
+                f"{bench_name}: the model expects proprioceptive state "
+                f"({model_state!r}) but the benchmark spec declares no state "
+                "components to build it from (need eef_pos, eef_quat and a "
+                "gripper key). Rendering would emit an adapter that sends "
+                "np.zeros(8) on every step, and the evaluation would report a "
+                "success rate for a policy that never saw the robot's state. "
+                "Add the state keys to the spec, or pair this benchmark with a "
+                "model that does not require proprio."
+            )
     # Task description: try common keys (task_description, language_instruction).
     lines.append(
         f"    out[{model_task!r}] = raw_obs.get('task_description', "
