@@ -13,7 +13,15 @@ if command -v docker >/dev/null 2>&1; then
     if docker compose version >/dev/null 2>&1; then
         echo "[docker] compose v2 plugin present: $(docker compose version)"
     else
-        echo "[docker] WARN: compose v2 plugin missing — install via 'apt install docker-compose-plugin'"
+        # NOT a warning-and-success. This script is a PREREQUISITE check, and
+        # the next step in env-generator runs `docker compose build`. A host
+        # with distro Docker Engine and no `docker-compose-plugin` was told
+        # its prerequisites were ready, and failed one step later on a
+        # command this script had already noticed was missing.
+        echo "[docker] ERROR: docker is installed but the compose v2 plugin is not."
+        echo "[docker]        The next step runs 'docker compose build'."
+        echo "[docker]        Install it:  apt install docker-compose-plugin"
+        exit 1
     fi
     exit 0
 fi

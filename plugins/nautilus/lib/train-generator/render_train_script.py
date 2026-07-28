@@ -16,6 +16,7 @@ Public surface:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,22 @@ def detect_hydra_mode(entry_script_path: Path) -> bool:
     return bool(re.search(r"^\s*@hydra\.main\b", text, re.MULTILINE))
 
 
+def _module_safe(name: str) -> str:
+    """A benchmark or dataset name as a legal Python module component.
+
+    Hydra instantiates the generated adapter by dotted path, so the script's
+    own filename becomes an import path. `libero-spatial` yielded
+    `scripts.train_libero-spatial.NautilusAdapterDataset`, which is a syntax
+    error at the import, and the training script died at startup.
+
+    Anything that is not a letter, digit or underscore becomes `_`; a
+    leading digit is prefixed, since `train_2d` is fine but a bare `2d`
+    component is not.
+    """
+    safe = re.sub(r"[^0-9A-Za-z_]", "_", str(name))
+    return f"_{safe}" if safe[:1].isdigit() else safe
+
+
 def render(
     policy_spec: dict,
     dataset_spec: dict,
@@ -151,11 +168,13 @@ def render(
 
     # Outer filename
     if dataset_spec["source"] == "benchmark-native":
-        rendered_filename = f"train_{dataset_spec.get('linked_benchmark') or dataset_spec['name']}.py"
+        rendered_filename = (
+            f"train_{_module_safe(dataset_spec.get('linked_benchmark') or dataset_spec['name'])}.py"
+        )
     else:
         repo_id = options.get("repo_id", dataset_spec["name"])
         suffix = repo_id.replace("/", "_").replace("-", "_")
-        rendered_filename = f"train_lerobot_{suffix}.py"
+        rendered_filename = f"train_lerobot_{_module_safe(suffix)}.py"
 
     if hydra_mode:
         template_name = "train_script_hydra.py.template"
@@ -163,7 +182,13 @@ def render(
         template_name = "train_benchmark.py.template"
     template = (TEMPLATES_DIR / template_name).read_text()
 
-    # In Hydra mode, the adapter class lives at scripts.<stem>.NautilusAdapterDataset
+    # In Hydra mode, the adapter class lives at scripts.<stem>.NautilusAdapterDataset.
+    # The stem has to be a legal Python module name, which is why the FILENAME
+    # is normalised at the two places it is built rather than only here: a
+    # dataset called `libero-spatial` produced
+    # `scripts.train_libero-spatial.NautilusAdapterDataset`, and sanitising
+    # only the import target would have left it pointing at a file that is
+    # still named with a hyphen -- a second unimportable name instead of one.
     adapter_target = f"scripts.{Path(rendered_filename).stem}.NautilusAdapterDataset"
 
     # v2: pull optional spec extensions

@@ -204,3 +204,38 @@ def test_render_adapter_target_dotted(policy_spec, dataset_spec_maniskill):
     out = rts.render(policy_spec, dataset_spec_maniskill, "/workspace/openpi", hydra_mode=True)
     # filename derived from linked_benchmark for benchmark-native
     assert 'scripts.train_maniskill.NautilusAdapterDataset' in out
+
+
+# --- a dataset name is not automatically a Python module name ---------------
+#
+# Hydra instantiates the generated adapter by dotted path, so the script's own
+# filename becomes an import path. A dataset called `libero-spatial` produced
+# `scripts.train_libero-spatial.NautilusAdapterDataset` -- a syntax error at
+# the import, and the training script died at startup.
+#
+# Normalised where the FILENAME is built, not only where the import target is:
+# sanitising the target alone would leave it pointing at a file still named
+# with a hyphen, i.e. a second unimportable name instead of one.
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("libero-spatial", "libero_spatial"),
+        ("libero_spatial", "libero_spatial"),   # already legal, unchanged
+        ("ok.name", "ok_name"),
+        ("2d-set", "_2d_set"),                  # a component may not lead with a digit
+    ],
+)
+def test_module_safe_names(raw, expected):
+    assert rts._module_safe(raw) == expected
+
+
+def test_a_hyphenated_dataset_yields_an_importable_target():
+    """Both halves have to agree, which is the point of fixing the filename."""
+    import re as _re
+
+    name = rts._module_safe("libero-spatial")
+    filename = f"train_{name}.py"
+    target = f"scripts.{Path(filename).stem}.NautilusAdapterDataset"
+    for part in target.split("."):
+        assert _re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part), target
