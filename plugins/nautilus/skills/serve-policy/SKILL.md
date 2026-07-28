@@ -76,7 +76,7 @@ one from scratch. Read `references/contract-fields.md` before filling `spec()`.
 Then check it, fixing findings until it exits 0:
 
 ```bash
-python3 scripts/check_policy_server.py <repo>/scripts/policy_server.py
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/serve-policy/scripts/check_policy_server.py" <repo>/scripts/policy_server.py
 ```
 
 **4. Extend the container.** Two edits, no more. Append

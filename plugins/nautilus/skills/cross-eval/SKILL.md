@@ -105,7 +105,7 @@ Leave both sides running, so the summary can be reproduced.
 ## The result file
 
 ```
-python3 scripts/collect_result.py --run-log <run dir>/run.final.log \
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/cross-eval/scripts/collect_result.py" --run-log <run dir>/run.final.log \
   --out <run dir>/cross-eval-result.json --contract-json <run dir>/contract.json \
   --policy <name> --benchmark <name> --port <n> \
   --server-cmd '<verbatim>' --client-cmd '<verbatim>'
