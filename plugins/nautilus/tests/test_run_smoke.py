@@ -87,6 +87,13 @@ def test_run_smoke_nonzero_exit():
         assert exc_info.value.stage == "forward"
 
 
+#: `run_smoke` writes a freshness marker inside the container BEFORE the
+#: trainer starts, so a checkpoint left by an earlier run cannot satisfy the
+#: probe. That is one more `subprocess.run` than these mocks used to expect,
+#: and it comes first.
+MARKER_PROC = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+
 # F.11 run_smoke — clean run returns SmokeResult
 def test_run_smoke_clean():
     smoke_proc = subprocess.CompletedProcess(
@@ -97,8 +104,10 @@ def test_run_smoke_clean():
         args=[], returncode=0,
         stdout="/tmp/nautilus-smoke/ckpt.pt\n", stderr="",
     )
-    # Two subprocess.run calls happen: the smoke itself + the ckpt find
-    with patch.object(subprocess, "run", side_effect=[smoke_proc, find_proc]):
+    # Three subprocess.run calls: the freshness marker, the smoke itself,
+    # then the ckpt find.
+    with patch.object(subprocess, "run",
+                      side_effect=[MARKER_PROC, smoke_proc, find_proc]):
         result = rs.run_smoke(container="c", framework="pytorch",
                               entry_script_in_container="x.py")
     assert result.exit_code == 0
@@ -112,7 +121,8 @@ def test_run_smoke_no_loss_raises():
                                              stdout="training done", stderr="")
     find_proc = subprocess.CompletedProcess(args=[], returncode=0,
                                             stdout="/tmp/nautilus-smoke/ckpt.pt\n", stderr="")
-    with patch.object(subprocess, "run", side_effect=[smoke_proc, find_proc]):
+    with patch.object(subprocess, "run",
+                      side_effect=[MARKER_PROC, smoke_proc, find_proc]):
         with pytest.raises(rs.SmokeFailure) as exc_info:
             rs.run_smoke(container="c", framework="pytorch",
                          entry_script_in_container="x.py")
@@ -155,8 +165,10 @@ def test_assert_ckpt_saved_blocks_injection():
 
 # F.13 run_smoke — timeout
 def test_run_smoke_timeout():
+    # The marker call succeeds; the TRAINER is what times out.
     with patch.object(subprocess, "run",
-                      side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=1)):
+                      side_effect=[MARKER_PROC,
+                                   subprocess.TimeoutExpired(cmd="docker", timeout=1)]):
         with pytest.raises(rs.SmokeFailure) as exc_info:
             rs.run_smoke(container="c", framework="pytorch",
                          entry_script_in_container="x.py", timeout_s=1)
