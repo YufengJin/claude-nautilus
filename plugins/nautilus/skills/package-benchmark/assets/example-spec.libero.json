@@ -11,10 +11,26 @@
     "category": "IL",
     "container": "libero_headless"
   },
+  "tasks": [
+    "libero_spatial/task_0",
+    "libero_spatial/task_1",
+    "libero_spatial/task_2",
+    "libero_spatial/task_3",
+    "libero_spatial/task_4",
+    "libero_spatial/task_5",
+    "libero_spatial/task_6",
+    "libero_spatial/task_7",
+    "libero_spatial/task_8",
+    "libero_spatial/task_9"
+  ],
   "control_hz": 20.0,
   "images": {
     "agentview_image": {
-      "shape": [128, 128, 3],
+      "shape": [
+        128,
+        128,
+        3
+      ],
       "layout": "HWC",
       "dtype": "uint8",
       "range": "uint8",
@@ -24,7 +40,11 @@
       "notes": "robosuite renders through OpenGL, so row 0 is the floor of the scene. Declared, not corrected here: the policy contract asks for the flip and the client library performs it."
     },
     "robot0_eye_in_hand_image": {
-      "shape": [128, 128, 3],
+      "shape": [
+        128,
+        128,
+        3
+      ],
       "layout": "HWC",
       "dtype": "uint8",
       "range": "uint8",
@@ -37,18 +57,24 @@
     "robot0_eef_pos": {
       "dim": 3,
       "dtype": "float64",
-      "layout": ["eef_pos:3"]
+      "layout": [
+        "eef_pos:3"
+      ]
     },
     "robot0_eef_quat": {
       "dim": 4,
       "dtype": "float64",
-      "layout": ["eef_quat_xyzw:4"],
+      "layout": [
+        "eef_quat_xyzw:4"
+      ],
       "notes": "MuJoCo stores wxyz internally; robosuite hands this one out as xyzw. Read the order off the env, never off the convention."
     },
     "robot0_gripper_qpos": {
       "dim": 2,
       "dtype": "float64",
-      "layout": ["gripper_qpos:2"]
+      "layout": [
+        "gripper_qpos:2"
+      ]
     },
     "robot0_proprio-state": {
       "dim": 39,
@@ -70,10 +96,34 @@
     "space": "osc_pose_delta",
     "dim": 7,
     "dtype": "float64",
-    "layout": ["eef_pos_delta:3", "eef_axangle_delta:3", "gripper:1"],
-    "units": ["normalized", "normalized", "binary"],
-    "low": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
-    "high": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    "layout": [
+      "eef_pos_delta:3",
+      "eef_axangle_delta:3",
+      "gripper:1"
+    ],
+    "units": [
+      "normalized",
+      "normalized",
+      "binary"
+    ],
+    "low": [
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0,
+      -1.0
+    ],
+    "high": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
     "gripper": {
       "index": 6,
       "open": -1.0,

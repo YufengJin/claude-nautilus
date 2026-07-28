@@ -166,17 +166,65 @@ class Log:
             self.handle.close()
 
 
+def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
+    """Which task ids this run evaluates, in order.
+
+    A benchmark is a SUITE of tasks and a success rate over one of them is
+    not the benchmark's number. The spec carries the list; `--task` picks
+    one out of it, `--task-suite` filters by the id's suite prefix, and
+    `--max-tasks` truncates. `--episodes` is per task, so a run is
+    len(tasks) x episodes.
+
+    Back-compatible: a spec with no `tasks` list evaluates the captured
+    task alone, which is what this template did before the list existed.
+
+    Ids are `<suite>/<task>` where the benchmark has suites (LIBERO's
+    `libero_spatial/task_0`) and a bare name where it does not. Filtering on
+    the prefix rather than a separate field keeps one identifier per task;
+    two would drift.
+    """
+    declared = [str(t) for t in (spec.get("tasks") or [])]
+    if not declared:
+        declared = [str(spec["captured_from"]["env_id"])]
+
+    if args.task:
+        if args.task not in declared:
+            # Not an error -- the spec's list may be a subset someone
+            # captured -- but say so, because a typo here silently
+            # evaluates a task the spec never described.
+            print(f"note: --task {args.task} is not in the spec's task list {declared}",
+                  file=sys.stderr)
+        return [args.task]
+
+    tasks = declared
+    if args.task_suite:
+        tasks = [t for t in tasks if t.split("/", 1)[0] == args.task_suite]
+        if not tasks:
+            raise SystemExit(
+                f"--task-suite {args.task_suite!r} matches none of the spec's tasks "
+                f"{declared}. Refusing to evaluate a different suite than the one asked "
+                "for: a run over the wrong suite measures something else and its number "
+                "is not comparable with anything."
+            )
+    if args.max_tasks is not None:
+        if args.max_tasks < 1:
+            raise SystemExit(f"--max-tasks must be >= 1, got {args.max_tasks}")
+        tasks = tasks[: args.max_tasks]
+    return tasks
+
+
 def run(args: argparse.Namespace) -> int:
     spec = load_spec(args.spec)
     cameras, state_decls = declarations(spec)
-    task_id = args.task or spec["captured_from"]["env_id"]
+    task_ids = resolve_tasks(spec, args)
+    label = str(task_ids[0]) if len(task_ids) == 1 else f"{args.task_suite or 'suite'}-x{len(task_ids)}"
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    run_dir = args.log_dir / "eval" / f"{str(task_id).replace('/', '_')}--{stamp}"
+    run_dir = args.log_dir / "eval" / f"{label.replace('/', '_')}--{stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
     log = Log(run_dir / "eval.log")
     log(f"args      {vars(args)}")
-    log(f"benchmark {spec['benchmark_name']} task {task_id}")
+    log(f"benchmark {spec['benchmark_name']} tasks {task_ids}")
 
     frames: list[np.ndarray] = []
     video_key = next(
@@ -223,12 +271,19 @@ def run(args: argparse.Namespace) -> int:
             # only party that knows which rows were actually executed.
             queue = ChunkQueue(merge=action_spec.merge, threshold=0.5)
 
-            for episode in range(args.episodes):
-                env, language = make_env(task_id, args.seed + episode)
-                raw = reset_env(env, args.seed + episode)
+            # Tasks outer, episodes inner. `--episodes` is PER TASK, so a
+            # run is len(tasks) x episodes; the seed advances across the
+            # whole run rather than restarting per task, or task 2 replays
+            # task 1's seeds and the two are not independent samples.
+            plan = [(t, e) for t in task_ids for e in range(args.episodes)]
+            for index, (task_id, episode) in enumerate(plan):
+                if index and episode == 0:
+                    log(f"task      {task_id}")
+                env, language = make_env(task_id, args.seed + index)
+                raw = reset_env(env, args.seed + index)
                 # Discard the previous episode's un-executed chunk on both sides.
                 # Skipping this replays its tail into the new episode, silently.
-                client.reset(episode=episode, task=language or None, seed=args.seed + episode)
+                client.reset(episode=index, task=language or None, seed=args.seed + index)
                 queue.clear()
 
                 success, total_reward, steps = False, 0.0, 0
@@ -252,18 +307,33 @@ def run(args: argparse.Namespace) -> int:
                         break
 
                 episodes.append({
-                    "episode": episode, "task": str(task_id), "steps": steps,
+                    "episode": index, "task": str(task_id), "steps": steps,
                     "return": total_reward, "success": bool(success),
-                    "seed": args.seed + episode,
+                    "seed": args.seed + index,
                 })
-                log(f"episode {episode}: steps={steps} return={total_reward:.3f} success={success}")
+                log(f"episode {index}: task={task_id} steps={steps} "
+                    f"return={total_reward:.3f} success={success}")
                 if hasattr(env, "close"):
                     env.close()
 
         successes = sum(1 for e in episodes if e["success"])
+        by_task: dict[str, dict[str, Any]] = {}
+        for e in episodes:
+            bucket = by_task.setdefault(e["task"], {"episodes": 0, "successes": 0})
+            bucket["episodes"] += 1
+            bucket["successes"] += int(e["success"])
+        for bucket in by_task.values():
+            bucket["success_rate"] = bucket["successes"] / bucket["episodes"]
+
         results = {
             "benchmark": spec["benchmark_name"],
-            "task": str(task_id),
+            # `task` stays singular and is the first id when several ran, so
+            # a reader of an old results.json is not silently handed a list.
+            "task": str(task_ids[0]),
+            "tasks": [str(t) for t in task_ids],
+            "task_suite": args.task_suite,
+            "episodes_per_task": args.episodes,
+            "per_task": by_task,
             "policy_addr": args.policy_addr,
             "episodes": len(episodes),
             "successes": successes,
@@ -275,6 +345,11 @@ def run(args: argparse.Namespace) -> int:
             "per_episode": episodes,
         }
         (run_dir / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+        for name, bucket in by_task.items():
+            log(f"task {name}: success_rate {bucket['success_rate']:.3f} "
+                f"over {bucket['episodes']} episode(s)")
+        log(f"Total episodes: {results['episodes']}")
+        log(f"Total success rate: {results['success_rate']:.3f}")
         log(f"success_rate {results['success_rate']:.3f} over {results['episodes']} episode(s)")
         log(f"results   {run_dir / 'results.json'}")
 
@@ -303,8 +378,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--policy-addr", required=True, help="host:port of the policy server")
     parser.add_argument("--spec", type=Path, default=REPO_ROOT / ".nautilus" / "benchmark-spec.json")
-    parser.add_argument("--task", default=None, help="Task id; defaults to the spec's captured task.")
-    parser.add_argument("--episodes", type=int, default=10)
+    parser.add_argument("--task", default=None,
+                        help="Evaluate exactly this task id, ignoring the spec's list.")
+    parser.add_argument("--task-suite", default=None,
+                        help="Evaluate every task in the spec whose id starts with "
+                             "'<suite>/'. A benchmark is a suite and one task's success "
+                             "rate is not the benchmark's number.")
+    parser.add_argument("--max-tasks", type=int, default=None,
+                        help="Evaluate at most this many tasks, from the front of the "
+                             "list. The run is min(tasks, this) x --episodes.")
+    parser.add_argument("--episodes", type=int, default=10,
+                        help="Episodes PER TASK.")
     parser.add_argument("--max-steps", type=int, default=500)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--log-dir", type=Path, default=REPO_ROOT / "logs")

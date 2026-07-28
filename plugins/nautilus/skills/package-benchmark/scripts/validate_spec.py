@@ -280,6 +280,33 @@ def validate(spec: dict, schema: dict) -> Report:
     if isinstance(captured, dict):
         if captured.get("env_id") and captured.get("env_id") == captured.get("verify_env_id"):
             report.error("captured_from", "verify_env_id is the same task as env_id; the cross-check proves nothing")
+
+    # `tasks` -- optional, but wrong is worse than absent.
+    #
+    # A benchmark is a SUITE and a success rate over one task is not the
+    # benchmark's number: it is one scene, and a policy that overfits one
+    # scene reports 1.0. `run_eval.py --task-suite` filters this list by the
+    # id's prefix, so a list that does not contain the captured task means
+    # the default run evaluates something the spec never described.
+    tasks = spec.get("tasks")
+    if tasks is not None:
+        if not isinstance(tasks, list) or not tasks:
+            report.error("tasks", "must be a non-empty list of task ids, or absent")
+        elif not all(isinstance(x, str) and x for x in tasks):
+            report.error("tasks", "every entry must be a non-empty string")
+        elif len(set(tasks)) != len(tasks):
+            dupes = sorted({x for x in tasks if tasks.count(x) > 1})
+            report.error("tasks", f"duplicate ids {dupes}; a repeated task is counted twice")
+        else:
+            env_id = (spec.get("captured_from") or {}).get("env_id")
+            if env_id and env_id not in tasks:
+                report.error(
+                    "tasks",
+                    f"does not contain captured_from.env_id ({env_id!r}); the task the "
+                    "spec was captured on is the one every field in it describes",
+                )
+            if any("<UNKNOWN>" in x for x in tasks):
+                report.error("tasks", "contains <UNKNOWN>")
     return report
 
 

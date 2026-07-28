@@ -90,7 +90,7 @@ slots, and rejects `<UNKNOWN>`.
 
 Copy `assets/run_eval.py.template` to `<repo>/scripts/run_eval.py` and fill the four slots
 marked `REQUIRED`. The rest — declarations, chunk queue, logging, results file — reads the
-spec at runtime; do not rewrite it. A demo run is `--episodes 1`.
+spec at runtime; do not rewrite it. `--episodes` is per task; `--task-suite`/`--max-tasks` select from the spec's `tasks` list.
 
 Copy `assets/stub_policy_server.py` to `<repo>/tests/stub_policy_server.py` verbatim: it
 builds a random policy from the spec, which is what makes the spec a tested claim.

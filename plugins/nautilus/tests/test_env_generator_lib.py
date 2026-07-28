@@ -231,3 +231,82 @@ def test_an_unknown_gripper_convention_refuses_instead_of_no_opping():
     )
     assert "raise RuntimeError" not in ok
     assert "Conventions already match" in ok
+
+
+def _resolve_tasks_fn():
+    """`resolve_tasks` out of the run_eval template, without executing the
+    benchmark-specific REQUIRED stubs around it."""
+    import argparse as _ap
+    import textwrap
+    src = (Path(__file__).resolve().parents[1] / "skills" / "package-benchmark"
+           / "assets" / "run_eval.py.template").read_text()
+    start = src.index("def resolve_tasks(")
+    end = src.index("def run(args:", start)
+    ns: dict = {"argparse": _ap, "sys": sys, "Any": object}
+    exec(textwrap.dedent(src[start:end]), ns)
+    return ns["resolve_tasks"]
+
+
+def _ns(**kw):
+    import argparse as _ap
+    d = {"task": None, "task_suite": None, "max_tasks": None}
+    d.update(kw)
+    return _ap.Namespace(**d)
+
+
+SUITE_SPEC = {
+    "captured_from": {"env_id": "libero_spatial/task_0"},
+    "tasks": [f"libero_spatial/task_{i}" for i in range(4)]
+             + [f"libero_object/task_{i}" for i in range(3)],
+}
+
+
+def test_a_suite_is_evaluated_as_a_suite_not_as_one_task():
+    """A benchmark is a SUITE and a success rate over one task is one
+    scene's number, which a policy that overfits that scene reports as 1.0.
+
+    The template evaluated `captured_from.env_id` alone, so a harness asking
+    for `--task-suite libero_spatial --max-tasks 3` had no way to say it and
+    the agent had to rewrite parts of the runner the skill says not to
+    rewrite."""
+    resolve = _resolve_tasks_fn()
+    assert resolve(SUITE_SPEC, _ns(task_suite="libero_spatial")) == [
+        f"libero_spatial/task_{i}" for i in range(4)
+    ]
+    assert resolve(SUITE_SPEC, _ns(task_suite="libero_spatial", max_tasks=3)) == [
+        f"libero_spatial/task_{i}" for i in range(3)
+    ]
+
+
+def test_a_spec_without_a_task_list_still_runs_the_captured_task():
+    """Back-compatible: every spec written before `tasks` existed keeps the
+    behaviour it was validated with."""
+    resolve = _resolve_tasks_fn()
+    assert resolve({"captured_from": {"env_id": "x/y"}}, _ns()) == ["x/y"]
+
+
+def test_an_unmatched_suite_refuses_rather_than_evaluating_another_one():
+    """Silently falling back to the full list would run a different suite
+    than the one asked for, and its number is not comparable with
+    anything -- the failure the suite flags exist to prevent."""
+    resolve = _resolve_tasks_fn()
+    with pytest.raises(SystemExit) as exc:
+        resolve(SUITE_SPEC, _ns(task_suite="libero_goal"))
+    assert "libero_goal" in str(exc.value)
+
+
+def test_validate_spec_rejects_a_task_list_missing_the_captured_task():
+    import json as _json
+    import subprocess as _sp
+    import tempfile
+
+    root = Path(__file__).resolve().parents[1] / "skills" / "package-benchmark"
+    good = _json.loads((root / "assets" / "example-spec.libero.json").read_text())
+    good["tasks"] = ["libero_spatial/task_9", "libero_spatial/task_9"]
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        _json.dump(good, fh)
+        path = fh.name
+    out = _sp.run([sys.executable, str(root / "scripts" / "validate_spec.py"), path],
+                  capture_output=True, text=True)
+    assert out.returncode != 0
+    assert "duplicate" in out.stdout + out.stderr

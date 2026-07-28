@@ -99,6 +99,22 @@ for months. Nothing raised. The generated `run_eval.py` returns the instruction 
 function that builds the environment, so the two cannot drift apart, and `source` is what
 tells whoever fills that function where to get it.
 
+## `tasks`
+
+The full list of task ids this benchmark can evaluate, `<suite>/<task>` where
+the benchmark has suites and a bare name where it does not. Optional; a spec
+without it evaluates `captured_from.env_id` alone.
+
+Write it, though. A benchmark is a suite and **a success rate over one task is
+not the benchmark's number** — it is one scene, and a policy that overfits one
+scene reports 1.0. `run_eval.py` takes `--task-suite` to filter this list by
+prefix, `--max-tasks` to truncate it, and treats `--episodes` as per task, so a
+run is `min(tasks, max_tasks) x episodes`.
+
+One identifier per task, and the suite is its prefix rather than a second
+field: two identifiers for the same thing drift, and the one that drifts is
+always the one nothing validates.
+
 ## Validating
 
 ```bash
