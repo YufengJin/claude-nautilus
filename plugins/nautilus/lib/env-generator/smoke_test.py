@@ -531,9 +531,23 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
 # ---------------------------------------------------------------------------
 
 def run_host_prereq(repo: Path) -> str:
+    """`pass` / `fail` / `missing`.
+
+    `missing` rather than `skipped`, and `main` treats it as fatal. The
+    caller asked for this check by passing `--check-prereqs`; a rendered
+    repo is supposed to carry `docker/check_prereqs.sh` -- both install.md
+    templates tell the user to run it -- so its absence means the render
+    did not finish, not that there was nothing to verify.
+
+    Returning `skipped` here made `--check-prereqs --build --up` report
+    success on a repo where no host check ran at all. `lib/ci/
+    check_skill_size.py` already carries this lesson in its own docstring:
+    "Finding nothing to check is a failure, not a pass. A gate that reports
+    success because it looked in the wrong place is worse than no gate."
+    """
     script = repo / "docker" / "check_prereqs.sh"
     if not script.is_file():
-        return "skipped"
+        return "missing"
     rc = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60).returncode
     return "pass" if rc == 0 else "fail"
 
@@ -636,7 +650,7 @@ def main() -> int:
 
     if args.check_prereqs:
         s.host_prereq = run_host_prereq(repo)
-        if s.host_prereq == "fail":
+        if s.host_prereq in ("fail", "missing"):
             s.overall = compute_overall(s)
             print(json.dumps({"smoke": _to_dict(s)}, indent=2))
             return 2

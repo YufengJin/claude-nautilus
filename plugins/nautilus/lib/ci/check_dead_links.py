@@ -87,6 +87,16 @@ POINTER_ROOTS = {
     "plugins",
     "references",
     "skills",
+    # Omitted until 2026-07-28, while the resolver's own docstring said
+    # "Plugin root covers `lib/`, `templates/` and `mcp/`". Four live
+    # pointers -- three train-generator templates and one env-generator --
+    # were therefore never checked, and a rename would have left the
+    # instruction naming them intact and broken.
+    #
+    # Safe by this set's own admission criterion: no skill writes a
+    # `templates/` directory into a target repo, so the token can only mean
+    # this repo. Verified by grep over skills/ before adding.
+    "templates",
 }
 
 # A pointer names a file, so it ends in an extension we ship. This also filters

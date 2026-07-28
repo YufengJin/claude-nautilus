@@ -179,13 +179,32 @@ def _gen_format_detection(per_bench: List[Dict[str, Any]]) -> str:
     return "\n".join(out_lines)
 
 
+#: Sentinel reason meaning "the specs did not say". Distinct from any
+#: decision, because the rendered body has to tell "nothing to do" from "we
+#: do not know what to do" -- the previous version emitted the same no-op
+#: for both, under a comment reading `# Conventions already match`, directly
+#: below a docstring saying the convention was unknown. Two contradictory
+#: statements in one generated function, and the confident one is the one a
+#: reader acts on.
+UNRESOLVED_GRIPPER = (
+    "<UNKNOWN> gripper convention in the model or benchmark spec — "
+    "refusing to guess; fill `gripper.open`/`gripper.close` on both sides"
+)
+
+
 def _decide_postprocess(model_g: Dict[str, Any], bench_g: Dict[str, Any]
                         ) -> Tuple[bool, bool, str]:
     """Return (needs_normalize, needs_invert, reason)."""
     mo, mc = model_g.get("open"), model_g.get("close")
     bo, bc = bench_g.get("open"), bench_g.get("close")
     if any(v == "<UNKNOWN>" for v in (mo, mc, bo, bc)):
-        return False, False, "<UNKNOWN> gripper convention — postprocess left as no-op; please fill manually"
+        # UNRESOLVED, and it must not read as "no transform needed". A
+        # gripper convention that is wrong rather than absent inverts
+        # open/close: the robot closes where it should open, every episode
+        # fails on contact, and the server, the run and the success rate
+        # all report normally. The rollout is invalidated in the one way
+        # nothing downstream can detect.
+        return False, False, UNRESOLVED_GRIPPER
 
     needs_normalize = (
         isinstance(mo, (int, float)) and isinstance(mc, (int, float))
@@ -231,7 +250,13 @@ def _gen_postprocess_one(bench_name: str, model_g: Dict[str, Any],
         )
     if needs_inv:
         lines.append(f"    action = _invert_gripper(action, index={idx})")
-    if not needs_norm and not needs_inv:
+    if reason == UNRESOLVED_GRIPPER:
+        # Raise at the first inference call rather than return the action
+        # untouched. A loud failure the moment the server is used is
+        # recoverable; a silent wrong transform is a cohort of invalid
+        # rollouts that grade as ordinary failures.
+        lines.append(f"    raise RuntimeError({reason!r})")
+    elif not needs_norm and not needs_inv:
         lines.append(f"    # Conventions already match — no transform needed.")
     lines.append(f"    return action")
     return "\n".join(lines)
