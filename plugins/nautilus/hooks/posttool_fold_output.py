@@ -197,7 +197,23 @@ def main() -> int:
                                         "through unfolded."})
         return 0
 
-    response = payload.get("tool_response")
+    # "Every degraded path emits a `systemMessage`" -- see the module
+    # docstring -- and this one did not. It is the ONE path a host-side
+    # payload change would take: drop `tool_response` from Bash PostToolUse
+    # and folding stops for every tool at once, silently, until a pytest log
+    # has already filled the context.
+    #
+    # ABSENT and NULL are told apart on purpose. A missing key means the
+    # payload is not the shape this hook was written against, which is worth
+    # saying every time. An explicit null means the tool produced nothing,
+    # which is ordinary and would be pure noise to announce.
+    if "tool_response" not in payload:
+        emit({"systemMessage": PREFIX + "payload carries no `tool_response` key; "
+                                        "output passed through unfolded. If this "
+                                        "repeats, the host's PostToolUse payload "
+                                        "shape has changed and folding is off."})
+        return 0
+    response = payload["tool_response"]
     if response is None:
         return 0
 

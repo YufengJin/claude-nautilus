@@ -369,3 +369,49 @@ def test_a_file_with_no_frontmatter_is_not_a_failure(tmp_path):
     f = tmp_path / "plain.md"
     f.write_text("# just a heading\n")
     assert m.check_file(f)[0] == "none"
+
+
+# --- the one degraded path that stayed quiet --------------------------------
+#
+# posttool_fold_output's module docstring: "Every degraded path emits a
+# `systemMessage`, because a silent no-op here is invisible until the context
+# is already gone." The `tool_response is None` branch returned 0 and said
+# nothing -- and it is the exact path a host-side payload change would take.
+# Drop `tool_response` from Bash PostToolUse and folding stops for every tool
+# at once, silently, until a pytest log has already filled the window.
+
+
+def _run_hook(payload: dict) -> tuple[int, str]:
+    import json
+    import subprocess
+    import sys
+
+    hook = Path(__file__).resolve().parents[1] / "hooks" / "posttool_fold_output.py"
+    p = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload),
+                       capture_output=True, text=True, timeout=120)
+    return p.returncode, p.stdout + p.stderr
+
+
+def test_a_missing_tool_response_key_is_announced():
+    """Absent means the payload is not the shape this hook expects."""
+    rc, out = _run_hook({"tool_name": "Bash"})
+    assert rc == 0                      # PostToolUse can never block
+    assert "systemMessage" in out, out
+    assert "tool_response" in out
+
+
+def test_an_explicit_null_tool_response_stays_quiet():
+    """Present-and-null means the tool produced nothing, which is ordinary.
+
+    Without this half the fix would announce on every empty result, and a
+    hook that talks constantly is one whose messages stop being read.
+    """
+    rc, out = _run_hook({"tool_name": "Bash", "tool_response": None})
+    assert rc == 0
+    assert "systemMessage" not in out, out
+
+
+def test_output_too_small_to_fold_stays_quiet():
+    rc, out = _run_hook({"tool_name": "Bash", "tool_response": "hello"})
+    assert rc == 0
+    assert "systemMessage" not in out, out
