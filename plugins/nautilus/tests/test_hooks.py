@@ -265,3 +265,107 @@ def test_audit_warns_when_it_cannot_write():
 
 def test_audit_warns_on_a_bad_payload():
     assert "systemMessage" in run("agent_audit_log.py", None, raw="]not json[")
+
+
+# --- the destructive-command guard must cover the shell's own spellings -----
+#
+# From the Codex audit's `plugin-surface` shard. Two rules matched only the
+# most literal form of what they exist to stop:
+#
+#   `rm -rf ~(\s|$|/\s*$)`      let `rm -rf ~/*` through -- the `/` had to be
+#                               the END of the argument, and a glob is not --
+#                               and never saw `"$HOME"/*` at all
+#   `chmod -R 0?777 /(\s|$)`    let `chmod -R 777 /*` through, while its own
+#                               sibling rule for `rm` already read
+#                               `/(\s|$|\*)`
+#
+# Both spellings expand to exactly what the rule is for. Parameterised in
+# both directions, because a guard that only ever sees the case it blocks is
+# indistinguishable from one that blocks everything -- and one that blocks
+# ordinary cleanup gets worked around, which costs more than it saves.
+
+import importlib.util as _ilu
+
+_GUARD_SPEC = _ilu.spec_from_file_location(
+    "_bash_guard", Path(__file__).resolve().parents[1] / "hooks" / "pretool_bash_guard.py"
+)
+_BASH_GUARD = _ilu.module_from_spec(_GUARD_SPEC)
+_GUARD_SPEC.loader.exec_module(_BASH_GUARD)
+
+
+def _guard_blocks(command: str) -> bool:
+    return any(rx.search(command) for rx, _label, _why in _BASH_GUARD.RULES)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf ~",
+        "rm -rf ~/",
+        "rm -rf ~/*",
+        'rm -rf "$HOME"/*',
+        "rm -rf $HOME",
+        "rm -rf ${HOME}/*",
+        "chmod -R 777 /",
+        "chmod -R 777 /*",
+        "chmod -R 0777 /*",
+    ],
+)
+def test_the_guard_blocks_destructive_spellings(command):
+    assert _guard_blocks(command), f"slipped through: {command}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf ~/scratch",
+        "rm -rf $HOME/.cache/tmp",
+        "rm -rf ./build",
+        "chmod -R 777 /app/data",
+        "chmod -R 755 /",
+    ],
+)
+def test_the_guard_leaves_scoped_commands_alone(command):
+    assert not _guard_blocks(command), f"over-blocked: {command}"
+
+
+# --- a CI gate that cannot fail is worse than no gate -----------------------
+
+def _check_frontmatter_mod():
+    spec = _ilu.spec_from_file_location(
+        "_cf", Path(__file__).resolve().parents[1] / "lib" / "ci" / "check_frontmatter.py"
+    )
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_unterminated_frontmatter_fails_even_when_it_parses(tmp_path):
+    """`---` with no closing delimiter, and valid YAML after it.
+
+    `split_frontmatter` handed the rest of the file to PyYAML "so the YAML
+    parser reports it", and PyYAML did not: `title: foo` is a perfectly good
+    mapping, so the gate exited 0 on malformed frontmatter. The guarantee
+    was in the docstring and in nothing else.
+    """
+    m = _check_frontmatter_mod()
+    f = tmp_path / "bad.md"
+    f.write_text("---\ntitle: foo\nlayout: bar\n")
+    status, detail = m.check_file(f)
+    assert status == "fail", (status, detail)
+    assert "never closes" in (detail or "")
+
+
+def test_well_formed_frontmatter_still_passes(tmp_path):
+    """The other direction: the new refusal must not fire on a good file."""
+    m = _check_frontmatter_mod()
+    f = tmp_path / "good.md"
+    f.write_text("---\nname: x\ndescription: y\n---\n\nbody\n")
+    assert m.check_file(f)[0] == "ok"
+
+
+def test_a_file_with_no_frontmatter_is_not_a_failure(tmp_path):
+    m = _check_frontmatter_mod()
+    f = tmp_path / "plain.md"
+    f.write_text("# just a heading\n")
+    assert m.check_file(f)[0] == "none"

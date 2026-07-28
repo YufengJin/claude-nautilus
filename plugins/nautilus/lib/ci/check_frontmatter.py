@@ -39,12 +39,27 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "build", "dist"}
 DEFAULT_ROOTS = [Path(__file__).resolve().parents[4]]
 
 
+class UnterminatedFrontmatter(ValueError):
+    """Opened with `---` and never closed.
+
+    Its own type so the caller reports the real cause. Handing the rest of
+    the file to PyYAML instead produced a clean parse of a valid mapping and
+    an exit code of 0.
+    """
+
+
 def split_frontmatter(text: str) -> str | None:
     """Return the raw frontmatter block, or None if the file has none.
 
     A file "has frontmatter" only if its very first line is exactly `---`.
-    A file that opens with `---` but never closes it is a defect, not an
-    absence: we return the rest of the file so the YAML parser reports it.
+
+    Unterminated frontmatter raises. It used to return the rest of the file
+    "so the YAML parser reports it", and the YAML parser mostly did not: a
+    file opening `---` with `title: foo` and no closing delimiter is a
+    perfectly valid mapping, so PyYAML accepted it and the gate passed. That
+    is a guarantee stated in a docstring and enforced by nothing -- and a CI
+    gate that cannot fail on malformed input is worse than no gate, because
+    it is read as proof.
     """
     lines = text.splitlines()
     if not lines or lines[0].strip() != DELIMITER:
@@ -52,7 +67,10 @@ def split_frontmatter(text: str) -> str | None:
     for i in range(1, len(lines)):
         if lines[i].strip() == DELIMITER:
             return "\n".join(lines[1:i])
-    return "\n".join(lines[1:])
+    raise UnterminatedFrontmatter(
+        f"opens with {DELIMITER!r} on line 1 and never closes it "
+        f"({len(lines)} lines read). Frontmatter needs a closing {DELIMITER!r}."
+    )
 
 
 def check_file(path: Path) -> tuple[str, str | None]:
@@ -62,7 +80,10 @@ def check_file(path: Path) -> tuple[str, str | None]:
     except (OSError, UnicodeDecodeError) as exc:
         return "fail", f"unreadable: {exc}"
 
-    block = split_frontmatter(text)
+    try:
+        block = split_frontmatter(text)
+    except UnterminatedFrontmatter as exc:
+        return "fail", str(exc)
     if block is None:
         return "none", None
     if not block.strip():

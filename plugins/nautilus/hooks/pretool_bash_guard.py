@@ -38,7 +38,20 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
         "directory you actually mean.",
     ),
     (
-        re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+~(\s|$|/\s*$)"),
+        # `~`, `$HOME`, `${HOME}`, quoted or not, bare or with a trailing
+        # `/` or `/*`. The old pattern was `~(\s|$|/\s*$)`, which let
+        # `rm -rf ~/*` through -- the `/` had to be the END of the argument,
+        # and a glob is not. `"$HOME"/*` was never matched at all. Both
+        # expand to exactly what the rule exists to stop.
+        #
+        # A NAMED subdirectory still passes: `rm -rf ~/scratch` is not this
+        # rule's business, and a guard that blocks ordinary cleanup gets
+        # worked around, which costs more than it saves.
+        re.compile(
+            r"""\brm\s+-[a-z]*r[a-z]*f?\s+"""
+            r"""["']?(?:~|\$\{?HOME\}?)["']?"""
+            r"""(?:/["']?)?(?:\*)?\s*(?:$|[;&|])"""
+        ),
         "a recursive delete of the home directory",
         "That removes the whole home directory, including the container caches "
         "a rebuild would otherwise reuse. Name the directory you actually mean.",
@@ -87,7 +100,11 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
         "volumes this session created, by name.",
     ),
     (
-        re.compile(r"\bchmod\s+-R\s+0?777\s+/(\s|$)"),
+        # `/*` too. Its sibling rule for `rm` already reads `/(\s|$|\*)`;
+        # this one stopped at `/(\s|$)`, so `chmod -R 777 /*` -- which the
+        # shell expands to every top-level directory -- was allowed by the
+        # guard that exists to stop exactly that.
+        re.compile(r"\bchmod\s+-R\s+0?777\s+/(\s|$|\*)"),
         "a recursive world-writable chmod of the filesystem root",
         "That makes the whole filesystem world-writable. Scope it to the path "
         "that actually needs it.",
