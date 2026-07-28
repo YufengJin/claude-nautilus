@@ -21,9 +21,13 @@ Look at it without writing code:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+import threading
+import time
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +188,110 @@ class Policy(BasePolicy):
         return chunk
 
 
+class ServingRecord(BasePolicy):
+    """Wraps a policy and keeps the serving numbers an operator asks for.
+
+    "Did anything connect, how many actions did I serve, how fast" is the
+    first question about a server that is up, and answering it from the
+    server's own process is the only way to answer it honestly -- the
+    client's results file is the client's account of the same conversation.
+
+    Written to `<repo>/.nautilus/serving-session.json` beside `serving.md`:
+    that file records the contract this server promises, this one records
+    what it actually did. Rewritten in place as the run proceeds, so it is
+    useful while a long evaluation is still going and survives a server
+    killed without a clean shutdown.
+
+    Delegates everything. A wrapper rather than counters inside `Policy`
+    because `Policy.__init__` and both its hot methods are yours to fill in,
+    and bookkeeping wedged between two `TODO(nautilus)` markers is
+    bookkeeping that gets edited out.
+    """
+
+    def __init__(self, inner: BasePolicy, path: Path, *, flush_every: int = 50) -> None:
+        self._inner = inner
+        self._path = path
+        self._flush_every = max(1, flush_every)
+        self._lock = threading.Lock()
+        self._started = time.time()
+        self._sessions = 0
+        self._episodes = 0
+        self._inferences = 0
+        self._latencies: list[float] = []
+        self._last_client: float | None = None
+        self._write()
+
+    # -- the serving surface, delegated ---------------------------------
+    def spec(self, hello: ClientHello) -> tuple[ObsSpec, ActionSpec]:
+        with self._lock:
+            self._sessions += 1
+            self._last_client = time.time()
+        self._write()
+        return self._inner.spec(hello)
+
+    def info(self) -> PolicyInfo:
+        return self._inner.info()
+
+    def capabilities(self) -> Capabilities:
+        return self._inner.capabilities()
+
+    def reset(self, request: ResetRequest | None = None) -> Mapping[str, Any]:
+        with self._lock:
+            self._episodes += 1
+        return self._inner.reset(request)
+
+    def get_action(self, obs: Observation, **kwargs: Any) -> NDArray[np.float32]:
+        t0 = time.perf_counter()
+        try:
+            return self._inner.get_action(obs, **kwargs)
+        finally:
+            dt = (time.perf_counter() - t0) * 1000.0
+            with self._lock:
+                self._inferences += 1
+                self._latencies.append(dt)
+                due = self._inferences % self._flush_every == 0
+            if due:
+                self._write()
+
+    def close(self) -> None:
+        self._write()
+        self._inner.close()
+
+    # -- the record -----------------------------------------------------
+    def _snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            lat = sorted(self._latencies)
+            n = len(lat)
+            def pct(q: float) -> float | None:
+                return round(lat[min(n - 1, int(q * n))], 3) if n else None
+            return {
+                "policy": POLICY_ID,
+                "started_at": datetime.fromtimestamp(self._started, timezone.utc).isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "uptime_seconds": round(time.time() - self._started, 3),
+                "sessions": self._sessions,
+                "episodes": self._episodes,
+                "inferences": self._inferences,
+                "last_client_at": (
+                    datetime.fromtimestamp(self._last_client, timezone.utc).isoformat()
+                    if self._last_client else None
+                ),
+                "latency_ms": {"p50": pct(0.50), "p95": pct(0.95),
+                               "max": round(lat[-1], 3) if n else None},
+            }
+
+    def _write(self) -> None:
+        # Best effort, always. A server that dies because it could not write
+        # its own statistics is a server that traded the run for a metric.
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._snapshot(), indent=2) + "\n")
+            tmp.replace(self._path)
+        except OSError as exc:
+            log.debug("serving record not written: %s", exc)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 inside a container")
@@ -195,6 +303,12 @@ def main() -> None:
         help="skip the checkpoint load; verifies the contract, not the policy",
     )
     parser.add_argument("--api-token", default=None)
+    parser.add_argument(
+        "--serving-record",
+        default=str(_REPO_ROOT / ".nautilus" / "serving-session.json"),
+        help="where to keep the serving numbers: sessions, episodes, "
+             "inferences and latency, rewritten as the run proceeds",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -202,8 +316,10 @@ def main() -> None:
         log.warning("--random-weights: actions are noise; only the contract is under test")
 
     policy = Policy(args.checkpoint, random_weights=args.random_weights)
+    record = ServingRecord(policy, Path(args.serving_record))
+    log.info("serving record %s", args.serving_record)
     PolicyServer(
-        policy,
+        record,
         host=args.host,
         port=args.port,
         api_token=args.api_token,

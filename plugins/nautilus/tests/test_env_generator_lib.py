@@ -310,3 +310,87 @@ def test_validate_spec_rejects_a_task_list_missing_the_captured_task():
                   capture_output=True, text=True)
     assert out.returncode != 0
     assert "duplicate" in out.stdout + out.stderr
+
+
+def _serving_record_cls():
+    """`ServingRecord` out of the policy_server template, without the
+    `TODO(nautilus)` body around it."""
+    import ast, threading, time, json as _json, types
+    from datetime import datetime, timezone
+
+    src = (Path(__file__).resolve().parents[1] / "skills" / "serve-policy"
+           / "assets" / "policy_server.py").read_text()
+    node = next(n for n in ast.parse(src).body
+                if isinstance(n, ast.ClassDef) and n.name == "ServingRecord")
+
+    class BasePolicy:
+        def __init_subclass__(cls, **kw): pass
+
+    ns = dict(BasePolicy=BasePolicy, threading=threading, time=time, json=_json,
+              datetime=datetime, timezone=timezone, Path=Path, Any=object,
+              POLICY_ID="stub", log=types.SimpleNamespace(debug=lambda *a: None),
+              ClientHello=object, ObsSpec=object, ActionSpec=object,
+              PolicyInfo=object, Capabilities=object, ResetRequest=object,
+              Observation=object, Mapping=dict, NDArray=object)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), "<t>", "exec"), ns)
+    return ns["ServingRecord"], BasePolicy
+
+
+def test_the_server_records_what_it_actually_served(tmp_path):
+    """"Did anything connect, how many actions did I serve, how fast" is the
+    first question about a server that is up, and only the server's own
+    process can answer it -- the client's results file is the client's
+    account of the same conversation.
+
+    A wrapper rather than counters inside `Policy`, because that class's
+    `__init__` and both its hot methods are `TODO(nautilus)` slots the agent
+    fills in, and bookkeeping wedged between two markers is bookkeeping that
+    gets edited out."""
+    ServingRecord, BasePolicy = _serving_record_cls()
+
+    calls = []
+
+    class Inner(BasePolicy):
+        def spec(self, h): calls.append("spec"); return ("obs", "act")
+        def reset(self, r=None): calls.append("reset"); return {}
+        def get_action(self, o, **k): calls.append("act"); return [0.0]
+        def close(self): calls.append("close")
+        def info(self): return "i"
+        def capabilities(self): return "c"
+
+    path = tmp_path / ".nautilus" / "serving-session.json"
+    rec = ServingRecord(Inner(), path, flush_every=2)
+
+    # Written before a client ever arrives: an `inferences` of 0 on a server
+    # that has been up is a client that never came, which is invisible from
+    # the client side.
+    assert path.is_file()
+    assert json.loads(path.read_text())["inferences"] == 0
+
+    rec.spec(None)
+    rec.reset()
+    for _ in range(4):
+        rec.get_action(None)
+    rec.close()
+
+    doc = json.loads(path.read_text())
+    assert (doc["sessions"], doc["episodes"], doc["inferences"]) == (1, 1, 4)
+    assert doc["latency_ms"]["p50"] is not None
+    assert doc["last_client_at"]
+    # Everything is delegated -- the wrapper must not swallow a call.
+    assert calls == ["spec", "reset", "act", "act", "act", "act", "close"]
+
+
+def test_a_serving_record_that_cannot_be_written_does_not_kill_the_server(tmp_path):
+    """A server that dies because it could not write its own statistics has
+    traded the run for a metric."""
+    ServingRecord, BasePolicy = _serving_record_cls()
+
+    class Inner(BasePolicy):
+        def get_action(self, o, **k): return [0.0]
+        def close(self): pass
+
+    blocked = tmp_path / "afile"
+    blocked.write_text("not a directory")
+    rec = ServingRecord(Inner(), blocked / "sub" / "rec.json")
+    assert rec.get_action(None) == [0.0]
