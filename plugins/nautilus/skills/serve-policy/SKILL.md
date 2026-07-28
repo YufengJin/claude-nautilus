@@ -59,8 +59,8 @@ benchmark: that needs no new server.
 
 **1. Confirm the ground.** A base image built by `dockerize-repo` must exist at
 `<repo>/docker/`, and `<repo>/docker/.classification` must read `policy`. If
-`docker/` is missing, stop and say so; do not build one here. Run the source-pin
-check.
+`docker/` is missing, stop and say so; do not build one here. Run
+`../package-benchmark/scripts/check_source_pin.py --repo <repo>`.
 
 **2. Learn what the checkpoint reads.** The **training-time** image transform and
 dataset statistics are the fact of record; the repository's inference script was

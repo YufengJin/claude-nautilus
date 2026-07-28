@@ -148,8 +148,8 @@ changing anything.
 - **Both sides must declare the gripper convention**, at the same column index,
   for the mapper to flip it. Undeclared is read as identical — that is how a
   policy learns to open when it should close.
-- **A missing `.git` is a third outcome**, not a failure: skip the source-pin
-  check and warn. Never re-clone a repo to resolve a mismatch.
+- **Source pin**: `../package-benchmark/scripts/check_source_pin.py --repo <repo>`.
+  A missing `.git` is a third outcome, not a failure. Never re-clone a repo.
 
 ## Verification
 
