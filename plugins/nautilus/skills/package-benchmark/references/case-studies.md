@@ -13,10 +13,11 @@ Container, base image, apt groups and rendering libraries are not here — those
 - **Category** IL. `reward_shaping=True` makes the main criterion pass, but the reward is a
   success boolean; no in-tree baselines, no gym registration, README is entirely VLA
   evaluation. Aux ≈ 2.
-- **Smoke handle** `robosuite.make('Lift', has_renderer=False, has_offscreen_renderer=False,
-  use_camera_obs=False, reward_shaping=True)`. Going through `robosuite.make` rather than the
-  task suite is what keeps the smoke test free of BDDL files and the tens of gigabytes of
-  demonstration data.
+- **Smoke handle** `robosuite.make('Lift', robots='Panda', has_renderer=False,
+  has_offscreen_renderer=False, use_camera_obs=False, reward_shaping=True)` — `robots` is
+  required in robosuite 1.4, which errors without it. Going through `robosuite.make` rather
+  than the task suite is what keeps the smoke test free of BDDL files and the tens of
+  gigabytes of demonstration data.
 - **Spec** Two cameras at the resolution the task was constructed with (`camera_heights`,
   `camera_widths` — not a fixed 128). Both `origin: lower`. `robot0_eef_quat` is **xyzw**.
   7-D `osc_pose_delta`, bounds ±1, gripper at index 6 with open `-1`, close `+1`, binary.

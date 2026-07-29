@@ -1,131 +1,315 @@
 {
-  "benchmark_name": "libero",
-  "schema_version": 2,
-  "captured_at": "2026-07-26T14:07:00+00:00",
-  "captured_from": {
-    "repo_path": "/workspace/libero",
-    "env_id": "libero_spatial/task_0",
-    "make_expr": "OffScreenRenderEnv(bddl_file_name=os.path.join(get_libero_path('bddl_files'), task.problem_folder, task.bddl_file), camera_heights=128, camera_widths=128)",
-    "verify_env_id": "libero_object/task_0",
-    "verify_make_expr": "OffScreenRenderEnv(bddl_file_name=<libero_object task 0 bddl>, camera_heights=128, camera_widths=128)",
-    "category": "IL",
-    "container": "yufengjin/libero:latest"
+ "benchmark_name": "libero",
+ "schema_version": 2,
+ "captured_at": "2026-07-29T03:30:07+00:00",
+ "captured_from": {
+  "repo_path": "/workspace/libero",
+  "env_id": "libero_spatial/task_0",
+  "make_expr": "OffScreenRenderEnv(bddl_file_name=os.path.join(get_libero_path('bddl_files'), task.problem_folder, task.bddl_file), camera_heights=256, camera_widths=256)",
+  "verify_env_id": "libero_object/task_0",
+  "verify_make_expr": "same expression over libero_object/task_0",
+  "category": "IL",
+  "container": "ventusff/libero:latest"
+ },
+ "control_hz": 20.0,
+ "images": {
+  "agentview_image": {
+   "shape": [
+    256,
+    256,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "lower",
+   "role": "primary",
+   "notes": "Row 0 is the bottom of the scene. Verified by writing the frame to a PNG and looking at it. robosuite gets there by leaving macros.IMAGE_CONVENTION at 'opengl'. Declared, not corrected here -- the policy contract asks for the flip and the client library performs it. Rendered at 256x256: the resolution the published LIBERO checkpoints were trained against (openpi renders 256, openvla env_img_res=256); the earlier capture's 128 was a session default, not the benchmark's evaluation protocol."
   },
-  "control_hz": 20.0,
-  "images": {
-    "agentview_image": {
-      "shape": [128, 128, 3],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "lower",
-      "role": "primary",
-      "notes": "Row 0 is the bottom of the scene. Verified by writing the frame to a PNG and looking at it: the table is at the top and the robot hangs from it. robosuite gets there by leaving macros.IMAGE_CONVENTION at 'opengl'. Declared, not corrected here -- the policy contract asks for the flip and the client library performs it."
-    },
-    "robot0_eye_in_hand_image": {
-      "shape": [128, 128, 3],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "lower",
-      "role": "wrist",
-      "notes": "Same render path, therefore the same origin as agentview_image."
-    }
+  "robot0_eye_in_hand_image": {
+   "shape": [
+    256,
+    256,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "lower",
+   "role": "wrist",
+   "notes": "Same render path, therefore the same origin as agentview_image."
+  }
+ },
+ "state": {
+  "robot0_joint_pos": {
+   "dim": 7,
+   "dtype": "float64",
+   "layout": [
+    "joint_pos:7"
+   ]
   },
-  "state": {
-    "robot0_joint_pos": {
-      "dim": 7,
-      "dtype": "float64",
-      "layout": ["joint_pos:7"]
-    },
-    "robot0_eef_pos": {
-      "dim": 3,
-      "dtype": "float64",
-      "layout": ["eef_pos:3"]
-    },
-    "robot0_eef_quat": {
-      "dim": 4,
-      "dtype": "float64",
-      "layout": ["eef_quat_xyzw:4"],
-      "notes": "MuJoCo stores wxyz internally; robosuite hands this one out as xyzw. Read the order off the env, never off the convention."
-    },
-    "robot0_gripper_qpos": {
-      "dim": 2,
-      "dtype": "float64",
-      "layout": ["gripper_qpos:2"]
-    },
-    "robot0_proprio-state": {
-      "dim": 39,
-      "dtype": "float64",
-      "layout": [
-        "joint_pos:7",
-        "joint_pos_cos:7",
-        "joint_pos_sin:7",
-        "joint_vel:7",
-        "eef_pos:3",
-        "eef_quat_xyzw:4",
-        "gripper_qpos:2",
-        "gripper_qvel:2"
-      ],
-      "notes": "Concatenation order is the robot's observable registration order, not alphabetical. The slot widths sum to the captured dim of 39 and each matches the per-key dim captured alongside it."
-    }
+  "robot0_eef_pos": {
+   "dim": 3,
+   "dtype": "float64",
+   "layout": [
+    "eef_pos:3"
+   ]
   },
-  "action": {
-    "space": "osc_pose_delta",
-    "dim": 7,
-    "dtype": "float64",
-    "layout": ["eef_pos_delta:3", "eef_axangle_delta:3", "gripper:1"],
-    "units": ["normalized", "normalized", "binary"],
-    "low": [-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0],
-    "high": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-    "gripper": {
-      "index": 6,
-      "open": -1.0,
-      "close": 1.0,
-      "binary": true
-    },
-    "notes": "robosuite OperationalSpaceController in OSC_POSE mode. It rescales the first six dimensions internally to metres and radians, so they are 'normalized' on the wire: a policy trained in metric units needs the controller's output_max/output_min, not just these bounds."
+  "robot0_eef_quat": {
+   "dim": 4,
+   "dtype": "float64",
+   "layout": [
+    "eef_quat_xyzw:4"
+   ],
+   "notes": "MuJoCo stores wxyz internally; robosuite hands this one out as xyzw. Read the order off the env, never off the convention."
   },
-  "language": {
-    "required": true,
-    "source": "task.language"
+  "robot0_gripper_qpos": {
+   "dim": 2,
+   "dtype": "float64",
+   "layout": [
+    "gripper_qpos:2"
+   ]
   },
-  "step_signature": "4-tuple obs, reward, done, info",
-  "dropped_keys": [
-    "robot0_joint_pos_cos",
-    "robot0_joint_pos_sin",
-    "robot0_joint_vel",
-    "robot0_gripper_qvel",
-    "object-state",
-    "<object>_pos",
-    "<object>_quat",
-    "<object>_to_robot0_eef_pos",
-    "<object>_to_robot0_eef_quat"
+  "robot0_proprio-state": {
+   "dim": 39,
+   "dtype": "float64",
+   "layout": [
+    "joint_pos:7",
+    "joint_pos_cos:7",
+    "joint_pos_sin:7",
+    "joint_vel:7",
+    "eef_pos:3",
+    "eef_quat_xyzw:4",
+    "gripper_qpos:2",
+    "gripper_qvel:2"
+   ],
+   "notes": "Concatenation order is the robot's observable registration order, not alphabetical. The slot widths sum to the captured dim of 39 and each matches the per-key dim captured alongside it."
+  }
+ },
+ "action": {
+  "space": "osc_pose_delta",
+  "dim": 7,
+  "dtype": "float64",
+  "layout": [
+   "eef_pos_delta:3",
+   "eef_axangle_delta:3",
+   "gripper:1"
   ],
-  "provenance": {
-    "method": "captured",
-    "recorded_at": "2026-07-26",
-    "recorded_in": "yufengjin/libero:latest (sha256:28a5b57f2f57f6acd62acd1e40dbe4b907e31fc166db8df87151dad6859f5530)",
-    "environment": {
-      "robosuite": "1.4.0",
-      "mujoco": "3.2.3",
-      "numpy": "1.22.4",
-      "python": "3.8.20",
-      "MUJOCO_GL": "egl"
-    },
-    "cross_task_verified": true,
-    "derived": [
-      {
-        "field": "images.*.color",
-        "rule": "Three uint8 channels off robosuite's OpenGL path are RGB. robosuite produces BGR only through camera_utils, which this env never calls."
-      },
-      {
-        "field": "images.*.range",
-        "rule": "dtype is uint8 and the captured frame spans 0..255, which is the only range the uint8 enum admits."
-      }
-    ]
+  "units": [
+   "normalized",
+   "normalized",
+   "binary"
+  ],
+  "low": [
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0
+  ],
+  "high": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "gripper": {
+   "index": 6,
+   "open": -1.0,
+   "close": 1.0,
+   "binary": true
   },
-  "notes": "Per-object pose keys are task-specific rather than part of the robot interface, so they appear in dropped_keys under an <object> placeholder and are not offered to a policy. Both captured suites -- libero_spatial and libero_object -- produced identical image shapes, state widths, action bounds and control rate, differing only in which per-object keys appeared."
+  "notes": "robosuite OperationalSpaceController in OSC_POSE mode. It rescales the first six dimensions internally to metres and radians, so they are 'normalized' on the wire: a policy trained in metric units needs the controller's output_max/output_min, not just these bounds."
+ },
+ "language": {
+  "required": true,
+  "source": "task.language"
+ },
+ "step_signature": "4-tuple obs, reward, done, info",
+ "dropped_keys": [
+  "robot0_joint_pos_cos",
+  "robot0_joint_pos_sin",
+  "robot0_joint_vel",
+  "robot0_gripper_qvel",
+  "object-state",
+  "<object>_pos",
+  "<object>_quat",
+  "<object>_to_robot0_eef_pos",
+  "<object>_to_robot0_eef_quat"
+ ],
+ "provenance": {
+  "method": "captured",
+  "recorded_at": "2026-07-29",
+  "recorded_in": "ventusff/libero:latest (local build, docker/Dockerfile of this branch)",
+  "environment": {
+   "robosuite": "1.4.0",
+   "mujoco": "3.2.3",
+   "numpy": "1.23.5",
+   "python": "3.10.15",
+   "MUJOCO_GL": "egl"
+  },
+  "cross_task_verified": true,
+  "derived": [
+   {
+    "field": "images.*.color",
+    "rule": "Three uint8 channels off robosuite's OpenGL path are RGB. robosuite produces BGR only through camera_utils, which this env never calls."
+   },
+   {
+    "field": "images.*.range",
+    "rule": "dtype is uint8 and the captured frame spans 0..255, which is the only range the uint8 enum admits."
+   },
+   {
+    "field": "max_steps",
+    "rule": "Per-suite episode caps are not readable off a live environment; they are the caps openpi's reference LIBERO evaluation uses per suite, which the prior packaged client carried as an in-code table."
+   }
+  ]
+ },
+ "notes": "Per-object pose keys are task-specific rather than part of the robot interface, so they appear in dropped_keys under an <object> placeholder and are not offered to a policy. Both captured suites -- libero_spatial and libero_object -- produced identical image shapes, state widths, action bounds and control rate, differing only in which per-object keys appeared.",
+ "max_steps": {
+  "libero_spatial": 220,
+  "libero_object": 280,
+  "libero_goal": 300,
+  "libero_10": 520,
+  "libero_90": 400,
+  "default": 520
+ },
+ "tasks": [
+  "libero_spatial/task_0",
+  "libero_spatial/task_1",
+  "libero_spatial/task_2",
+  "libero_spatial/task_3",
+  "libero_spatial/task_4",
+  "libero_spatial/task_5",
+  "libero_spatial/task_6",
+  "libero_spatial/task_7",
+  "libero_spatial/task_8",
+  "libero_spatial/task_9",
+  "libero_object/task_0",
+  "libero_object/task_1",
+  "libero_object/task_2",
+  "libero_object/task_3",
+  "libero_object/task_4",
+  "libero_object/task_5",
+  "libero_object/task_6",
+  "libero_object/task_7",
+  "libero_object/task_8",
+  "libero_object/task_9",
+  "libero_goal/task_0",
+  "libero_goal/task_1",
+  "libero_goal/task_2",
+  "libero_goal/task_3",
+  "libero_goal/task_4",
+  "libero_goal/task_5",
+  "libero_goal/task_6",
+  "libero_goal/task_7",
+  "libero_goal/task_8",
+  "libero_goal/task_9",
+  "libero_10/task_0",
+  "libero_10/task_1",
+  "libero_10/task_2",
+  "libero_10/task_3",
+  "libero_10/task_4",
+  "libero_10/task_5",
+  "libero_10/task_6",
+  "libero_10/task_7",
+  "libero_10/task_8",
+  "libero_10/task_9",
+  "libero_90/task_0",
+  "libero_90/task_1",
+  "libero_90/task_2",
+  "libero_90/task_3",
+  "libero_90/task_4",
+  "libero_90/task_5",
+  "libero_90/task_6",
+  "libero_90/task_7",
+  "libero_90/task_8",
+  "libero_90/task_9",
+  "libero_90/task_10",
+  "libero_90/task_11",
+  "libero_90/task_12",
+  "libero_90/task_13",
+  "libero_90/task_14",
+  "libero_90/task_15",
+  "libero_90/task_16",
+  "libero_90/task_17",
+  "libero_90/task_18",
+  "libero_90/task_19",
+  "libero_90/task_20",
+  "libero_90/task_21",
+  "libero_90/task_22",
+  "libero_90/task_23",
+  "libero_90/task_24",
+  "libero_90/task_25",
+  "libero_90/task_26",
+  "libero_90/task_27",
+  "libero_90/task_28",
+  "libero_90/task_29",
+  "libero_90/task_30",
+  "libero_90/task_31",
+  "libero_90/task_32",
+  "libero_90/task_33",
+  "libero_90/task_34",
+  "libero_90/task_35",
+  "libero_90/task_36",
+  "libero_90/task_37",
+  "libero_90/task_38",
+  "libero_90/task_39",
+  "libero_90/task_40",
+  "libero_90/task_41",
+  "libero_90/task_42",
+  "libero_90/task_43",
+  "libero_90/task_44",
+  "libero_90/task_45",
+  "libero_90/task_46",
+  "libero_90/task_47",
+  "libero_90/task_48",
+  "libero_90/task_49",
+  "libero_90/task_50",
+  "libero_90/task_51",
+  "libero_90/task_52",
+  "libero_90/task_53",
+  "libero_90/task_54",
+  "libero_90/task_55",
+  "libero_90/task_56",
+  "libero_90/task_57",
+  "libero_90/task_58",
+  "libero_90/task_59",
+  "libero_90/task_60",
+  "libero_90/task_61",
+  "libero_90/task_62",
+  "libero_90/task_63",
+  "libero_90/task_64",
+  "libero_90/task_65",
+  "libero_90/task_66",
+  "libero_90/task_67",
+  "libero_90/task_68",
+  "libero_90/task_69",
+  "libero_90/task_70",
+  "libero_90/task_71",
+  "libero_90/task_72",
+  "libero_90/task_73",
+  "libero_90/task_74",
+  "libero_90/task_75",
+  "libero_90/task_76",
+  "libero_90/task_77",
+  "libero_90/task_78",
+  "libero_90/task_79",
+  "libero_90/task_80",
+  "libero_90/task_81",
+  "libero_90/task_82",
+  "libero_90/task_83",
+  "libero_90/task_84",
+  "libero_90/task_85",
+  "libero_90/task_86",
+  "libero_90/task_87",
+  "libero_90/task_88",
+  "libero_90/task_89"
+ ]
 }

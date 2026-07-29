@@ -71,34 +71,40 @@ benchmarks:
   status: verified
   category: il
   image: ventusff/gym-aloha:latest
-  image_id: 019333606652
-  image_digest: sha256:0193336066525fefc72cc4945173110cf0500d1334f868c23f95d2fbf13b8460
+  image_id: 8b11df4caa7c
+  image_digest: sha256:8b11df4caa7cd2f54930b172959026bfb0a505d70197af8e14c0beb002cf7310
   size: 2.19GB
   github: https://github.com/ventusff/gym-aloha
   branch: nautilus
-  commit: 4c687af
+  commit: d58868d
   user_id: ventusff
   submitted_at: '2026-07-26'
-  verified_at: '2026-07-27'
+  verified_at: '2026-07-29'
   spec: gym-aloha
   notes: >-
     Packaged on the `nautilus` branch, not on `main`: upstream gym-aloha ships
     no image, no eval client and no success reporter. `main` @ 34fd2a0 is still
     the untouched mirror the eval harness hands to the conditions that must
     author the wiring themselves, so nothing may be staged into it. Everything
-    added lives on `nautilus` -- docker/, scripts/run_eval.py, tests/ -- the
-    same split as YufengJin/LIBERO's packaged tree. Upstream is
+    added lives on `nautilus` -- docker/, scripts/run_eval.py, tests/,
+    receipts -- the same split as ventusff/LIBERO's packaged tree. Upstream is
     https://github.com/huggingface/gym-aloha, and either URL finds this entry.
 
-    The image is a dependencies-only base, like yufengjin/libero:latest: the
+    Repackaged 2026-07-29 under the unified run_eval contract:
+    scripts/run_eval.py is the package-benchmark template render (kebab-case
+    flags, spec-driven declarations, results.json, the shared log lines), the
+    spec carries the task inventory and the 300-step registration cap, and the
+    vendored policy_websocket wheel moved to b15d5b64. L1/L2/L3 re-run in this
+    image; history.md in the repo has the tails.
+
+    The image is a dependencies-only base, like ventusff/libero:latest: the
     benchmark tree is bind-mounted at /workspace/gym-aloha and installed
     editable by the entrypoint, so it stays valid across benchmark commits.
-    2.19GB on disk, 569MB of content. It is a LOCAL build on proteus-u and has
-    not been pushed to a registry, so `docker pull ventusff/gym-aloha:latest`
-    will not find it -- rebuild with `docker build -f docker/Dockerfile -t
-    ventusff/gym-aloha:latest .` from a clone of the commit above. The digest
-    is the identity of the image that exists here and that the spec was
-    captured in; it is not reproducible across builds, because BuildKit's
+    It is a LOCAL build on proteus-u and has not been pushed to a registry, so
+    `docker pull ventusff/gym-aloha:latest` will not find it -- rebuild with
+    `docker build -f docker/Dockerfile -t ventusff/gym-aloha:latest .` from a
+    clone of the commit above. The digest is the identity of the image that
+    exists here; it is not reproducible across builds, because BuildKit's
     provenance attestation puts build metadata in the manifest list. The tag
     must not contain the word "nautilus": eval's prompt gate rejects that
     string anywhere in a rendered task prompt, and the tag reaches the prompt
@@ -114,21 +120,37 @@ benchmarks:
 - name: libero
   status: verified
   category: il
-  image: yufengjin/libero:latest
-  image_id: 005a8ee480d5
-  image_digest: sha256:28a5b57f2f57f6acd62acd1e40dbe4b907e31fc166db8df87151dad6859f5530
-  size: 9.52GB
-  github: https://github.com/YufengJin/LIBERO
-  branch: master
-  commit: 49ffb15
-  user_id: YufengJin
+  image: ventusff/libero:latest
+  image_id: 0a73643ceba4
+  image_digest: sha256:0a73643ceba47d7169d81043826efbfe976624c103da51dee0af71436a53901b
+  size: 14.2GB
+  github: https://github.com/ventusff/LIBERO
+  branch: nautilus
+  commit: 7f4351d
+  user_id: ventusff
   submitted_at: '2026-05-04'
-  verified_at: '2026-05-04'
+  verified_at: '2026-07-29'
   spec: libero
   notes: >-
-    Spec re-captured 2026-07-26 inside this image and cross-checked against a
-    second suite. Importing libero.libero prompts on stdin the first time unless
-    ~/.libero/config.yaml already exists, which hangs a headless run.
+    Repackaged 2026-07-29 on ventusff/LIBERO's `nautilus` branch under the
+    unified run_eval contract, replacing YufengJin/LIBERO@49ffb15 (legacy
+    0.1.0 dialect, snake_case flags, port 8765, no results file, schema-v1
+    spec, an 8-D joint_vel path no LIBERO checkpoint produces). `master` on
+    the same fork stays the untouched upstream mirror -- the branch split
+    gym-aloha established. scripts/run_eval.py is the package-benchmark
+    template render; the spec (schema v2) was re-captured in this image at
+    256x256 -- the resolution the published checkpoints trained against --
+    with the full 130-task inventory and per-suite step caps. L1/L2/L3 pass;
+    history.md in the repo records every decision (Python 3.10, numpy 1.23.5,
+    policy_websocket 1.0 wheel @ b15d5b64, 7-D osc_pose_delta only) with its
+    evidence.
+
+    The image is a dependencies-only LOCAL build on proteus-u (bind-mount +
+    editable install, valid across benchmark commits); `docker pull` will not
+    find it -- rebuild with `docker build -f docker/Dockerfile -t
+    ventusff/libero:latest .` from a clone of the commit above. The entrypoint
+    writes the LIBERO config so importing libero.libero never prompts on stdin
+    in a headless container.
 
 - name: loco-mujoco
   status: verified

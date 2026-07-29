@@ -1,149 +1,160 @@
 {
-  "benchmark_name": "gym-aloha",
-  "schema_version": 2,
-  "captured_at": "2026-07-27T09:40:00+00:00",
-  "captured_from": {
-    "repo_path": "/workspace/gym-aloha (bind mount of ventusff/gym-aloha@4c687af, branch nautilus)",
-    "env_id": "gym_aloha/AlohaTransferCube-v0",
-    "make_expr": "gym.make('gym_aloha/AlohaTransferCube-v0', obs_type='pixels_agent_pos', disable_env_checker=True)",
-    "verify_env_id": "gym_aloha/AlohaInsertion-v0",
-    "verify_make_expr": "gym.make('gym_aloha/AlohaInsertion-v0', obs_type='pixels_agent_pos', disable_env_checker=True)",
-    "category": "IL",
-    "container": "ventusff/gym-aloha:latest @ sha256:0193336066525fefc72cc4945173110cf0500d1334f868c23f95d2fbf13b8460"
-  },
-  "control_hz": 50.0,
-  "images": {
-    "pixels.top": {
-      "shape": [
-        480,
-        640,
-        3
-      ],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "upper",
-      "role": "primary",
-      "notes": "The only image the gym wrapper emits, at obs['pixels']['top'] under obs_type='pixels_agent_pos'. 480x640 is hard-coded in BimanualViperXTask.get_observation; the AlohaEnv constructor's observation_width/observation_height do NOT size it -- asking for 120x160 still returns (480, 640, 3), measured. Only env.render() honours visualization_width/height. origin='upper' is the opposite of every robosuite-family benchmark in this registry: dm_control's Camera.render ends in np.flipud, so the frame arrives upright and must not be flipped again."
+    "benchmark_name": "gym-aloha",
+    "schema_version": 2,
+    "captured_at": "2026-07-27T09:40:00+00:00",
+    "captured_from": {
+        "repo_path": "/workspace/gym-aloha",
+        "env_id": "gym_aloha/AlohaTransferCube-v0",
+        "make_expr": "gym.make('gym_aloha/AlohaTransferCube-v0', obs_type='pixels_agent_pos', disable_env_checker=True)",
+        "verify_env_id": "gym_aloha/AlohaInsertion-v0",
+        "verify_make_expr": "gym.make('gym_aloha/AlohaInsertion-v0', obs_type='pixels_agent_pos', disable_env_checker=True)",
+        "category": "IL",
+        "container": "ventusff/gym-aloha:latest, built from this branch by docker/Dockerfile"
     },
-    "angle": {
-      "shape": [
-        480,
-        640,
-        3
-      ],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "upper",
-      "role": "secondary",
-      "notes": "Second fixed view. BimanualViperXTask.get_observation renders it into raw_obs['images']['angle'], but AlohaEnv._format_raw_obs drops it, so it never reaches obs. Reach it with env.unwrapped._env.physics.render(height=480, width=640, camera_id='angle'), which is what scripts/run_eval.py does to bind it as the policy's second camera. The model defines seven cameras in total -- top, angle, front_close, left_pillar, right_pillar, left_wrist, right_wrist -- all renderable and all uint8 HWC RGB origin=upper; only these two are listed because only these two are part of the observation the benchmark defines."
+    "control_hz": 50.0,
+    "images": {
+        "pixels.top": {
+            "shape": [
+                480,
+                640,
+                3
+            ],
+            "layout": "HWC",
+            "dtype": "uint8",
+            "range": "uint8",
+            "color": "rgb",
+            "origin": "upper",
+            "role": "primary",
+            "notes": "The only image the gym wrapper emits, at obs['pixels']['top'] under obs_type='pixels_agent_pos'. 480x640 is hard-coded in BimanualViperXTask.get_observation; the AlohaEnv constructor's observation_width/observation_height do NOT size it -- asking for 120x160 still returns (480, 640, 3), measured. Only env.render() honours visualization_width/height. origin='upper' is the opposite of every robosuite-family benchmark in this registry: dm_control's Camera.render ends in np.flipud, so the frame arrives upright and must not be flipped again."
+        },
+        "angle": {
+            "shape": [
+                480,
+                640,
+                3
+            ],
+            "layout": "HWC",
+            "dtype": "uint8",
+            "range": "uint8",
+            "color": "rgb",
+            "origin": "upper",
+            "role": "secondary",
+            "notes": "Second fixed view. BimanualViperXTask.get_observation renders it into raw_obs['images']['angle'], but AlohaEnv._format_raw_obs drops it, so it never reaches obs. Reach it with env.unwrapped._env.physics.render(height=480, width=640, camera_id='angle'), which is what scripts/run_eval.py does to bind it as the policy's second camera. The model defines seven cameras in total -- top, angle, front_close, left_pillar, right_pillar, left_wrist, right_wrist -- all renderable and all uint8 HWC RGB origin=upper; only these two are listed because only these two are part of the observation the benchmark defines."
+        }
+    },
+    "state": {
+        "agent_pos": {
+            "dim": 14,
+            "dtype": "float64",
+            "layout": [
+                "left_arm_qpos:6",
+                "left_gripper:1",
+                "right_arm_qpos:6",
+                "right_gripper:1"
+            ],
+            "notes": "Absolute joint positions in radians for the six ViperX arm joints, then one normalised gripper opening, left arm before right. Measured against the MuJoCo model: qpos[0..5] are the HINGE joints vx300s_left/{waist,shoulder,elbow,forearm_roll,wrist_angle,wrist_rotate} and qpos[8..13] the vx300s_right/ equivalents. The gripper slot is NOT a joint angle: get_qpos runs the raw SLIDE finger joint through normalize_puppet_gripper_position. The value saturates -- a fully-open command settles at 0.9747 and a fully-closed one at 0.1002, because MuJoCo clamps the unnormalised target to the actuator ctrlrange [0.021, 0.057] while the normaliser is defined on [0.01844, 0.058]. A policy trained on this benchmark therefore never sees a gripper state outside [0.10, 0.98]."
+        }
+    },
+    "action": {
+        "space": "joint_position_abs",
+        "dim": 14,
+        "dtype": "float32",
+        "layout": [
+            "left_arm_qpos:6",
+            "left_gripper:1",
+            "right_arm_qpos:6",
+            "right_gripper:1"
+        ],
+        "units": [
+            "rad",
+            "normalized",
+            "rad",
+            "normalized"
+        ],
+        "low": [
+            -3.14158,
+            -1.85005,
+            -1.76278,
+            -3.14158,
+            -1.8675,
+            -3.14158,
+            0.0,
+            -3.14158,
+            -1.85005,
+            -1.76278,
+            -3.14158,
+            -1.8675,
+            -3.14158,
+            0.0
+        ],
+        "high": [
+            3.14158,
+            1.25664,
+            1.6057,
+            3.14158,
+            2.23402,
+            3.14158,
+            1.0,
+            3.14158,
+            1.25664,
+            1.6057,
+            3.14158,
+            2.23402,
+            3.14158,
+            1.0
+        ],
+        "gripper": {
+            "index": 6,
+            "open": 1.0,
+            "close": 0.0,
+            "binary": false
+        },
+        "notes": "Same shape and meaning as agent_pos, and the mapping is the identity: commanding action[i] = agent_pos[i] + 0.3 moves state[i] by 0.3 and nothing else by more than 3e-3, for every i, measured. Two grippers: index 6 is the left, index 13 the right, both continuous. env.action_space declares Box(-1, 1, (14,)) and that declaration is wrong -- AlohaEnv.step hands the action straight to dm_control, whose position actuators clamp to their ctrlrange, so a policy that treats the arm dimensions as [-1, 1] commands a sliver of the workspace and looks like it has learned nothing. The twelve arm bounds here are that ctrlrange, confirmed by commanding +/-50 rad and watching each joint settle on it (worst case 1.58653 against a 1.6057 limit, a PD steady-state offset). The two gripper bounds are 0..1 because the normaliser is defined there and because the sweep is flat outside it: -1.0 and 0.0 both settle at 0.1002, 1.0 and 2.0 both at 0.9747, while 0.25/0.50/0.75 track to 0.2501/0.5001/0.7501. The model has 16 actuators, not 14 -- before_step mirrors each gripper dimension into an antagonistic finger pair -- so a 16-wide action is a sign of talking to the model instead of the env."
+    },
+    "language": {
+        "required": false,
+        "source": "<NONE>"
+    },
+    "step_signature": "5-tuple obs, reward, terminated, truncated, info",
+    "dropped_keys": [
+        "qvel",
+        "env_state",
+        "images.vis"
+    ],
+    "provenance": {
+        "method": "captured",
+        "recorded_at": "2026-07-27",
+        "recorded_in": "ventusff/gym-aloha:latest, built from this branch by docker/Dockerfile; proteus-u, RTX 3090 (sm_86), MUJOCO_GL=egl",
+        "environment": {
+            "gym-aloha": "0.1.3",
+            "dm_control": "1.0.23",
+            "mujoco": "3.2.3",
+            "gymnasium": "0.29.1",
+            "numpy": "1.26.4",
+            "policy_websocket": "1.0.0"
+        },
+        "cross_task_verified": true,
+        "derived": [
+            {
+                "field": "images.pixels.top.role, images.angle.role",
+                "rule": "`role` is this schema's editorial classification, not a property the environment reports. `top` is primary because it is the only view AlohaEnv emits and the one every published ALOHA-sim result is conditioned on; `angle` is secondary because it exists in the task's observation but is dropped before the gym boundary."
+            },
+            {
+                "field": "action.space",
+                "rule": "`joint_position_abs` is this registry's vocabulary; no string like it exists in gym-aloha. It names a measured fact: the identity attribution above shows action[i] is an absolute target for state[i], not a delta, and the arm dimensions settle on the position actuators' ctrlrange rather than on any normalised interval."
+            },
+            {
+                "field": "max_steps",
+                "rule": "gym_aloha/__init__.py registers both envs with max_episode_steps=300; that registration is the benchmark's own episode cap. The eval client strips the TimeLimit wrapper and applies this value itself, so the cap is visible and overridable (--max-steps) instead of racing a hidden timer."
+            }
+        ]
+    },
+    "notes": "Observation keys are dotted because the env nests them: obs['pixels']['top'] and obs['agent_pos']. That shape requires obs_type='pixels_agent_pos'; the two registered ids default to obs_type='pixels', which returns {'top': frame} and no proprioception at all, so a state-conditioned policy silently gets nothing. dropped_keys are the three the gym wrapper discards from the dm_control task's observation: qvel (14, float64), env_state (7, float64 -- the manipulated object's free-joint pose, task-specific) and images['vis'] (the front_close view, rendered for video only). Episodes are capped at 300 steps by the gymnasium registration of both ids. Reward is a sparse integer stage counter in 0..4 and BimanualViperXTask.max_reward is 4 for both shipped tasks; AlohaEnv.step sets terminated = is_success = (reward == 4) and returns info={'is_success': ...}, which is the success signal scripts/run_eval.py reports. Cross-task check: every field above was captured on gym_aloha/AlohaTransferCube-v0 and re-measured identically on gym_aloha/AlohaInsertion-v0 in the same session; the two differ only in nq (23 vs 30) and in what env_state contains. `language.required` is false because the benchmark defines its tasks by env id and carries no instruction channel at all; a language-conditioned policy that demands one is not left empty-handed, though -- scripts/run_eval.py holds a per-task string of its own ('transfer the cube to the other arm', 'insert the peg into the socket'), chosen to match the LeRobot aloha_sim_* dataset wording, and sends it as the task. That string is the client's, not the benchmark's, which is why it is not `language.source`.",
+    "tasks": [
+        "gym_aloha/AlohaTransferCube-v0",
+        "gym_aloha/AlohaInsertion-v0"
+    ],
+    "max_steps": {
+        "default": 300
     }
-  },
-  "state": {
-    "agent_pos": {
-      "dim": 14,
-      "dtype": "float64",
-      "layout": [
-        "left_arm_qpos:6",
-        "left_gripper:1",
-        "right_arm_qpos:6",
-        "right_gripper:1"
-      ],
-      "notes": "Absolute joint positions in radians for the six ViperX arm joints, then one normalised gripper opening, left arm before right. Measured against the MuJoCo model: qpos[0..5] are the HINGE joints vx300s_left/{waist,shoulder,elbow,forearm_roll,wrist_angle,wrist_rotate} and qpos[8..13] the vx300s_right/ equivalents. The gripper slot is NOT a joint angle: get_qpos runs the raw SLIDE finger joint through normalize_puppet_gripper_position. The value saturates -- a fully-open command settles at 0.9747 and a fully-closed one at 0.1002, because MuJoCo clamps the unnormalised target to the actuator ctrlrange [0.021, 0.057] while the normaliser is defined on [0.01844, 0.058]. A policy trained on this benchmark therefore never sees a gripper state outside [0.10, 0.98]."
-    }
-  },
-  "action": {
-    "space": "joint_position_abs",
-    "dim": 14,
-    "dtype": "float32",
-    "layout": [
-      "left_arm_qpos:6",
-      "left_gripper:1",
-      "right_arm_qpos:6",
-      "right_gripper:1"
-    ],
-    "units": [
-      "rad",
-      "normalized",
-      "rad",
-      "normalized"
-    ],
-    "low": [
-      -3.14158,
-      -1.85005,
-      -1.76278,
-      -3.14158,
-      -1.8675,
-      -3.14158,
-      0.0,
-      -3.14158,
-      -1.85005,
-      -1.76278,
-      -3.14158,
-      -1.8675,
-      -3.14158,
-      0.0
-    ],
-    "high": [
-      3.14158,
-      1.25664,
-      1.6057,
-      3.14158,
-      2.23402,
-      3.14158,
-      1.0,
-      3.14158,
-      1.25664,
-      1.6057,
-      3.14158,
-      2.23402,
-      3.14158,
-      1.0
-    ],
-    "gripper": {
-      "index": 6,
-      "open": 1.0,
-      "close": 0.0,
-      "binary": false
-    },
-    "notes": "Same shape and meaning as agent_pos, and the mapping is the identity: commanding action[i] = agent_pos[i] + 0.3 moves state[i] by 0.3 and nothing else by more than 3e-3, for every i, measured. Two grippers: index 6 is the left, index 13 the right, both continuous. env.action_space declares Box(-1, 1, (14,)) and that declaration is wrong -- AlohaEnv.step hands the action straight to dm_control, whose position actuators clamp to their ctrlrange, so a policy that treats the arm dimensions as [-1, 1] commands a sliver of the workspace and looks like it has learned nothing. The twelve arm bounds here are that ctrlrange, confirmed by commanding +/-50 rad and watching each joint settle on it (worst case 1.58653 against a 1.6057 limit, a PD steady-state offset). The two gripper bounds are 0..1 because the normaliser is defined there and because the sweep is flat outside it: -1.0 and 0.0 both settle at 0.1002, 1.0 and 2.0 both at 0.9747, while 0.25/0.50/0.75 track to 0.2501/0.5001/0.7501. The model has 16 actuators, not 14 -- before_step mirrors each gripper dimension into an antagonistic finger pair -- so a 16-wide action is a sign of talking to the model instead of the env."
-  },
-  "language": {
-    "required": false,
-    "source": "<NONE>"
-  },
-  "step_signature": "5-tuple obs, reward, terminated, truncated, info",
-  "dropped_keys": [
-    "qvel",
-    "env_state",
-    "images.vis"
-  ],
-  "provenance": {
-    "method": "captured",
-    "recorded_at": "2026-07-27",
-    "recorded_in": "ventusff/gym-aloha:latest @ sha256:0193336066525fefc72cc4945173110cf0500d1334f868c23f95d2fbf13b8460, built from ventusff/gym-aloha@4c687af; proteus-u, RTX 3090 (sm_86), MUJOCO_GL=egl",
-    "environment": {
-      "gym-aloha": "0.1.3",
-      "dm_control": "1.0.23",
-      "mujoco": "3.2.3",
-      "gymnasium": "0.29.1",
-      "numpy": "1.26.4",
-      "policy_websocket": "1.0.0"
-    },
-    "cross_task_verified": true,
-    "derived": [
-      {
-        "field": "images.pixels.top.role, images.angle.role",
-        "rule": "`role` is this schema's editorial classification, not a property the environment reports. `top` is primary because it is the only view AlohaEnv emits and the one every published ALOHA-sim result is conditioned on; `angle` is secondary because it exists in the task's observation but is dropped before the gym boundary."
-      },
-      {
-        "field": "action.space",
-        "rule": "`joint_position_abs` is this registry's vocabulary; no string like it exists in gym-aloha. It names a measured fact: the identity attribution above shows action[i] is an absolute target for state[i], not a delta, and the arm dimensions settle on the position actuators' ctrlrange rather than on any normalised interval."
-      }
-    ]
-  },
-  "notes": "Observation keys are dotted because the env nests them: obs['pixels']['top'] and obs['agent_pos']. That shape requires obs_type='pixels_agent_pos'; the two registered ids default to obs_type='pixels', which returns {'top': frame} and no proprioception at all, so a state-conditioned policy silently gets nothing. dropped_keys are the three the gym wrapper discards from the dm_control task's observation: qvel (14, float64), env_state (7, float64 -- the manipulated object's free-joint pose, task-specific) and images['vis'] (the front_close view, rendered for video only). Episodes are capped at 300 steps by the gymnasium registration of both ids. Reward is a sparse integer stage counter in 0..4 and BimanualViperXTask.max_reward is 4 for both shipped tasks; AlohaEnv.step sets terminated = is_success = (reward == 4) and returns info={'is_success': ...}, which is the success signal scripts/run_eval.py reports. Cross-task check: every field above was captured on gym_aloha/AlohaTransferCube-v0 and re-measured identically on gym_aloha/AlohaInsertion-v0 in the same session; the two differ only in nq (23 vs 30) and in what env_state contains. `language.required` is false because the benchmark defines its tasks by env id and carries no instruction channel at all; a language-conditioned policy that demands one is not left empty-handed, though -- scripts/run_eval.py holds a per-task string of its own ('transfer the cube to the other arm', 'insert the peg into the socket'), chosen to match the LeRobot aloha_sim_* dataset wording, and sends it as the task. That string is the client's, not the benchmark's, which is why it is not `language.source`."
 }
