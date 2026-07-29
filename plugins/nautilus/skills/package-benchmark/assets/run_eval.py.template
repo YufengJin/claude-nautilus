@@ -304,10 +304,20 @@ def run(args: argparse.Namespace) -> int:
                 log(f"WARN {message}; --allow-action-dim-mismatch is set, so this run "
                     "measures the transport and nothing else.")
 
-            # The queue re-requests when half the last chunk is left, which is
-            # what `recommended_execute_horizon` is advising; the client is the
-            # only party that knows which rows were actually executed.
-            queue = ChunkQueue(merge=action_spec.merge, threshold=0.5)
+            # Execute the leading `recommended_execute_horizon` rows of each
+            # chunk, then re-request from a fresh observation. The refetch
+            # decision is an integer row counter, NOT the queue's fractional
+            # threshold: a fraction of the last chunk's length lands on
+            # floating-point boundaries (horizon 12, recommendation 5 puts
+            # the line at 6.999999999999999 and a row slips through), and it
+            # silently changes meaning when the server sends a short final
+            # chunk. The counter executes exactly
+            # min(recommendation, chunk length) rows per query for every
+            # negotiated spec. A hardcoded half-chunk refetch here once
+            # turned a 50-row chunk with a recommendation of 5 into 25 steps
+            # of open-loop control and scored a healthy checkpoint 0/6.
+            queue = ChunkQueue(merge=action_spec.merge)
+            execute_rows = action_spec.recommended_execute_horizon
 
             # Tasks outer, episodes inner. `--episodes` is PER TASK, so a
             # run is len(tasks) x episodes; the seed advances across the
@@ -326,17 +336,20 @@ def run(args: argparse.Namespace) -> int:
                     # sides. Skipping this replays its tail, silently.
                     client.reset(episode=index, task=language or None, seed=args.seed + index)
                     queue.clear()
+                    rows_since_query = 0
                     while steps < max_steps:
-                        if queue.below_threshold():
+                        if rows_since_query >= execute_rows or queue.must_go():
                             images, state = extract(raw)
                             values: dict[str, Any] = {"images": images, "state": state}
                             if language:
                                 values["language"] = language
                             queue.push(client.get_action(values))
+                            rows_since_query = 0
                         action = queue.pop()[:env_dim]
                         raw, reward, terminated, truncated, info = step_env(env, action)
                         total_reward += reward
                         steps += 1
+                        rows_since_query += 1
                         if args.save_video and video_key and isinstance(raw, dict):
                             frame = raw.get(video_key)
                             if frame is not None:

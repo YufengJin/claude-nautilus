@@ -394,3 +394,44 @@ def test_a_serving_record_that_cannot_be_written_does_not_kill_the_server(tmp_pa
     blocked.write_text("not a directory")
     rec = ServingRecord(Inner(), blocked / "sub" / "rec.json")
     assert rec.get_action(None) == [0.0]
+
+
+def test_the_client_executes_the_negotiated_rows_not_a_fraction():
+    """pi05 serves 50-row chunks and recommends executing 5. A client that
+    refetched at a hardcoded half-chunk threshold executed ~25 of them
+    open-loop and scored a healthy checkpoint 0/6 (openpi_libero /
+    use_skill_full, 2026-07-29). A *fractional* threshold cannot express
+    "exactly R rows" at all: it hits float boundaries (R=5, H=12 puts the
+    refetch line at 6.999999999999999) and changes meaning on short final
+    chunks. The template therefore counts rows with an integer counter.
+
+    The simulation models the library contract the loop relies on
+    (`push` replaces the buffer under latest_only, `pop` consumes one row,
+    `must_go` means empty) and sweeps every (R, H) pair up to 60 plus a
+    short-chunk variant — no cherry-picked cases."""
+    import re
+
+    src = (Path(__file__).resolve().parents[1] / "skills" / "package-benchmark"
+           / "assets" / "run_eval.py.template").read_text()
+    assert "threshold=0.5" not in src and "below_threshold" not in src
+    assert re.search(r"if rows_since_query >= execute_rows or queue\.must_go\(\):", src), \
+        "the integer-counter refetch condition left the template — update this test"
+    assert "execute_rows = action_spec.recommended_execute_horizon" in src
+
+    for horizon in range(1, 61):
+        for rec in range(1, horizon + 1):
+            for chunk_len in {horizon, max(1, horizon // 3)}:
+                buffered, rows_since, window = 0, 0, 0
+                windows = []
+                for _ in range(3 * horizon + 7):
+                    if rows_since >= rec or buffered == 0:
+                        if window:
+                            windows.append(window)
+                        buffered = chunk_len
+                        rows_since = 0
+                        window = 0
+                    buffered -= 1
+                    window += 1
+                    rows_since += 1
+                assert windows and all(w == min(rec, chunk_len) for w in windows), (
+                    rec, horizon, chunk_len, windows[:4])

@@ -112,7 +112,11 @@ class SpecStubPolicy(BasePolicy):
             dtype=np.dtype("<f4"),
             low=_bound(action["low"], dim, -1.0),
             high=_bound(action["high"], dim, 1.0),
-            recommended_execute_horizon=max(1, self.horizon // 2),
+            # Never half the horizon: a client that hardcodes a 0.5 refetch
+            # threshold is indistinguishable from one that honours this
+            # field when the recommendation IS half. A fifth (pi05's real
+            # 5-of-50 cadence) keeps that bug class visible to stub runs.
+            recommended_execute_horizon=max(1, self.horizon // 5),
             merge="weighted_average",
             layout=tuple(action.get("layout") or ()) or None,
         )
