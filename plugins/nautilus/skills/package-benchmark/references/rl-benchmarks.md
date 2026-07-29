@@ -41,7 +41,7 @@ example gets a map entry that fails with a message naming the missing path, not 
 fallback to a different algorithm.
 
 **sb3 mode** — no in-tree baselines. The trainer wraps `stable-baselines3`, and the shipped
-configs under `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/scripts/conf/` are safe
+configs under `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/conf/` are safe
 defaults, not tuned ones. Say so in `benchmark.md`: a reader who assumes these reproduce a
 paper will spend a week finding out otherwise.
 
@@ -51,11 +51,11 @@ Either way the user-facing command is the same:
 python scripts/train_rl_policy.py --algo ppo total_timesteps=1000000
 ```
 
-Starting points live in `${CLAUDE_PLUGIN_ROOT}/templates/benchmark-generator/scripts/`
-(`train_rl_policy.py.dispatcher.template`, `train_rl_policy_sb3.py.template`, `conf/*.yaml`).
-They predate this rewrite: read them for the structure, check every path they reference
-against the repo in front of you, and do not assume a placeholder name still means what it
-says.
+Templates live in `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/`
+(`train_rl_policy.py.dispatcher.template`, `train_rl_policy_sb3.py.template`,
+`conf/*.yaml.template`). Check every path a rendered trainer references against the repo in
+front of you; an algorithm map entry with no matching entrypoint must fail with a message
+naming the missing path.
 
 ## L3_RL
 
@@ -75,9 +75,13 @@ downstream can use the image.
 ## Evaluating an RL benchmark
 
 `scripts/run_eval.py` for RL loads a checkpoint and rolls it out; it does not connect to
-anything. Report mean return and, if the environment has one, success rate — and report
-whichever the benchmark's own papers report, so the numbers are comparable. Do not substitute
-one for the other because it is easier to compute.
+anything. Render it from
+`${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/run_eval.py.rl.template` and fill
+its three REQUIRED slots — the flags, the run directory, the results file and the log lines
+are the same contract as the IL script, and are not yours to reinvent. Report mean return
+and, if the environment has one, success rate — and report whichever the benchmark's own
+papers report, so the numbers are comparable. Do not substitute one for the other because it
+is easier to compute.
 
 ## The spec, for RL
 

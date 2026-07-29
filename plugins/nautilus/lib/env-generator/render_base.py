@@ -387,10 +387,10 @@ def probe_repo(repo: Path) -> Probe:
 def write_probe_json(p: Probe, repo: Path) -> Path:
     """Persist the Probe to <repo>/.nautilus/probe.json as the single source of truth.
 
-    Downstream consumers (env-generator agent, benchmark-generator, policy-generator,
-    capture_spec) must read THIS file rather than re-scanning dep files. The
-    env-generator agent updates the classification* fields after reading markdown
-    files semantically and re-writes probe.json.
+    Downstream consumers (the dockerize-repo, package-benchmark and serve-policy
+    skills) must read THIS file rather than re-scanning dep files. It is a
+    session working file: a packaged repo commits `.nautilus/benchmark-spec.json`
+    and nothing else from that directory.
     """
     out_dir = repo / ".nautilus"
     out_dir.mkdir(parents=True, exist_ok=True)

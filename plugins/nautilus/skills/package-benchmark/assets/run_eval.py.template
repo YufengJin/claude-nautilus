@@ -28,6 +28,20 @@ Results
 plus the totals. It is evidence: never edit it, never regenerate it by hand,
 and never report a number that is not in it. A failed run that says so is a
 usable result; an edited one is not.
+
+The log is part of the interface. Every run prints exactly these lines, from
+this shared code, so a harness can key on them and a reader can diff two runs:
+
+    Starting episode {i}/{total}: task={id}
+    episode {i}: task={id} steps={n} return={r} success={bool}
+    task {id}: success_rate {r} over {n} episode(s)
+    Total episodes: {n}
+    Total success rate: {r}
+    results   {path}
+
+Do not reword them and do not add competing summary lines: two spellings of
+the same number is how every earlier generation of this script ended up with
+four incompatible reporters.
 """
 
 from __future__ import annotations
@@ -213,6 +227,26 @@ def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
     return tasks
 
 
+def resolve_max_steps(spec: dict[str, Any], flag: int | None, task_id: str) -> int:
+    """The per-episode step cap for `task_id`.
+
+    `--max-steps` wins outright. Otherwise the spec's optional `max_steps`
+    map applies: task-id prefix -> cap, longest matching prefix first, then
+    its `default` entry. 500 only when the spec says nothing -- a benchmark
+    whose suites genuinely need different caps (LIBERO's five do) declares
+    them in the spec, where they are data, not constants buried in a script.
+    """
+    if flag is not None:
+        return flag
+    caps = spec.get("max_steps") or {}
+    prefixes = [p for p in caps if p != "default" and task_id.startswith(p)]
+    if prefixes:
+        return int(caps[max(prefixes, key=len)])
+    if "default" in caps:
+        return int(caps["default"])
+    return 500
+
+
 def run(args: argparse.Namespace) -> int:
     spec = load_spec(args.spec)
     cameras, state_decls = declarations(spec)
@@ -277,8 +311,7 @@ def run(args: argparse.Namespace) -> int:
             # task 1's seeds and the two are not independent samples.
             plan = [(t, e) for t in task_ids for e in range(args.episodes)]
             for index, (task_id, episode) in enumerate(plan):
-                if index and episode == 0:
-                    log(f"task      {task_id}")
+                log(f"Starting episode {index + 1}/{len(plan)}: task={task_id}")
                 env, language = make_env(task_id, args.seed + index)
                 raw = reset_env(env, args.seed + index)
                 # Discard the previous episode's un-executed chunk on both sides.
@@ -286,8 +319,9 @@ def run(args: argparse.Namespace) -> int:
                 client.reset(episode=index, task=language or None, seed=args.seed + index)
                 queue.clear()
 
+                max_steps = resolve_max_steps(spec, args.max_steps, str(task_id))
                 success, total_reward, steps = False, 0.0, 0
-                while steps < args.max_steps:
+                while steps < max_steps:
                     if queue.below_threshold():
                         images, state = extract(raw)
                         values: dict[str, Any] = {"images": images, "state": state}
@@ -307,11 +341,11 @@ def run(args: argparse.Namespace) -> int:
                         break
 
                 episodes.append({
-                    "episode": index, "task": str(task_id), "steps": steps,
-                    "return": total_reward, "success": bool(success),
-                    "seed": args.seed + index,
+                    "episode": index + 1, "task": str(task_id), "steps": steps,
+                    "max_steps": max_steps, "return": total_reward,
+                    "success": bool(success), "seed": args.seed + index,
                 })
-                log(f"episode {index}: task={task_id} steps={steps} "
+                log(f"episode {index + 1}: task={task_id} steps={steps} "
                     f"return={total_reward:.3f} success={success}")
                 if hasattr(env, "close"):
                     env.close()
@@ -349,8 +383,7 @@ def run(args: argparse.Namespace) -> int:
             log(f"task {name}: success_rate {bucket['success_rate']:.3f} "
                 f"over {bucket['episodes']} episode(s)")
         log(f"Total episodes: {results['episodes']}")
-        log(f"Total success rate: {results['success_rate']:.3f}")
-        log(f"success_rate {results['success_rate']:.3f} over {results['episodes']} episode(s)")
+        log(f"Total success rate: {results['success_rate']:.4f}")
         log(f"results   {run_dir / 'results.json'}")
 
         if args.save_video and frames:
@@ -389,7 +422,10 @@ def main(argv: list[str] | None = None) -> int:
                              "list. The run is min(tasks, this) x --episodes.")
     parser.add_argument("--episodes", type=int, default=10,
                         help="Episodes PER TASK.")
-    parser.add_argument("--max-steps", type=int, default=500)
+    parser.add_argument("--max-steps", type=int, default=None,
+                        help="Per-episode step cap. Default: the spec's `max_steps` map "
+                             "(task-id prefix -> cap, longest prefix wins, then its "
+                             "'default'), and 500 when the spec says nothing.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--log-dir", type=Path, default=REPO_ROOT / "logs")
     parser.add_argument("--save-video", action="store_true", help="Write one MP4 of the primary camera.")

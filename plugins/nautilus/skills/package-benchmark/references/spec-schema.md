@@ -115,6 +115,22 @@ One identifier per task, and the suite is its prefix rather than a second
 field: two identifiers for the same thing drift, and the one that drifts is
 always the one nothing validates.
 
+## `max_steps`
+
+Optional map of task-id prefix → per-episode step cap, with `default` for the
+rest. `run_eval.py` resolves `--max-steps` flag > longest matching prefix >
+`default` > 500 (1000 for RL).
+
+Write it when the benchmark's own evaluation protocol caps episodes per suite
+— LIBERO's five suites cap at five different lengths, and those numbers are
+benchmark knowledge, not eval-script constants. Read them out of the
+benchmark's own evaluation code or paper, and cite where in `notes`. A cap you
+made up truncates episodes the benchmark would have scored.
+
+```json
+"max_steps": {"libero_spatial": 220, "libero_object": 280, "default": 520}
+```
+
 ## Validating
 
 ```bash

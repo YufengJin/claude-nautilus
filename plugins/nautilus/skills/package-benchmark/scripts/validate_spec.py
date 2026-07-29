@@ -307,6 +307,27 @@ def validate(spec: dict, schema: dict) -> Report:
                 )
             if any("<UNKNOWN>" in x for x in tasks):
                 report.error("tasks", "contains <UNKNOWN>")
+    else:
+        report.warn(
+            "tasks",
+            "absent. run_eval.py will evaluate captured_from.env_id alone, and "
+            "registry publication requires the full inventory -- a benchmark is "
+            "a suite, not the one scene it was captured on",
+        )
+
+    # `max_steps` -- optional per-episode caps, task-id prefix -> cap.
+    caps = spec.get("max_steps")
+    if isinstance(caps, dict):
+        task_list = tasks if isinstance(tasks, list) else []
+        for prefix in caps:
+            if prefix == "default":
+                continue
+            if task_list and not any(str(t).startswith(prefix) for t in task_list):
+                report.warn(
+                    "max_steps",
+                    f"prefix {prefix!r} matches none of the declared tasks; a cap "
+                    "nothing can hit is usually a typo for one that something should",
+                )
     return report
 
 

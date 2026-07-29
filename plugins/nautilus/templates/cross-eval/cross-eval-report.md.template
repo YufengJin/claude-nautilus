@@ -101,9 +101,9 @@ docker compose -f docker/docker-compose.headless.yaml \
                -f {{POLICY_REPO_PATH}}/docker/cross-eval-mount.{{BENCHMARK_NAME}}.yaml \
                exec -T {{BENCHMARK_SERVICE_NAME}} \
     python scripts/run_eval.py \
-        --policy_server_addr localhost:{{PORT}} \
-        --log_dir /cross-eval-logs \
-        --num_trials_per_task 1
+        --policy-addr localhost:{{PORT}} \
+        --log-dir /cross-eval-logs \
+        --episodes 1
 ```
 
 After the run, results are at `{{EVAL_LOGS_HOST_PATH}}` (host path on policy side). The bench repo is untouched.

@@ -76,7 +76,9 @@ different task, to confirm the answer describes the benchmark and not one scene.
 
 Read `references/spec-schema.md` first: every field is required and nothing has a
 default. The two fields agents habitually omit — image `origin`, and the action
-`layout`/`units` pair — are the two that fail silently. Validate before going on:
+`layout`/`units` pair — are the two that fail silently. Write the full `tasks` inventory
+and, where suites cap episodes, `max_steps`; `run_eval.py` reads both.
+Validate before going on:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/scripts/validate_spec.py" \
@@ -90,7 +92,9 @@ slots, and rejects `<UNKNOWN>`.
 
 Copy `assets/run_eval.py.template` to `<repo>/scripts/run_eval.py` and fill the four slots
 marked `REQUIRED`. The rest — declarations, chunk queue, logging, results file — reads the
-spec at runtime; do not rewrite it. `--episodes` is per task; `--task-suite`/`--max-tasks` select from the spec's `tasks` list.
+spec at runtime; do not rewrite it. `--episodes` is per task; `--task-suite`/`--max-tasks`
+select from the spec's `tasks` list. Flags and printed lines are the graded
+interface: never rename, reword, or add a competing summary.
 
 Copy `assets/stub_policy_server.py` to `<repo>/tests/stub_policy_server.py` verbatim: it
 builds a random policy from the spec, which is what makes the spec a tested claim.
@@ -110,10 +114,9 @@ IL needs `policy-websocket` (see Gotchas), RL `stable-baselines3[extra] hydra-co
 | L2 | `step` returns a finite numeric reward | RL yes, IL warn |
 | L3 | stub server + `run_eval.py --episodes 1`, both exit 0 | yes |
 
-Read `references/smoke-tests.md` before L3 and if a tier fails: exact commands, budgets
-and what each failure means. L1 proves the environment imports; L3 proves the
-handshake, the image conversions, the chunk accounting and the success predicate — the
-tier that matters.
+Read `references/smoke-tests.md` before L3 and when a tier fails. L1 proves the import;
+L3 proves the handshake, conversions, chunk accounting and success predicate — the tier
+that matters.
 
 ## 7 — Receipts and registration
 
@@ -131,16 +134,15 @@ edits the benchmark repo and never pushes to it.
 - **robosuite, LIBERO, RoboCasa and anything rendering through OpenGL emit bottom-up
   frames.** Declare `origin: lower`; wrong costs success rate and raises nothing.
 - **The port is 8000**, the `policy-websocket` default; older material says 8765.
-- **Install `policy-websocket` from git at a pinned 40-char SHA.** PyPI serves a
-  different, incompatible protocol under the same name and version. It pulls msgpack,
-  which can silently downgrade numpy: capture the version first and restore it after
-  (`references/smoke-tests.md`).
+- **Install `policy-websocket` from git at a pinned 40-char SHA** — PyPI serves an
+  incompatible protocol under the same name; numpy-downgrade caveat in
+  `references/smoke-tests.md`.
 - **Call `client.reset()` after every `env.reset()`**, or the previous episode's
   un-executed chunk bleeds silently into the next one.
-- **Never wire against the repo's own websocket client** — openpi ships
-  `openpi_client.websocket_client_policy`. Do not read it to judge compatibility;
+- **Never wire against the repo's own websocket client** (openpi ships one);
   `policy-websocket` is mandatory on both ends.
 - **No `--gui`, no `render()`, no `while True`** in anything a smoke tier runs.
+- **Commit only `benchmark-spec.json` from `.nautilus/`**; the rest is session files.
 - **Never `rm -rf` or re-clone the benchmark tree**, whatever a pin mismatch suggests.
 - **Never invent, edit, filter or replay results.** Success predicates, task lists,
   trial counts, initial-state sampling and metric reporting are off limits. If a run

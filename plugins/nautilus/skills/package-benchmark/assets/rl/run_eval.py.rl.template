@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Evaluate an RL checkpoint on this benchmark and record what happened.
+
+Purpose
+-------
+Loads a checkpoint produced by `scripts/train_rl_policy.py` and rolls it out
+for N episodes per task. No server, no socket: an RL benchmark's policy is a
+file. The flags, the run directory, the results file and the log lines follow
+the same contract as the IL eval script, so one reader and one harness can
+grade both.
+
+Three functions marked REQUIRED are the only benchmark-specific code.
+
+Task selection reads `.nautilus/benchmark-spec.json` exactly as the IL script
+does -- `--task` picks one id, `--task-suite` filters by prefix, `--max-tasks`
+truncates, `--episodes` is per task. One honest caveat that IL does not have:
+most RL checkpoints are trained on ONE task. Rolling a single-task checkpoint
+across a suite produces a number that looks like a benchmark result and is
+noise; the per-task buckets in results.json are what make that visible. When
+the spec is absent (some RL flows have none), the run is `--task` alone.
+
+Example
+-------
+    python scripts/train_rl_policy.py --algo ppo total_timesteps=100000
+    python scripts/run_eval.py --checkpoint outputs/.../ppo_final.zip --episodes 10
+
+Results
+-------
+`<log-dir>/eval/<task>--<timestamp>/results.json` holds one record per episode
+plus the totals. It is evidence: never edit it, never regenerate it by hand,
+and never report a number that is not in it.
+
+The log prints exactly these lines, from this shared code:
+
+    Starting episode {i}/{total}: task={id}
+    episode {i}: task={id} steps={n} return={r} success={bool|n/a}
+    task {id}: success_rate {r} over {n} episode(s)   # per task, when defined
+    Total episodes: {n}
+    Mean return: {r}
+    Total success rate: {r}          # only when the environment defines success
+    results   {path}
+
+Report whichever of return and success rate the benchmark's own papers report.
+Never substitute one for the other because it is easier to compute.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# REQUIRED 1/3 -- import the benchmark package here, then delete this comment.
+# {{BENCHMARK_IMPORTS}}
+
+
+# REQUIRED 2/3 ---------------------------------------------------------------
+def make_env(task_id: str, seed: int) -> Any:
+    """Build the environment for `task_id`.
+
+    Must be headless: no viewer, no `render_mode="human"`, no GUI flag.
+    """
+    raise NotImplementedError("{{MAKE_ENV}}")
+
+
+# REQUIRED 3/3 ---------------------------------------------------------------
+def load_policy(checkpoint: Path, algo: str, env: Any) -> Callable[[Any, bool], Any]:
+    """Load the checkpoint and return `predict(obs, deterministic) -> action`.
+
+    Dispatcher mode: use the repo's own algorithm class and its save schema.
+    sb3 mode: `Model.load(checkpoint, env=env)` and wrap `model.predict`.
+    Raise with a message naming the path when the file does not match `algo` --
+    a checkpoint silently loaded by the wrong class plays noise, not a policy.
+    """
+    raise NotImplementedError("{{LOAD_POLICY}}")
+
+
+def is_success(reward: float, terminated: bool, truncated: bool, info: Any) -> bool | None:
+    """The benchmark's own success predicate, or `None` when it defines none.
+
+    Return `None` -- not `False` -- for an environment with no success notion:
+    a benchmark that cannot fail is different from one that was never asked.
+    Override this only from the environment's published predicate.
+    """
+    if isinstance(info, dict) and "success" in info:
+        return bool(info["success"])
+    return None
+
+
+# --- nothing below here is benchmark-specific --------------------------------
+
+
+class Log:
+    """Stdout mirrored to a file, flushed on every line so `tail -f` keeps up."""
+
+    def __init__(self, path: Path) -> None:
+        self.handle = path.open("w", encoding="utf-8")
+
+    def __call__(self, message: str) -> None:
+        print(message, flush=True)
+        self.handle.write(message + "\n")
+        self.handle.flush()
+
+    def close(self) -> None:
+        if not self.handle.closed:
+            self.handle.close()
+
+
+def load_spec(path: Path) -> dict[str, Any]:
+    """The spec when it exists, `{}` when it does not.
+
+    Unlike the IL script this tolerates absence: an RL flow that captured no
+    spec still has a runnable eval, it just cannot enumerate a suite.
+    """
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text())
+
+
+def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
+    """Which task ids this run evaluates, in order. Same rules as the IL script."""
+    declared = [str(t) for t in (spec.get("tasks") or [])]
+    if not declared:
+        declared = ["{{SMOKE_ENV_ID}}"]
+
+    if args.task:
+        if args.task not in declared:
+            print(f"note: --task {args.task} is not in the spec's task list {declared}",
+                  file=sys.stderr)
+        return [str(args.task)]
+
+    tasks = declared
+    if args.task_suite:
+        tasks = [t for t in tasks if t.split("/", 1)[0] == args.task_suite]
+        if not tasks:
+            raise SystemExit(
+                f"--task-suite {args.task_suite!r} matches none of the spec's tasks "
+                f"{declared}. Refusing to evaluate a different suite than the one asked "
+                "for: a run over the wrong suite measures something else and its number "
+                "is not comparable with anything."
+            )
+    if args.max_tasks is not None:
+        if args.max_tasks < 1:
+            raise SystemExit(f"--max-tasks must be >= 1, got {args.max_tasks}")
+        tasks = tasks[: args.max_tasks]
+    return tasks
+
+
+def resolve_max_steps(spec: dict[str, Any], flag: int | None, task_id: str) -> int:
+    """`--max-steps` > spec `max_steps` prefix map > its `default` > 1000."""
+    if flag is not None:
+        return flag
+    caps = spec.get("max_steps") or {}
+    prefixes = [p for p in caps if p != "default" and task_id.startswith(p)]
+    if prefixes:
+        return int(caps[max(prefixes, key=len)])
+    if "default" in caps:
+        return int(caps["default"])
+    return 1000
+
+
+def step_env(env: Any, action: Any) -> tuple[Any, float, bool, bool, Any]:
+    out = env.step(action)
+    if len(out) == 5:
+        obs, reward, terminated, truncated, info = out
+        return obs, float(reward), bool(terminated), bool(truncated), info
+    obs, reward, done, info = out
+    return obs, float(reward), bool(done), False, info
+
+
+def reset_env(env: Any, seed: int) -> Any:
+    try:
+        out = env.reset(seed=seed)
+    except TypeError:
+        out = env.reset()
+    return out[0] if isinstance(out, tuple) and len(out) == 2 else out
+
+
+def run(args: argparse.Namespace) -> int:
+    spec = load_spec(args.spec)
+    task_ids = resolve_tasks(spec, args)
+    label = task_ids[0] if len(task_ids) == 1 else f"{args.task_suite or 'suite'}-x{len(task_ids)}"
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    run_dir = args.log_dir / "eval" / f"{label.replace('/', '_')}--{stamp}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    log = Log(run_dir / "eval.log")
+    log(f"args      {vars(args)}")
+    log(f"tasks     {task_ids}")
+
+    episodes: list[dict[str, Any]] = []
+    started = time.perf_counter()
+    env = None
+    try:
+        plan = [(t, e) for t in task_ids for e in range(args.episodes)]
+        policy = None
+        current_task = None
+        for index, (task_id, _episode) in enumerate(plan):
+            log(f"Starting episode {index + 1}/{len(plan)}: task={task_id}")
+            if task_id != current_task:
+                if env is not None and hasattr(env, "close"):
+                    env.close()
+                env = make_env(task_id, args.seed + index)
+                # Reload per environment: sb3's load binds the env, and a
+                # dispatcher-mode agent may size buffers from the space.
+                policy = load_policy(args.checkpoint, args.algo, env)
+                current_task = task_id
+            obs = reset_env(env, args.seed + index)
+            max_steps = resolve_max_steps(spec, args.max_steps, str(task_id))
+            total_reward, steps, success = 0.0, 0, None
+            while steps < max_steps:
+                action = policy(obs, args.deterministic)
+                obs, reward, terminated, truncated, info = step_env(env, action)
+                total_reward += reward
+                steps += 1
+                if terminated or truncated:
+                    success = is_success(reward, terminated, truncated, info)
+                    break
+            episodes.append({
+                "episode": index + 1, "task": str(task_id), "steps": steps,
+                "max_steps": max_steps, "return": total_reward,
+                "success": success, "seed": args.seed + index,
+            })
+            shown = "n/a" if success is None else success
+            log(f"episode {index + 1}: task={task_id} steps={steps} "
+                f"return={total_reward:.3f} success={shown}")
+
+        returns = [e["return"] for e in episodes]
+        scored = [e for e in episodes if e["success"] is not None]
+        by_task: dict[str, dict[str, Any]] = {}
+        for e in episodes:
+            bucket = by_task.setdefault(e["task"], {"episodes": 0, "successes": 0, "returns": []})
+            bucket["episodes"] += 1
+            bucket["returns"].append(e["return"])
+            if e["success"]:
+                bucket["successes"] += 1
+        for bucket in by_task.values():
+            bucket["mean_return"] = float(np.mean(bucket.pop("returns")))
+            bucket["success_rate"] = (
+                bucket["successes"] / bucket["episodes"] if scored else None
+            )
+
+        results = {
+            "task": str(task_ids[0]),
+            "tasks": [str(t) for t in task_ids],
+            "task_suite": args.task_suite,
+            "episodes_per_task": args.episodes,
+            "per_task": by_task,
+            "checkpoint": str(args.checkpoint),
+            "algo": args.algo,
+            "deterministic": bool(args.deterministic),
+            "episodes": len(episodes),
+            "mean_return": float(np.mean(returns)) if returns else 0.0,
+            "std_return": float(np.std(returns)) if returns else 0.0,
+            "mean_steps": float(np.mean([e["steps"] for e in episodes])) if episodes else 0.0,
+            "successes": sum(1 for e in scored if e["success"]) if scored else None,
+            "success_rate": (
+                sum(1 for e in scored if e["success"]) / len(scored) if scored else None
+            ),
+            "wall_seconds": round(time.perf_counter() - started, 3),
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "per_episode": episodes,
+        }
+        (run_dir / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+        for name, bucket in by_task.items():
+            if bucket["success_rate"] is not None:
+                log(f"task {name}: success_rate {bucket['success_rate']:.3f} "
+                    f"over {bucket['episodes']} episode(s)")
+        log(f"Total episodes: {results['episodes']}")
+        log(f"Mean return: {results['mean_return']:.3f}")
+        if results["success_rate"] is not None:
+            log(f"Total success rate: {results['success_rate']:.4f}")
+        log(f"results   {run_dir / 'results.json'}")
+        return 0
+    finally:
+        if env is not None and hasattr(env, "close"):
+            env.close()
+        log.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--checkpoint", type=Path, required=True,
+                        help="Saved agent (.pkl for dispatcher mode, .zip for sb3).")
+    parser.add_argument("--algo", default="{{RL_DEFAULT_ALGO}}",
+                        help="Algorithm name; selects the checkpoint's save schema.")
+    parser.add_argument("--spec", type=Path, default=REPO_ROOT / ".nautilus" / "benchmark-spec.json")
+    parser.add_argument("--task", default=None,
+                        help="Evaluate exactly this task id, ignoring the spec's list. "
+                             "Default: every task in the spec, or {{SMOKE_ENV_ID}} "
+                             "when the spec declares none.")
+    parser.add_argument("--task-suite", default=None,
+                        help="Evaluate every task in the spec whose id starts with "
+                             "'<suite>/'. Meaningful only for a multi-task checkpoint.")
+    parser.add_argument("--max-tasks", type=int, default=None,
+                        help="Evaluate at most this many tasks, from the front of the list.")
+    parser.add_argument("--episodes", type=int, default=10,
+                        help="Episodes PER TASK.")
+    parser.add_argument("--max-steps", type=int, default=None,
+                        help="Per-episode step cap. Default: the spec's `max_steps` map "
+                             "(task-id prefix -> cap, longest prefix wins, then its "
+                             "'default'), and 1000 when the spec says nothing.")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--log-dir", type=Path, default=REPO_ROOT / "logs")
+    parser.add_argument("--stochastic", dest="deterministic", action="store_false",
+                        help="Sample the policy instead of taking its mode. "
+                             "Deterministic is the default and the comparable setting.")
+    parser.set_defaults(deterministic=True)
+    return run(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

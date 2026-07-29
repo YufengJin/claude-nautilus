@@ -83,6 +83,15 @@
         "minLength": 1
       },
       "description": "Every task id this benchmark can evaluate, '<suite>/<task>' where the benchmark has suites and a bare name where it does not. Optional: without it run_eval.py evaluates captured_from.env_id alone. Write it -- a benchmark is a SUITE, and a success rate over one task is one scene's number, which a policy that overfits that scene reports as 1.0."
+    },
+    "max_steps": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "Optional per-episode step caps: task-id prefix -> cap, longest matching prefix wins; the key 'default' applies when none matches. This is benchmark knowledge (LIBERO's five suites cap at five different lengths), so it lives here rather than as a constant in an eval script. run_eval.py resolves --max-steps > prefix match > 'default' > 500."
     }
   },
   "definitions": {
