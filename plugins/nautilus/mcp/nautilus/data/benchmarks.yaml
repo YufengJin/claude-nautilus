@@ -295,22 +295,31 @@ benchmarks:
 
 - name: robotwin
   status: verified
-  category: mixed
+  category: il
   image: yufengjin/robotwin:latest
   image_id: 0aa50ec82ad4
   image_digest: sha256:b14661a15374ebcfdd3e72b92f67bbef764b71366e7c137b3d2594b25290f8b9
   size: 18.5GB
-  github: https://github.com/YufengJin/RoboTwin
-  branch: main
-  commit: 135d197
-  user_id: YufengJin
+  github: https://github.com/ventusff/RoboTwin
+  branch: nautilus
+  commit: a931752
+  user_id: ventusff
   submitted_at: '2026-05-03'
-  verified_at: '2026-05-03'
-  spec: null
-  spec_absent_reason: >-
-    The 2026-04-26 capture says in its own notes that no cross-task check was
-    performed and that the environment has no env.step -- actions go through
-    TASK_ENV.take_action after a YAML-driven setup_demo. It also records no
-    control rate and no image origin or colour order. Kept at
-    specs/benchmarks/unmigrated/robotwin.v1.json; re-introspect to publish.
-  notes: ''
+  verified_at: '2026-07-29'
+  spec: robotwin
+  notes: >-
+    Repackaged 2026-07-29 under the unified run_eval contract, replacing
+    YufengJin/RoboTwin@5721793 (a client that registered --n-episodes AND
+    --n_episodes in one parser, shelled out to upstream scripts, wrote no
+    results file, and shipped a spec this registry judged unusable). First
+    usable spec: four 240x320 cameras (origin=upper, PNG-verified -- SAPIEN
+    renders upright), the dual-arm 14-D joint_position_abs vector, metric
+    gripper range from the embodiment config, per-task caps from
+    _eval_step_limit.yml, control_hz derived from the demo save_freq with the
+    derivation on record. scripts/run_eval.py reproduces the benchmark's OWN
+    protocol -- expert-gated seeds, same-seed policy runs, generated
+    instructions -- with knobs on ROBOTWIN_TASK_CONFIG /
+    ROBOTWIN_INSTRUCTION_TYPE. The image is the PULLED build; benchmark assets
+    (~15GB) download into the mounted tree on first start, and the
+    policy_websocket 1.0 wheel (b15d5b64) installs from docker/wheels/. L3
+    passed in this image; history.md in the repo has the tails.

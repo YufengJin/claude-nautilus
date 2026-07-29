@@ -1,0 +1,245 @@
+{
+ "benchmark_name": "robotwin",
+ "schema_version": 2,
+ "captured_at": "2026-07-29T05:40:59+00:00",
+ "captured_from": {
+  "repo_path": "/workspace/RoboTwin",
+  "env_id": "click_bell",
+  "make_expr": "envs.click_bell.click_bell() + setup_demo(now_ep_num=0, seed=<seed>, is_test=True, **task_config demo_clean merged with camera and embodiment configs)",
+  "verify_env_id": "beat_block_hammer",
+  "verify_make_expr": "same ritual over envs.beat_block_hammer",
+  "category": "IL",
+  "container": "yufengjin/robotwin:latest (pulled; assets downloaded into the mounted tree)"
+ },
+ "control_hz": 16.67,
+ "images": {
+  "observation.head_camera.rgb": {
+   "shape": [
+    240,
+    320,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "primary",
+   "notes": "D435 profile, 240x320. origin=upper verified by writing the frame to a PNG and looking at it: SAPIEN renders upright, as ManiSkill's capture also found."
+  },
+  "observation.front_camera.rgb": {
+   "shape": [
+    240,
+    320,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "secondary"
+  },
+  "observation.left_camera.rgb": {
+   "shape": [
+    240,
+    320,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "wrist",
+   "notes": "Left wrist view."
+  },
+  "observation.right_camera.rgb": {
+   "shape": [
+    240,
+    320,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "wrist",
+   "notes": "Right wrist view."
+  }
+ },
+ "state": {
+  "joint_action.vector": {
+   "dim": 14,
+   "dtype": "float64",
+   "layout": [
+    "left_arm_qpos:6",
+    "left_gripper:1",
+    "right_arm_qpos:6",
+    "right_gripper:1"
+   ],
+   "notes": "aloha-agilex dual 6-DoF arms; grippers are metric jaw openings."
+  }
+ },
+ "action": {
+  "space": "joint_position_abs",
+  "dim": 14,
+  "dtype": "float64",
+  "layout": [
+   "left_arm_qpos:6",
+   "left_gripper:1",
+   "right_arm_qpos:6",
+   "right_gripper:1"
+  ],
+  "units": [
+   "rad",
+   "m",
+   "rad",
+   "m"
+  ],
+  "low": "unbounded",
+  "high": "unbounded",
+  "gripper": {
+   "index": 6,
+   "open": 0.045,
+   "close": -0.01,
+   "binary": false
+  },
+  "notes": "take_action(action_type='qpos') interpolates each 14-D target with TOPP inside the sim; joint limits are enforced by the embodiment model rather than an exposed Box, hence 'unbounded' here. Two grippers: index 6 left, index 13 right, both metric jaw openings with the embodiment's gripper_scale [-0.01, 0.045]."
+ },
+ "language": {
+  "required": true,
+  "source": "generate_episode_descriptions(...) -> TASK_ENV.set_instruction(...)"
+ },
+ "step_signature": "adapter 4-tuple obs, reward, done, info over take_action/get_obs/eval_success (the raw env exposes no gym step)",
+ "dropped_keys": [
+  "observation.*.intrinsic_cv",
+  "observation.*.extrinsic_cv",
+  "observation.*.cam2world_gl",
+  "pointcloud",
+  "joint_action.left_arm",
+  "joint_action.left_gripper",
+  "joint_action.right_arm",
+  "joint_action.right_gripper",
+  "endpose.left_endpose",
+  "endpose.left_gripper",
+  "endpose.right_endpose",
+  "endpose.right_gripper"
+ ],
+ "tasks": [
+  "adjust_bottle",
+  "beat_block_hammer",
+  "blocks_ranking_rgb",
+  "blocks_ranking_size",
+  "click_alarmclock",
+  "click_bell",
+  "dump_bin_bigbin",
+  "grab_roller",
+  "handover_block",
+  "handover_mic",
+  "hanging_mug",
+  "lift_pot",
+  "move_can_pot",
+  "move_pillbottle_pad",
+  "move_playingcard_away",
+  "move_stapler_pad",
+  "open_laptop",
+  "open_microwave",
+  "pick_diverse_bottles",
+  "pick_dual_bottles",
+  "place_a2b_left",
+  "place_a2b_right",
+  "place_bread_basket",
+  "place_bread_skillet",
+  "place_burger_fries",
+  "place_can_basket",
+  "place_cans_plasticbox",
+  "place_container_plate",
+  "place_dual_shoes",
+  "place_empty_cup",
+  "place_fan",
+  "place_mouse_pad",
+  "place_object_basket",
+  "place_object_scale",
+  "place_object_stand",
+  "place_phone_stand",
+  "place_shoe",
+  "press_stapler",
+  "put_bottles_dustbin",
+  "put_object_cabinet",
+  "rotate_qrcode",
+  "scan_object",
+  "shake_bottle",
+  "shake_bottle_horizontally",
+  "stack_blocks_three",
+  "stack_blocks_two",
+  "stack_bowls_three",
+  "stack_bowls_two",
+  "stamp_seal",
+  "turn_switch"
+ ],
+ "max_steps": {
+  "blocks_ranking_rgb": 1200,
+  "blocks_ranking_size": 1200,
+  "dump_bin_bigbin": 600,
+  "handover_block": 800,
+  "handover_mic": 600,
+  "hanging_mug": 900,
+  "open_laptop": 700,
+  "open_microwave": 1500,
+  "place_bread_basket": 700,
+  "place_bread_skillet": 500,
+  "place_can_basket": 700,
+  "place_cans_plasticbox": 800,
+  "place_dual_shoes": 600,
+  "place_empty_cup": 500,
+  "place_burger_fries": 500,
+  "place_object_basket": 700,
+  "place_shoe": 500,
+  "put_bottles_dustbin": 1700,
+  "put_object_cabinet": 700,
+  "scan_object": 500,
+  "shake_bottle": 700,
+  "shake_bottle_horizontally": 700,
+  "stack_blocks_three": 1200,
+  "stack_blocks_two": 800,
+  "stack_bowls_three": 1200,
+  "stack_bowls_two": 900,
+  "default": 400
+ },
+ "provenance": {
+  "method": "captured",
+  "recorded_at": "2026-07-29",
+  "recorded_in": "yufengjin/robotwin:latest (tree bind-mounted, assets in tree)",
+  "environment": {
+   "python": "3.10.12",
+   "sim": "SAPIEN",
+   "sim_timestep": "1/250 s"
+  },
+  "cross_task_verified": true,
+  "derived": [
+   {
+    "field": "control_hz",
+    "rule": "Not a live readout: the shipped demonstrations sample every save_freq=15 sim steps at a 1/250 s timestep (250/15 ~= 16.67 Hz), which is the rate trained policies step at."
+   },
+   {
+    "field": "images.*.origin",
+    "rule": "head_camera PNG-verified upright; all four views share SAPIEN's renderer."
+   },
+   {
+    "field": "action.low/high",
+    "rule": "No Box is exposed; TOPP clamps to the embodiment's joint limits. 'unbounded' states that honestly instead of inventing numbers."
+   },
+   {
+    "field": "max_steps",
+    "rule": "Per-task caps are task_config/_eval_step_limit.yml verbatim."
+   },
+   {
+    "field": "dropped_keys (endpose.*)",
+    "rule": "endpose quaternion component order was not measured this round; dropped rather than guessed."
+   }
+  ]
+ },
+ "notes": "Task ids are the 51 files under envs/. The evaluation protocol is RoboTwin's own: candidate seeds walk until the scripted expert solves the scene (plan_success and check_success), the policy then runs the SAME seed, and the episode's language instruction is generated from the expert run (ROBOTWIN_INSTRUCTION_TYPE selects seen/unseen). The task config is demo_clean by default (ROBOTWIN_TASK_CONFIG overrides)."
+}
