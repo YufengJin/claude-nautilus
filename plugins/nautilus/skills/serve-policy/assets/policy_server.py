@@ -60,6 +60,12 @@ POLICY_ID = "TODO(nautilus)"  # stable identifier for the run record
 CHECKPOINT_DEFAULT = "TODO(nautilus)"  # path or HF id; "" when none was released
 ACTION_DIM = 0  # TODO(nautilus): width of one action row
 HORIZON = 0  # TODO(nautilus): rows the model predicts per call; 1 if single-step
+# TODO(nautilus): leading rows a client should execute before asking again —
+# the method's own replan cadence (openpi spells it `replan_steps`). Take it
+# from the paper or the repository's own eval client, NEVER from HORIZON:
+# predicting 50 rows and executing all 50 is open-loop control. 1 is safe for
+# any policy (re-query every step) but pays an inference per control step.
+EXECUTE_HORIZON = 1
 CONTROL_DT = 0.0  # TODO(nautilus): seconds between rows, i.e. 1 / control_hz
 ACTION_SPACE = "TODO(nautilus)"  # e.g. osc_pose_delta, joint_position_abs
 
@@ -136,7 +142,7 @@ class Policy(BasePolicy):
             high=None,  # TODO(nautilus)
             # TODO(nautilus): rows to execute before asking again. Equal to
             # `horizon` only for a policy that was trained open-loop.
-            recommended_execute_horizon=1,
+            recommended_execute_horizon=EXECUTE_HORIZON,
             merge="latest_only",  # TODO(nautilus): see references/contract-fields.md
             # TODO(nautilus): slot names when `dim` is narrower than the
             # environment's action vector, e.g. ("eef_pos:3", "eef_rot:3", "gripper:1").
