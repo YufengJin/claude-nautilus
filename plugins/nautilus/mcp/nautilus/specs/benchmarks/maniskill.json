@@ -1,0 +1,202 @@
+{
+ "benchmark_name": "maniskill",
+ "schema_version": 2,
+ "captured_at": "2026-07-29T04:50:08+00:00",
+ "captured_from": {
+  "repo_path": "/workspace/maniskill",
+  "env_id": "PickCube-v1",
+  "make_expr": "CPUGymWrapper(gym.make('PickCube-v1', obs_mode='rgbd', robot_uids='panda', render_mode=None))",
+  "verify_env_id": "PushCube-v1",
+  "verify_make_expr": "same expression over PushCube-v1",
+  "category": "RL",
+  "container": "ventusff/maniskill:latest (local rebuild of the packaging image at py3.10)"
+ },
+ "control_hz": 20.0,
+ "images": {
+  "sensor_data.base_camera.rgb": {
+   "shape": [
+    128,
+    128,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "primary",
+   "notes": "SAPIEN's renderer emits upright frames -- verified by writing the frame to a PNG and looking at it (arm upright, table below, background above). The robosuite-family bottom-up rule must NOT be copied here."
+  },
+  "sensor_data.base_camera.depth": {
+   "shape": [
+    128,
+    128,
+    1
+   ],
+   "layout": "HWC",
+   "dtype": "int16",
+   "range": "depth_mm",
+   "color": "depth16",
+   "origin": "upper",
+   "role": "depth",
+   "notes": "Same camera, same orientation; millimetre depth as int16."
+  }
+ },
+ "state": {
+  "agent.qpos": {
+   "dim": 9,
+   "dtype": "float32",
+   "layout": [
+    "arm_qpos:7",
+    "gripper_qpos:2"
+   ],
+   "notes": "Panda: seven arm joints then the two finger joints."
+  },
+  "agent.qvel": {
+   "dim": 9,
+   "dtype": "float32",
+   "layout": [
+    "arm_qvel:7",
+    "gripper_qvel:2"
+   ]
+  }
+ },
+ "action": {
+  "space": "pd_joint_delta_pos",
+  "dim": 8,
+  "dtype": "float32",
+  "layout": [
+   "arm_joint_delta:7",
+   "gripper:1"
+  ],
+  "units": [
+   "normalized",
+   "normalized"
+  ],
+  "low": [
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0
+  ],
+  "high": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "gripper": {
+   "index": 7,
+   "open": 1.0,
+   "close": -1.0,
+   "binary": false
+  },
+  "notes": "The default panda controller: normalized joint position deltas for the seven arm joints; the last dimension drives the gripper's position target, +1 open, -1 closed, continuous."
+ },
+ "language": {
+  "required": false,
+  "source": "<NONE>"
+ },
+ "step_signature": "5-tuple obs, reward, terminated, truncated, info",
+ "dropped_keys": [
+  "extra.is_grasped",
+  "extra.tcp_pose",
+  "extra.goal_pos",
+  "sensor_param.base_camera.extrinsic_cv",
+  "sensor_param.base_camera.cam2world_gl",
+  "sensor_param.base_camera.intrinsic_cv"
+ ],
+ "tasks": [
+  "ArchitecTHOR_SceneManipulation-v1",
+  "FMBAssembly1Easy-v1",
+  "LiftPegUpright-v1",
+  "PickClutterYCB-v1",
+  "PickCube-v1",
+  "PickCubeSO100-v1",
+  "PickCubeWidowXAI-v1",
+  "PickSingleYCB-v1",
+  "PlaceSphere-v1",
+  "PokeCube-v1",
+  "PullCube-v1",
+  "PullCubeTool-v1",
+  "PushCube-v1",
+  "ReplicaCADPrepareGroceriesTrain_SceneManipulation-v1",
+  "ReplicaCADPrepareGroceriesVal_SceneManipulation-v1",
+  "ReplicaCADSetTableTrain_SceneManipulation-v1",
+  "ReplicaCADSetTableVal_SceneManipulation-v1",
+  "ReplicaCADTidyHouseTrain_SceneManipulation-v1",
+  "ReplicaCADTidyHouseVal_SceneManipulation-v1",
+  "ReplicaCAD_SceneManipulation-v1",
+  "RollBall-v1",
+  "SceneManipulation-v1",
+  "StackCube-v1",
+  "StackPyramid-v1",
+  "TurnFaucet-v1"
+ ],
+ "max_steps": {
+  "ArchitecTHOR_SceneManipulation-v1": 200,
+  "FMBAssembly1Easy-v1": 500,
+  "LiftPegUpright-v1": 50,
+  "PickClutterYCB-v1": 100,
+  "PickCube-v1": 50,
+  "PickCubeSO100-v1": 50,
+  "PickCubeWidowXAI-v1": 50,
+  "PickSingleYCB-v1": 50,
+  "PlaceSphere-v1": 50,
+  "PokeCube-v1": 50,
+  "PullCube-v1": 50,
+  "PullCubeTool-v1": 100,
+  "PushCube-v1": 50,
+  "ReplicaCADPrepareGroceriesTrain_SceneManipulation-v1": 200,
+  "ReplicaCADPrepareGroceriesVal_SceneManipulation-v1": 200,
+  "ReplicaCADSetTableTrain_SceneManipulation-v1": 200,
+  "ReplicaCADSetTableVal_SceneManipulation-v1": 200,
+  "ReplicaCADTidyHouseTrain_SceneManipulation-v1": 200,
+  "ReplicaCADTidyHouseVal_SceneManipulation-v1": 200,
+  "ReplicaCAD_SceneManipulation-v1": 200,
+  "RollBall-v1": 80,
+  "SceneManipulation-v1": 200,
+  "StackCube-v1": 50,
+  "StackPyramid-v1": 250,
+  "TurnFaucet-v1": 200,
+  "default": 200
+ },
+ "provenance": {
+  "method": "captured",
+  "recorded_at": "2026-07-29",
+  "recorded_in": "ventusff/maniskill:latest (tree bind-mounted)",
+  "environment": {
+   "mani_skill": "3.0.0b22",
+   "numpy": "2.2.6",
+   "python": "3.10.12"
+  },
+  "cross_task_verified": true,
+  "derived": [
+   {
+    "field": "images.*.range",
+    "rule": "rgb: uint8 spanning 0..255 at capture. depth: SAPIEN position-based depth serialised as int16 millimetres."
+   },
+   {
+    "field": "action.gripper",
+    "rule": "ManiSkill's pd_joint_delta_pos drives the gripper as an absolute position target on the last dimension (+1 open, -1 closed) while the arm dims are deltas; read from the controller documentation, not off a live probe."
+   },
+   {
+    "field": "max_steps",
+    "rule": "Per-task caps are each registration's own max_episode_steps, read from REGISTERED_ENVS."
+   },
+   {
+    "field": "tasks",
+    "rule": "The 25 registered envs whose SUPPORTED_ROBOTS includes panda; the other 49 registrations use other embodiments and do not share this spec's interface. Scene/YCB tasks additionally require their own asset downloads."
+   }
+  ]
+ },
+ "notes": "RL benchmark: no policy server, no eval client socket. scripts/run_eval.py rolls out an sb3 checkpoint; training follows the repo's own baselines (examples/baselines). Captured in rgbd mode; the RL path trains and evaluates in obs_mode='state', whose vector is task-dependent and deliberately not part of this interface spec. info['success'] is the success predicate."
+}

@@ -1,0 +1,272 @@
+{
+ "benchmark_name": "robocasa",
+ "schema_version": 2,
+ "captured_at": "2026-07-29T04:43:54+00:00",
+ "captured_from": {
+  "repo_path": "/workspace/robocasa",
+  "env_id": "PnPCounterToCab",
+  "make_expr": "robosuite.make(env_name='PnPCounterToCab', robots='PandaMobile', controller_configs=<composite with arms on OSC_POSE>, camera_names=['robot0_agentview_left','robot0_agentview_right','robot0_eye_in_hand'], camera_widths=224, camera_heights=224, has_offscreen_renderer=True, ignore_done=True, use_object_obs=True, use_camera_obs=True, seed=<seed>, obj_instance_split='B', layout_and_style_ids=None)",
+  "verify_env_id": "CoffeePressButton",
+  "verify_make_expr": "same expression over CoffeePressButton",
+  "category": "IL",
+  "container": "yufengjin/robocasa:latest (pulled; deps-only, tree bind-mounted)"
+ },
+ "control_hz": 20.0,
+ "images": {
+  "robot0_agentview_left_image": {
+   "shape": [
+    224,
+    224,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "lower",
+   "role": "primary",
+   "notes": "Row 0 is the bottom of the scene: robosuite's OpenGL path (macros.IMAGE_CONVENTION 'opengl'), the same rendering family whose origin was PNG-verified for LIBERO. Declared, not corrected -- the policy contract requests the flip."
+  },
+  "robot0_agentview_right_image": {
+   "shape": [
+    224,
+    224,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "lower",
+   "role": "secondary",
+   "notes": "Row 0 is the bottom of the scene: robosuite's OpenGL path (macros.IMAGE_CONVENTION 'opengl'), the same rendering family whose origin was PNG-verified for LIBERO. Declared, not corrected -- the policy contract requests the flip."
+  },
+  "robot0_eye_in_hand_image": {
+   "shape": [
+    224,
+    224,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "lower",
+   "role": "wrist",
+   "notes": "Row 0 is the bottom of the scene: robosuite's OpenGL path (macros.IMAGE_CONVENTION 'opengl'), the same rendering family whose origin was PNG-verified for LIBERO. Declared, not corrected -- the policy contract requests the flip."
+  }
+ },
+ "state": {
+  "robot0_joint_pos": {
+   "dim": 7,
+   "dtype": "float64",
+   "layout": [
+    "joint_pos:7"
+   ]
+  },
+  "robot0_eef_pos": {
+   "dim": 3,
+   "dtype": "float64",
+   "layout": [
+    "eef_pos:3"
+   ]
+  },
+  "robot0_eef_quat": {
+   "dim": 4,
+   "dtype": "float64",
+   "layout": [
+    "eef_quat_xyzw:4"
+   ],
+   "notes": "robosuite hands quaternions out as xyzw."
+  },
+  "robot0_gripper_qpos": {
+   "dim": 2,
+   "dtype": "float64",
+   "layout": [
+    "gripper_qpos:2"
+   ]
+  },
+  "robot0_base_pos": {
+   "dim": 3,
+   "dtype": "float64",
+   "layout": [
+    "base_pos:3"
+   ]
+  },
+  "robot0_proprio-state": {
+   "dim": 68,
+   "dtype": "float64",
+   "layout": [
+    "joint_pos:7",
+    "joint_pos_cos:7",
+    "joint_pos_sin:7",
+    "joint_vel:7",
+    "joint_acc:7",
+    "eef_pos:3",
+    "eef_quat_xyzw:4",
+    "eef_quat_site_xyzw:4",
+    "gripper_qpos:2",
+    "gripper_qvel:2",
+    "base_pos:3",
+    "base_quat_xyzw:4",
+    "base_to_eef_pos:3",
+    "base_to_eef_quat_xyzw:4",
+    "base_to_eef_quat_site_xyzw:4"
+   ],
+   "notes": "Slot order derived empirically by slice-matching the concatenated vector against every individual robot0_* key in the same observation; the 15 slots sum to the captured 68. The earlier v1 capture recorded no ordering, which is what kept it out of the registry."
+  }
+ },
+ "action": {
+  "space": "mobile_osc_pose_delta",
+  "dim": 11,
+  "dtype": "float64",
+  "layout": [
+   "eef_pos_delta:3",
+   "eef_axangle_delta:3",
+   "gripper:1",
+   "base_vel:3",
+   "torso:1"
+  ],
+  "units": [
+   "normalized",
+   "normalized",
+   "binary",
+   "normalized",
+   "normalized"
+  ],
+  "low": [
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0,
+   -1.0
+  ],
+  "high": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "gripper": {
+   "index": 6,
+   "open": -1.0,
+   "close": 1.0,
+   "binary": true
+  },
+  "notes": "robosuite 1.5 composite controller for PandaMobile with both arms on OSC_POSE: part_controllers report right=6, right_gripper(1 action dim), base=3, torso=1, measured in-container. The first six dimensions are rescaled internally to metres/radians, so they are 'normalized' on the wire. A 7-D tabletop policy's numbers land in slots 0..6; base_vel and torso stay 0 for a stationary base -- this is exactly the placement the layout field exists to make explicit."
+ },
+ "language": {
+  "required": true,
+  "source": "env.get_ep_meta()['lang']"
+ },
+ "step_signature": "4-tuple obs, reward, done, info",
+ "dropped_keys": [
+  "robot0_joint_pos_cos",
+  "robot0_joint_pos_sin",
+  "robot0_joint_vel",
+  "robot0_joint_acc",
+  "robot0_gripper_qvel",
+  "robot0_base_quat",
+  "robot0_base_to_eef_pos",
+  "robot0_base_to_eef_quat",
+  "robot0_base_to_eef_quat_site",
+  "robot0_eef_quat_site",
+  "object-state",
+  "<object>_pos",
+  "<object>_quat",
+  "<object>_to_robot0_eef_pos",
+  "<object>_to_robot0_eef_quat"
+ ],
+ "tasks": [
+  "ArrangeVegetables",
+  "CloseDoubleDoor",
+  "CloseDrawer",
+  "CloseSingleDoor",
+  "CoffeePressButton",
+  "CoffeeServeMug",
+  "CoffeeSetupMug",
+  "MicrowaveThawing",
+  "NavigateKitchen",
+  "OpenDoubleDoor",
+  "OpenDrawer",
+  "OpenSingleDoor",
+  "PnPCabToCounter",
+  "PnPCounterToCab",
+  "PnPCounterToMicrowave",
+  "PnPCounterToSink",
+  "PnPCounterToStove",
+  "PnPMicrowaveToCounter",
+  "PnPSinkToCounter",
+  "PnPStoveToCounter",
+  "PreSoakPan",
+  "PrepareCoffee",
+  "RestockPantry",
+  "TurnOffMicrowave",
+  "TurnOffSinkFaucet",
+  "TurnOffStove",
+  "TurnOnMicrowave",
+  "TurnOnSinkFaucet",
+  "TurnOnStove",
+  "TurnSinkSpout"
+ ],
+ "max_steps": {
+  "PnPCounterToSink": 700,
+  "PnPCounterToMicrowave": 600,
+  "OpenDoubleDoor": 1000,
+  "CloseDoubleDoor": 700,
+  "CoffeeSetupMug": 600,
+  "CoffeeServeMug": 600,
+  "CoffeePressButton": 300,
+  "ArrangeVegetables": 1200,
+  "MicrowaveThawing": 1000,
+  "RestockPantry": 1000,
+  "PreSoakPan": 1500,
+  "PrepareCoffee": 1000,
+  "default": 500
+ },
+ "provenance": {
+  "method": "captured",
+  "recorded_at": "2026-07-29",
+  "recorded_in": "yufengjin/robocasa:latest (sha256:ab51d3728e1b...967a26), tree bind-mounted",
+  "environment": {
+   "robosuite": "1.5.2",
+   "robocasa": "0.2.0",
+   "numpy": "1.23.3",
+   "python": "3.10.20",
+   "MUJOCO_GL": "egl"
+  },
+  "cross_task_verified": true,
+  "derived": [
+   {
+    "field": "images.*.origin",
+    "rule": "robosuite's OpenGL render path emits bottom-up frames; PNG-verified for LIBERO on the same robosuite family, and macros.IMAGE_CONVENTION is left at 'opengl' here too."
+   },
+   {
+    "field": "images.*.color",
+    "rule": "Three uint8 channels off robosuite's OpenGL path are RGB; nothing here calls camera_utils' BGR path."
+   },
+   {
+    "field": "images.*.range",
+    "rule": "dtype uint8 spanning 0..255 at capture."
+   },
+   {
+    "field": "max_steps",
+    "rule": "Per-task horizons read from robocasa's own dataset registry (SINGLE/MULTI_STAGE_TASK_DATASETS[task]['horizon'])."
+   }
+  ]
+ },
+ "notes": "Task ids are the dataset-registry names (24 atomic + 6 composite at this commit). Language is per-episode (get_ep_meta()['lang'] changes with the sampled objects), so the eval client fetches it at reset, not once per task."
+}
