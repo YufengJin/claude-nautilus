@@ -61,6 +61,7 @@ class SpecStubPolicy(BasePolicy):
         self.resize = resize
         self.horizon = horizon
         self.rng = np.random.default_rng(seed)
+        self._position: NDArray[np.float64] | None = None
 
     def spec(self, hello: ClientHello) -> tuple[ObsSpec, ActionSpec]:
         cameras: dict[str, CameraSpec] = {}
@@ -124,17 +125,31 @@ class SpecStubPolicy(BasePolicy):
         return Capabilities(rtc=False, batch=False)
 
     def get_action(self, obs: Observation, **kwargs: Any) -> NDArray[np.float32]:
-        """Uniform noise inside the declared bounds, honouring the gripper convention.
+        """A bounded random walk inside the declared bounds.
 
-        Sampling inside `low`/`high` rather than from a standard normal is what
-        makes a wrong bound visible: an environment that clips or rejects these
-        actions is telling you the spec's bounds are not the environment's.
+        Walking rather than re-sampling uniformly per row is deliberate: an
+        absolute-position action space fed fresh uniform targets at the control
+        rate slams the sim into instability (mujoco answers with BADQACC), and
+        a smoke test that crashes the physics tests nothing after step three.
+        The walk still exercises the bounds -- it drifts to the declared
+        extremes over an episode, so a wrong bound still shows -- and staying
+        inside `low`/`high` is still what makes one visible at all.
         """
         action = self.spec_doc["action"]
         dim = int(action["dim"])
         low = _bound(action["low"], dim, -1.0)
         high = _bound(action["high"], dim, 1.0)
-        chunk = self.rng.uniform(low, high, size=(self.horizon, dim)).astype(np.float32)
+        span = high - low
+        if self._position is None:
+            self._position = self.rng.uniform(low + 0.4 * span, high - 0.4 * span)
+        rows = []
+        step_budget = 0.05 * span
+        for _ in range(self.horizon):
+            self._position = np.clip(
+                self._position + self.rng.uniform(-step_budget, step_budget), low, high
+            )
+            rows.append(self._position.copy())
+        chunk = np.asarray(rows, dtype=np.float32)
 
         gripper = action.get("gripper") or {}
         index, is_binary = gripper.get("index"), gripper.get("binary")

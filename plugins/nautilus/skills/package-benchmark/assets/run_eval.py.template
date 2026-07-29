@@ -64,7 +64,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from policy_websocket import CameraDecl, ChunkQueue, PolicyClient, StateDecl  # noqa: E402
+from policy_websocket import (  # noqa: E402
+    CameraDecl,
+    ChunkQueue,
+    PolicyClient,
+    PolicyWebsocketError,
+    StateDecl,
+)
 
 # REQUIRED 1/4 -- import the benchmark package here, then delete this comment.
 # {{BENCHMARK_IMPORTS}}
@@ -310,42 +316,54 @@ def run(args: argparse.Namespace) -> int:
             plan = [(t, e) for t in task_ids for e in range(args.episodes)]
             for index, (task_id, episode) in enumerate(plan):
                 log(f"Starting episode {index + 1}/{len(plan)}: task={task_id}")
-                env, language = make_env(task_id, args.seed + index)
-                raw = reset_env(env, args.seed + index)
-                # Discard the previous episode's un-executed chunk on both sides.
-                # Skipping this replays its tail into the new episode, silently.
-                client.reset(episode=index, task=language or None, seed=args.seed + index)
-                queue.clear()
-
+                env = None
                 max_steps = resolve_max_steps(spec, args.max_steps, str(task_id))
-                success, total_reward, steps = False, 0.0, 0
-                while steps < max_steps:
-                    if queue.below_threshold():
-                        images, state = extract(raw)
-                        values: dict[str, Any] = {"images": images, "state": state}
-                        if language:
-                            values["language"] = language
-                        queue.push(client.get_action(values))
-                    action = queue.pop()[:env_dim]
-                    raw, reward, terminated, truncated, info = step_env(env, action)
-                    total_reward += reward
-                    steps += 1
-                    if args.save_video and video_key and isinstance(raw, dict):
-                        frame = raw.get(video_key)
-                        if frame is not None:
-                            frames.append(np.asarray(frame))
-                    if terminated or truncated:
-                        success = is_success(reward, terminated, truncated, info)
-                        break
+                success, total_reward, steps, error = False, 0.0, 0, None
+                try:
+                    env, language = make_env(task_id, args.seed + index)
+                    raw = reset_env(env, args.seed + index)
+                    # Discard the previous episode's un-executed chunk on both
+                    # sides. Skipping this replays its tail, silently.
+                    client.reset(episode=index, task=language or None, seed=args.seed + index)
+                    queue.clear()
+                    while steps < max_steps:
+                        if queue.below_threshold():
+                            images, state = extract(raw)
+                            values: dict[str, Any] = {"images": images, "state": state}
+                            if language:
+                                values["language"] = language
+                            queue.push(client.get_action(values))
+                        action = queue.pop()[:env_dim]
+                        raw, reward, terminated, truncated, info = step_env(env, action)
+                        total_reward += reward
+                        steps += 1
+                        if args.save_video and video_key and isinstance(raw, dict):
+                            frame = raw.get(video_key)
+                            if frame is not None:
+                                frames.append(np.asarray(frame))
+                        if terminated or truncated:
+                            success = is_success(reward, terminated, truncated, info)
+                            break
+                except PolicyWebsocketError:
+                    raise  # the wire is broken; every later episode would lie the same way
+                except Exception as exc:
+                    # The environment side blew up -- a physics NaN, a bad asset.
+                    # That is a failed EPISODE with its reason on record, not a
+                    # dead run: the remaining tasks still produce evidence.
+                    error = f"{type(exc).__name__}: {exc}"
 
-                episodes.append({
+                record = {
                     "episode": index + 1, "task": str(task_id), "steps": steps,
                     "max_steps": max_steps, "return": total_reward,
                     "success": bool(success), "seed": args.seed + index,
-                })
+                }
+                if error:
+                    record["error"] = error
+                episodes.append(record)
                 log(f"episode {index + 1}: task={task_id} steps={steps} "
-                    f"return={total_reward:.3f} success={success}")
-                if hasattr(env, "close"):
+                    f"return={total_reward:.3f} success={success}"
+                    + (f" error={error}" if error else ""))
+                if env is not None and hasattr(env, "close"):
                     env.close()
 
         successes = sum(1 for e in episodes if e["success"])
