@@ -121,6 +121,16 @@ class SpecStubPolicy(BasePolicy):
     def info(self) -> PolicyInfo:
         return PolicyInfo(id=f"stub:{self.spec_doc['benchmark_name']}", checkpoint=None, version="1")
 
+    def reset(self, request: Any = None) -> dict[str, Any]:
+        """Restart the walk. Without this, episode two begins from episode
+        one's terminal action -- possibly parked on an action-space boundary --
+        and L3 outcomes become order-dependent."""
+        self._position = None
+        seed = getattr(request, "seed", None)
+        if seed is not None:
+            self.rng = np.random.default_rng(int(seed))
+        return {}
+
     def capabilities(self) -> Capabilities:
         return Capabilities(rtc=False, batch=False)
 

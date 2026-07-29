@@ -351,6 +351,15 @@ def run(args: argparse.Namespace) -> int:
                     # That is a failed EPISODE with its reason on record, not a
                     # dead run: the remaining tasks still produce evidence.
                     error = f"{type(exc).__name__}: {exc}"
+                finally:
+                    # Teardown must not eat the run either: an env whose close()
+                    # throws is one more thing to record, not a reason to lose
+                    # every result already earned.
+                    if env is not None and hasattr(env, "close"):
+                        try:
+                            env.close()
+                        except Exception as exc:
+                            error = error or f"close: {type(exc).__name__}: {exc}"
 
                 record = {
                     "episode": index + 1, "task": str(task_id), "steps": steps,
@@ -363,8 +372,6 @@ def run(args: argparse.Namespace) -> int:
                 log(f"episode {index + 1}: task={task_id} steps={steps} "
                     f"return={total_reward:.3f} success={success}"
                     + (f" error={error}" if error else ""))
-                if env is not None and hasattr(env, "close"):
-                    env.close()
 
         successes = sum(1 for e in episodes if e["success"])
         by_task: dict[str, dict[str, Any]] = {}

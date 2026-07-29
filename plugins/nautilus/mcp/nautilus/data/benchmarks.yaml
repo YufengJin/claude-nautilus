@@ -35,7 +35,7 @@ benchmarks:
   size: 5.12GB
   github: https://github.com/ventusff/act
   branch: nautilus
-  commit: 60ca3cd
+  commit: b30bfc0
   user_id: ventusff
   submitted_at: '2026-05-03'
   verified_at: '2026-07-29'
@@ -89,7 +89,7 @@ benchmarks:
   size: 2.19GB
   github: https://github.com/ventusff/gym-aloha
   branch: nautilus
-  commit: 69690a7
+  commit: bca90b7
   user_id: ventusff
   submitted_at: '2026-07-26'
   verified_at: '2026-07-29'
@@ -139,7 +139,7 @@ benchmarks:
   size: 14.2GB
   github: https://github.com/ventusff/LIBERO
   branch: nautilus
-  commit: 8b52a6e
+  commit: 83c3537
   user_id: ventusff
   submitted_at: '2026-05-04'
   verified_at: '2026-07-29'
