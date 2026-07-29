@@ -59,6 +59,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+#: The parsed CLI, published before any benchmark-specific hook runs. The
+#: benchmark side MAY read it (an RL env is sometimes reconstructed from the
+#: checkpoint the flags name) and MUST NOT mutate it.
+RUN_ARGS: argparse.Namespace | None = None
+
 # REQUIRED 1/3 -- import the benchmark package here, then delete this comment.
 # {{BENCHMARK_IMPORTS}}
 
@@ -145,6 +150,13 @@ def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
             )
     if args.max_tasks is not None:
         tasks = tasks[: args.max_tasks]
+    if len(tasks) > 1 and not (args.task or args.task_suite or args.max_tasks):
+        raise SystemExit(
+            f"this spec declares {len(tasks)} tasks and no selector was given. An RL "
+            "checkpoint is almost always trained on ONE task, and rolling it across "
+            "the suite publishes a number that means nothing -- pass --task <id> "
+            "(or --task-suite/--max-tasks to run a deliberate subset)."
+        )
     return tasks
 
 
@@ -183,6 +195,8 @@ def reset_env(env: Any, seed: int) -> Any:
 
 
 def run(args: argparse.Namespace) -> int:
+    global RUN_ARGS
+    RUN_ARGS = args
     spec = load_spec(args.spec)
     task_ids = resolve_tasks(spec, args)
     label = task_ids[0] if len(task_ids) == 1 else f"{args.task_suite or 'suite'}-x{len(task_ids)}"
@@ -222,6 +236,12 @@ def run(args: argparse.Namespace) -> int:
                 if terminated or truncated:
                     success = is_success(reward, terminated, truncated, info)
                     break
+            if success is None and steps:
+                # The cap ended the episode. Ask the predicate anyway: an env
+                # that scores per step (info['success']) has an answer -- a
+                # capped, unfinished episode is a failure there -- while an
+                # env with no success notion keeps saying None.
+                success = is_success(reward, False, False, info)
             episodes.append({
                 "episode": index + 1, "task": str(task_id), "steps": steps,
                 "max_steps": max_steps, "return": total_reward,
