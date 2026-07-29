@@ -128,6 +128,16 @@ matter. Predicting 50 rows and executing all 50 is open-loop control; predicting
 execution horizon from the paper or the repo's own eval script, not from
 `horizon`.
 
+**This declaration is the only place the cadence exists.** The generated
+benchmark client obeys it mechanically — an integer row counter executes
+exactly `min(recommended_execute_horizon, rows received)` per query — and has
+no knob of its own, deliberately, so the two sides can never disagree about
+how the policy is meant to be driven. To evaluate at a different cadence,
+change this declaration on the server and note it; never patch the client.
+The one time a client ignored this field (it hardcoded a half-chunk refetch),
+a healthy pi05 checkpoint that recommended 5 of 50 rows was driven 25 steps
+open-loop per query and scored 0/6.
+
 `merge` values, all defined in closed form so two clients produce the same
 trajectory:
 

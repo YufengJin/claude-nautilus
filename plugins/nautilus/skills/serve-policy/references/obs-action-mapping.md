@@ -171,6 +171,8 @@ contract can check.
 - `recommended_execute_horizon` is how many rows to execute before asking again.
   Take it from the paper or the repo's eval loop. It is usually a small fraction
   of `horizon`, and setting it to `horizon` turns closed-loop control open-loop.
+  The generated client obeys this declaration automatically; the server is the
+  only side that sets the cadence (see `contract-fields.md`).
 - `actions[0]` is the action for the step the observation carried. Return the
   chunk starting at the current step; the client drops stale leading rows itself.
 
