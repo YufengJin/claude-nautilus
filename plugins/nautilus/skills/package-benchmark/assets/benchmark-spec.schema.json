@@ -87,11 +87,14 @@
     "max_steps": {
       "type": "object",
       "minProperties": 1,
+      "propertyNames": {
+        "minLength": 1
+      },
       "additionalProperties": {
         "type": "integer",
         "minimum": 1
       },
-      "description": "Optional per-episode step caps: task-id prefix -> cap, longest matching prefix wins; the key 'default' applies when none matches. This is benchmark knowledge (LIBERO's five suites cap at five different lengths), so it lives here rather than as a constant in an eval script. run_eval.py resolves --max-steps > prefix match > 'default' > 500."
+      "description": "Optional per-episode step caps: task-id prefix -> cap, longest matching prefix wins; the key 'default' applies when none matches. This is benchmark knowledge (LIBERO's five suites cap at five different lengths), so it lives here rather than as a constant in an eval script. run_eval.py resolves --max-steps > prefix match > 'default' > 500. An empty-string prefix would match every task and shadow 'default', so property names must be non-empty."
     }
   },
   "definitions": {

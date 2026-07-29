@@ -99,6 +99,15 @@ def check_against_schema(schema: dict, node: dict, value: Any, where: str, repor
         for key in node.get("required", []):
             if key not in value:
                 report.error(where, f"missing required key {key!r}")
+        if "minProperties" in node and len(value) < node["minProperties"]:
+            report.error(where, f"needs at least {node['minProperties']} key(s), got {len(value)}")
+        names = node.get("propertyNames")
+        if isinstance(names, dict):
+            for key in value:
+                if len(key) < names.get("minLength", 0):
+                    report.error(where, f"key {key!r} shorter than minLength {names['minLength']}")
+                if "pattern" in names and not re.match(names["pattern"], key):
+                    report.error(where, f"key {key!r} does not match {names['pattern']}")
         props = node.get("properties", {})
         extra = node.get("additionalProperties", True)
         for key, item in value.items():

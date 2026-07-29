@@ -55,8 +55,8 @@ the control rate, the dataset or checkpoint pointer, any "how to evaluate" prose
 become the spec and `benchmark.md`. Do not re-probe CUDA, the package manager or the sim
 backend — `dockerize-repo` settled those.
 
-If this is LIBERO, RoboCasa, ManiSkill, RoboTwin, loco-mujoco or DexterousHands, or looks
-like one, read `references/case-studies.md`: what each of those actually needed.
+If this is (or resembles) LIBERO, RoboCasa, ManiSkill, RoboTwin, loco-mujoco or
+DexterousHands, read `references/case-studies.md`: what each actually needed.
 
 ## 2 — Classify IL or RL
 
@@ -95,9 +95,10 @@ marked `REQUIRED`. The rest — declarations, chunk queue, logging, results file
 spec at runtime; do not rewrite it. `--episodes` is per task; `--task-suite`/`--max-tasks`
 select from the spec's `tasks` list. Flags and printed lines are the graded
 interface: never rename, reword, or add a competing summary.
+RL: render `assets/rl/run_eval.py.rl.template` instead.
 
 Copy `assets/stub_policy_server.py` to `<repo>/tests/stub_policy_server.py` verbatim: it
-builds a random policy from the spec, which is what makes the spec a tested claim.
+builds a random policy from the spec, which makes the spec a tested claim.
 
 ## 5 — Add dependencies
 
@@ -112,7 +113,7 @@ IL needs `policy-websocket` (see Gotchas), RL `stable-baselines3[extra] hydra-co
 |---|---|---|
 | L1 | `make → reset → 10 × step` inside the container | yes |
 | L2 | `step` returns a finite numeric reward | RL yes, IL warn |
-| L3 | stub server + `run_eval.py --episodes 1`, both exit 0 | yes |
+| L3 (IL) | stub server + `run_eval.py --episodes 1`, both exit 0 | yes |
 
 Read `references/smoke-tests.md` before L3 and when a tier fails. L1 proves the import;
 L3 proves the handshake, conversions, chunk accounting and success predicate — the tier
@@ -121,8 +122,8 @@ that matters.
 ## 7 — Receipts and registration
 
 Write `<repo>/history.md` (what this run decided: classifier evidence, generated files,
-smoke tails) and `<repo>/benchmark.md` (what the benchmark *is*: about, full task
-inventory, action and observation summary, how to run it). Both English, at the repo root,
+smoke tails) and `<repo>/benchmark.md` (what the benchmark *is*: about, task inventory,
+obs/action summary, how to run). Both English, at the repo root,
 overwritten on re-run, never under `docker/`; sections in `references/receipts.md`.
 
 To register, read `references/registry.md`. Publishing tags and pushes an image and
@@ -132,7 +133,7 @@ edits the benchmark repo and never pushes to it.
 ## Gotchas
 
 - **robosuite, LIBERO, RoboCasa and anything rendering through OpenGL emit bottom-up
-  frames.** Declare `origin: lower`; wrong costs success rate and raises nothing.
+  frames.** Declare `origin: lower`; wrong silently costs success rate.
 - **The port is 8000**, the `policy-websocket` default; older material says 8765.
 - **Install `policy-websocket` from git at a pinned 40-char SHA** — PyPI serves an
   incompatible protocol under the same name; numpy-downgrade caveat in

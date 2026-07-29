@@ -16,8 +16,7 @@ does -- `--task` picks one id, `--task-suite` filters by prefix, `--max-tasks`
 truncates, `--episodes` is per task. One honest caveat that IL does not have:
 most RL checkpoints are trained on ONE task. Rolling a single-task checkpoint
 across a suite produces a number that looks like a benchmark result and is
-noise; the per-task buckets in results.json are what make that visible. When
-the spec is absent (some RL flows have none), the run is `--task` alone.
+noise; the per-task buckets in results.json are what make that visible.
 
 Example
 -------
@@ -117,13 +116,8 @@ class Log:
 
 
 def load_spec(path: Path) -> dict[str, Any]:
-    """The spec when it exists, `{}` when it does not.
-
-    Unlike the IL script this tolerates absence: an RL flow that captured no
-    spec still has a runnable eval, it just cannot enumerate a suite.
-    """
     if not path.is_file():
-        return {}
+        raise SystemExit(f"no spec at {path}; capture it before evaluating")
     return json.loads(path.read_text())
 
 
@@ -150,14 +144,16 @@ def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
                 "is not comparable with anything."
             )
     if args.max_tasks is not None:
-        if args.max_tasks < 1:
-            raise SystemExit(f"--max-tasks must be >= 1, got {args.max_tasks}")
         tasks = tasks[: args.max_tasks]
     return tasks
 
 
 def resolve_max_steps(spec: dict[str, Any], flag: int | None, task_id: str) -> int:
-    """`--max-steps` > spec `max_steps` prefix map > its `default` > 1000."""
+    """`--max-steps` > spec `max_steps` prefix map > its `default` > 500.
+
+    RL episodes often run long; a benchmark whose protocol needs more than the
+    shared fallback declares it in the spec rather than in this script.
+    """
     if flag is not None:
         return flag
     caps = spec.get("max_steps") or {}
@@ -166,7 +162,7 @@ def resolve_max_steps(spec: dict[str, Any], flag: int | None, task_id: str) -> i
         return int(caps[max(prefixes, key=len)])
     if "default" in caps:
         return int(caps["default"])
-    return 1000
+    return 500
 
 
 def step_env(env: Any, action: Any) -> tuple[Any, float, bool, bool, Any]:
@@ -239,18 +235,25 @@ def run(args: argparse.Namespace) -> int:
         scored = [e for e in episodes if e["success"] is not None]
         by_task: dict[str, dict[str, Any]] = {}
         for e in episodes:
-            bucket = by_task.setdefault(e["task"], {"episodes": 0, "successes": 0, "returns": []})
+            bucket = by_task.setdefault(
+                e["task"], {"episodes": 0, "scored_episodes": 0, "successes": 0, "returns": []}
+            )
             bucket["episodes"] += 1
             bucket["returns"].append(e["return"])
-            if e["success"]:
-                bucket["successes"] += 1
+            if e["success"] is not None:
+                bucket["scored_episodes"] += 1
+                bucket["successes"] += int(e["success"])
         for bucket in by_task.values():
             bucket["mean_return"] = float(np.mean(bucket.pop("returns")))
+            # Divide by the episodes that HAVE a verdict: an episode whose
+            # environment defines no success is not a failure to average in.
             bucket["success_rate"] = (
-                bucket["successes"] / bucket["episodes"] if scored else None
+                bucket["successes"] / bucket["scored_episodes"]
+                if bucket["scored_episodes"] else None
             )
 
         results = {
+            "benchmark": spec["benchmark_name"],
             "task": str(task_ids[0]),
             "tasks": [str(t) for t in task_ids],
             "task_suite": args.task_suite,
@@ -288,6 +291,13 @@ def run(args: argparse.Namespace) -> int:
         log.close()
 
 
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", type=Path, required=True,
@@ -302,14 +312,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--task-suite", default=None,
                         help="Evaluate every task in the spec whose id starts with "
                              "'<suite>/'. Meaningful only for a multi-task checkpoint.")
-    parser.add_argument("--max-tasks", type=int, default=None,
+    parser.add_argument("--max-tasks", type=positive_int, default=None,
                         help="Evaluate at most this many tasks, from the front of the list.")
-    parser.add_argument("--episodes", type=int, default=10,
+    parser.add_argument("--episodes", type=positive_int, default=10,
                         help="Episodes PER TASK.")
-    parser.add_argument("--max-steps", type=int, default=None,
+    parser.add_argument("--max-steps", type=positive_int, default=None,
                         help="Per-episode step cap. Default: the spec's `max_steps` map "
                              "(task-id prefix -> cap, longest prefix wins, then its "
-                             "'default'), and 1000 when the spec says nothing.")
+                             "'default'), and 500 when the spec says nothing.")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--log-dir", type=Path, default=REPO_ROOT / "logs")
     parser.add_argument("--stochastic", dest="deterministic", action="store_false",
