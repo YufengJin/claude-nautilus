@@ -1,132 +1,192 @@
 {
-  "benchmark_name": "act",
-  "schema_version": 2,
-  "captured_at": "2026-04-26T19:12:40+00:00",
-  "captured_from": {
-    "repo_path": "/home/yjin/repos/act",
-    "env_id": "sim_transfer_cube_scripted",
-    "make_expr": "make_sim_env('sim_transfer_cube_scripted')",
-    "verify_env_id": "sim_insertion_scripted",
-    "verify_make_expr": "make_sim_env('sim_insertion_scripted')",
-    "category": "IL"
+ "benchmark_name": "act",
+ "schema_version": 2,
+ "captured_at": "2026-04-26T19:12:40+00:00",
+ "captured_from": {
+  "repo_path": "/home/yjin/repos/act",
+  "env_id": "sim_transfer_cube_scripted",
+  "make_expr": "make_sim_env('sim_transfer_cube_scripted')",
+  "verify_env_id": "sim_insertion_scripted",
+  "verify_make_expr": "make_sim_env('sim_insertion_scripted')",
+  "category": "IL"
+ },
+ "control_hz": 50.0,
+ "images": {
+  "images.top": {
+   "shape": [
+    480,
+    640,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "primary",
+   "notes": "Row 0 is the top of the scene. dm_control's OpenGL context ends `to_pixels` with np.flipud, so the frame arrives upright and must NOT be flipped again -- the opposite of every robosuite benchmark in this registry."
   },
-  "control_hz": 50.0,
-  "images": {
-    "images.top": {
-      "shape": [480, 640, 3],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "upper",
-      "role": "primary",
-      "notes": "Row 0 is the top of the scene. dm_control's OpenGL context ends `to_pixels` with np.flipud, so the frame arrives upright and must NOT be flipped again -- the opposite of every robosuite benchmark in this registry."
-    },
-    "images.angle": {
-      "shape": [480, 640, 3],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "upper",
-      "role": "secondary"
-    },
-    "images.vis": {
-      "shape": [480, 640, 3],
-      "layout": "HWC",
-      "dtype": "uint8",
-      "range": "uint8",
-      "color": "rgb",
-      "origin": "upper",
-      "role": "secondary",
-      "notes": "The key says 'vis' and the camera is 'front_close'. get_observation renders camera_id='front_close' into this key; the name is not the camera."
-    }
+  "images.angle": {
+   "shape": [
+    480,
+    640,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "secondary"
   },
-  "state": {
-    "qpos": {
-      "dim": 14,
-      "dtype": "float64",
-      "layout": [
-        "left_arm_joint_pos:6",
-        "left_gripper_normalized:1",
-        "right_arm_joint_pos:6",
-        "right_gripper_normalized:1"
-      ],
-      "notes": "Absolute joint positions in radians, then one gripper opening normalised to 0=closed, 1=open. The gripper slot is not a joint angle: BimanualViperXTask.get_qpos runs the raw finger qpos through PUPPET_GRIPPER_POSITION_NORMALIZE_FN first."
-    },
-    "qvel": {
-      "dim": 14,
-      "dtype": "float64",
-      "layout": [
-        "left_arm_joint_vel:6",
-        "left_gripper_normalized_vel:1",
-        "right_arm_joint_vel:6",
-        "right_gripper_normalized_vel:1"
-      ],
-      "notes": "Same slot layout as qpos. The gripper slots are normalised velocities, positive while opening."
-    }
+  "images.vis": {
+   "shape": [
+    480,
+    640,
+    3
+   ],
+   "layout": "HWC",
+   "dtype": "uint8",
+   "range": "uint8",
+   "color": "rgb",
+   "origin": "upper",
+   "role": "secondary",
+   "notes": "The key says 'vis' and the camera is 'front_close'. get_observation renders camera_id='front_close' into this key; the name is not the camera."
+  }
+ },
+ "state": {
+  "qpos": {
+   "dim": 14,
+   "dtype": "float64",
+   "layout": [
+    "left_arm_joint_pos:6",
+    "left_gripper_normalized:1",
+    "right_arm_joint_pos:6",
+    "right_gripper_normalized:1"
+   ],
+   "notes": "Absolute joint positions in radians, then one gripper opening normalised to 0=closed, 1=open. The gripper slot is not a joint angle: BimanualViperXTask.get_qpos runs the raw finger qpos through PUPPET_GRIPPER_POSITION_NORMALIZE_FN first."
   },
-  "action": {
-    "space": "joint_position_abs",
-    "dim": 14,
-    "dtype": "float64",
-    "layout": [
-      "left_arm_joint_pos:6",
-      "left_gripper_normalized:1",
-      "right_arm_joint_pos:6",
-      "right_gripper_normalized:1"
-    ],
-    "units": ["rad", "normalized", "rad", "normalized"],
-    "low": [-3.14158, -1.85005, -1.76278, -3.14158, -1.8675, -3.14158, 0.0, -3.14158, -1.85005, -1.76278, -3.14158, -1.8675, -3.14158, 0.0],
-    "high": [3.14158, 1.25664, 1.6057, 3.14158, 2.23402, 3.14158, 1.0, 3.14158, 1.25664, 1.6057, 3.14158, 2.23402, 3.14158, 1.0],
-    "gripper": {
-      "index": 6,
-      "open": 1.0,
-      "close": 0.0,
-      "binary": false
-    },
-    "notes": "Two grippers: index 6 is the left, index 13 the right, both continuous. env.step takes exactly these 14 numbers -- BimanualViperXTask.before_step unnormalises each gripper slot and mirrors it into an antagonistic finger pair, producing the model's 16 actuator inputs. Do not pad to 16 and do not send finger widths in metres."
+  "qvel": {
+   "dim": 14,
+   "dtype": "float64",
+   "layout": [
+    "left_arm_joint_vel:6",
+    "left_gripper_normalized_vel:1",
+    "right_arm_joint_vel:6",
+    "right_gripper_normalized_vel:1"
+   ],
+   "notes": "Same slot layout as qpos. The gripper slots are normalised velocities, positive while opening."
+  }
+ },
+ "action": {
+  "space": "joint_position_abs",
+  "dim": 14,
+  "dtype": "float64",
+  "layout": [
+   "left_arm_joint_pos:6",
+   "left_gripper_normalized:1",
+   "right_arm_joint_pos:6",
+   "right_gripper_normalized:1"
+  ],
+  "units": [
+   "rad",
+   "normalized",
+   "rad",
+   "normalized"
+  ],
+  "low": [
+   -3.14158,
+   -1.85005,
+   -1.76278,
+   -3.14158,
+   -1.8675,
+   -3.14158,
+   0.0,
+   -3.14158,
+   -1.85005,
+   -1.76278,
+   -3.14158,
+   -1.8675,
+   -3.14158,
+   0.0
+  ],
+  "high": [
+   3.14158,
+   1.25664,
+   1.6057,
+   3.14158,
+   2.23402,
+   3.14158,
+   1.0,
+   3.14158,
+   1.25664,
+   1.6057,
+   3.14158,
+   2.23402,
+   3.14158,
+   1.0
+  ],
+  "gripper": {
+   "index": 6,
+   "open": 1.0,
+   "close": 0.0,
+   "binary": false
   },
-  "language": {
-    "required": false,
-    "source": "<NONE>"
+  "notes": "Two grippers: index 6 is the left, index 13 the right, both continuous. env.step takes exactly these 14 numbers -- BimanualViperXTask.before_step unnormalises each gripper slot and mirrors it into an antagonistic finger pair, producing the model's 16 actuator inputs. Do not pad to 16 and do not send finger widths in metres."
+ },
+ "language": {
+  "required": false,
+  "source": "<NONE>"
+ },
+ "step_signature": "dm_env.TimeStep (step_type, reward, discount, observation)",
+ "dropped_keys": [
+  "env_state"
+ ],
+ "provenance": {
+  "method": "migrated",
+  "recorded_at": "2026-07-26",
+  "environment": {
+   "source_commit": "YufengJin/act@b4565f9",
+   "original_capture": "2026-04-26"
   },
-  "step_signature": "dm_env.TimeStep (step_type, reward, discount, observation)",
-  "dropped_keys": ["env_state"],
-  "provenance": {
-    "method": "migrated",
-    "recorded_at": "2026-07-26",
-    "environment": {
-      "source_commit": "YufengJin/act@b4565f9",
-      "original_capture": "2026-04-26"
-    },
-    "cross_task_verified": false,
-    "derived": [
-      {
-        "field": "control_hz",
-        "rule": "constants.py sets DT = 0.02 and make_sim_env passes control_timestep=DT to control.Environment, at the pinned commit. Read from source, not measured."
-      },
-      {
-        "field": "images.*.origin",
-        "rule": "dm_control's renderer flips the OpenGL buffer in to_pixels. Verified by rendering the identical MuJoCo model through gym-aloha on 2026-07-26; act uses the same asset and the same dm_control path."
-      },
-      {
-        "field": "images.*.color, images.*.range",
-        "rule": "dm_control renders uint8 RGB; there is no BGR path, and the 0..255 span is the only range uint8 admits."
-      },
-      {
-        "field": "action.low, action.high",
-        "rule": "The twelve arm bounds are the MuJoCo model's actuator ctrlrange, read off the identical bimanual_viperx_transfer_cube.xml through gym-aloha on 2026-07-26 and equal to the numbers the 2026-04-26 capture recorded. The two gripper bounds are 0..1 because before_step normalises rather than clamps."
-      },
-      {
-        "field": "action.gripper.open, action.gripper.close",
-        "rule": "CORRECTION to the 2026-04-26 capture, which recorded open=0.057 and close=0.021. Those are the actuator's finger widths in metres, one unnormalisation downstream of the action. before_step at the pinned commit applies PUPPET_GRIPPER_POSITION_UNNORMALIZE_FN to the incoming value, so the action-space convention is 0=closed, 1=open. The old numbers would command a gripper that never leaves closed."
-      },
-      {
-        "field": "state.qpos.layout, state.qvel.layout",
-        "rule": "get_qpos/get_qvel concatenate left arm 6, left gripper 1, right arm 6, right gripper 1 in that order at the pinned commit."
-      }
-    ]
-  },
-  "notes": "ACT's bundled bimanual ALOHA simulation, not the ACT policy. Shares its MuJoCo model with gym-aloha, and the two specs agree field for field except that gym-aloha's images are nested under obs['pixels'] while act's are under obs['images']. env_state is per-object ground truth (cube pose, 7 wide, or two objects and 14 wide in sim_insertion) rather than part of the robot interface, so it is dropped. Episodes run 20 simulated seconds, i.e. 1000 steps at 50 Hz. Reward is a sparse integer stage counter with a per-task maximum of 4. The 2026-04-26 capture's claim that scripts/run_eval.py pads 14 to 16 before env.step is false at the pinned commit: run_eval.py asserts a 14-wide action and steps it unchanged."
+  "cross_task_verified": false,
+  "derived": [
+   {
+    "field": "control_hz",
+    "rule": "constants.py sets DT = 0.02 and make_sim_env passes control_timestep=DT to control.Environment, at the pinned commit. Read from source, not measured."
+   },
+   {
+    "field": "images.*.origin",
+    "rule": "dm_control's renderer flips the OpenGL buffer in to_pixels. Verified by rendering the identical MuJoCo model through gym-aloha on 2026-07-26; act uses the same asset and the same dm_control path."
+   },
+   {
+    "field": "images.*.color, images.*.range",
+    "rule": "dm_control renders uint8 RGB; there is no BGR path, and the 0..255 span is the only range uint8 admits."
+   },
+   {
+    "field": "action.low, action.high",
+    "rule": "The twelve arm bounds are the MuJoCo model's actuator ctrlrange, read off the identical bimanual_viperx_transfer_cube.xml through gym-aloha on 2026-07-26 and equal to the numbers the 2026-04-26 capture recorded. The two gripper bounds are 0..1 because before_step normalises rather than clamps."
+   },
+   {
+    "field": "action.gripper.open, action.gripper.close",
+    "rule": "CORRECTION to the 2026-04-26 capture, which recorded open=0.057 and close=0.021. Those are the actuator's finger widths in metres, one unnormalisation downstream of the action. before_step at the pinned commit applies PUPPET_GRIPPER_POSITION_UNNORMALIZE_FN to the incoming value, so the action-space convention is 0=closed, 1=open. The old numbers would command a gripper that never leaves closed."
+   },
+   {
+    "field": "state.qpos.layout, state.qvel.layout",
+    "rule": "get_qpos/get_qvel concatenate left arm 6, left gripper 1, right arm 6, right gripper 1 in that order at the pinned commit."
+   },
+   {
+    "field": "max_steps",
+    "rule": "constants.py SIM_TASK_CONFIGS declares episode_len=400 for every sim task; that is the benchmark's own episode cap."
+   }
+  ]
+ },
+ "notes": "ACT's bundled bimanual ALOHA simulation, not the ACT policy. Shares its MuJoCo model with gym-aloha, and the two specs agree field for field except that gym-aloha's images are nested under obs['pixels'] while act's are under obs['images']. env_state is per-object ground truth (cube pose, 7 wide, or two objects and 14 wide in sim_insertion) rather than part of the robot interface, so it is dropped. Episodes run 20 simulated seconds, i.e. 1000 steps at 50 Hz. Reward is a sparse integer stage counter with a per-task maximum of 4. The 2026-04-26 capture's claim that scripts/run_eval.py pads 14 to 16 before env.step is false at the pinned commit: run_eval.py asserts a 14-wide action and steps it unchanged. The *_human task ids in SIM_TASK_CONFIGS name the same two sims with different training datasets; evaluation enumerates the two scripted ids because the environments are identical. Per-episode cap 400 is SIM_TASK_CONFIGS' episode_len.",
+ "tasks": [
+  "sim_transfer_cube_scripted",
+  "sim_insertion_scripted"
+ ],
+ "max_steps": {
+  "default": 400
+ }
 }

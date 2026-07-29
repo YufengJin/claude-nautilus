@@ -29,21 +29,34 @@ benchmarks:
 - name: act
   status: verified
   category: il
-  image: yufengjin/act:latest
-  image_id: 4f94bcba4962
-  image_digest: sha256:b197965c214aa44b141e3f431d6e599bdf9dce975c418ef7a8061652f0aa96cf
-  size: 9.87GB
-  github: https://github.com/YufengJin/act
-  branch: main
-  commit: b4565f9
-  user_id: YufengJin
+  image: ventusff/act:latest
+  image_id: d4994766734c
+  image_digest: sha256:d4994766734c697a50a28d3d943efc0347fa291105a6bfa2eb892e24674eec07
+  size: 5.12GB
+  github: https://github.com/ventusff/act
+  branch: nautilus
+  commit: 60ca3cd
+  user_id: ventusff
   submitted_at: '2026-05-03'
-  verified_at: '2026-05-03'
+  verified_at: '2026-07-29'
   spec: act
   notes: >-
     ACT's bundled bimanual ALOHA simulation, not the ACT policy. Shares its
     MuJoCo model with gym-aloha; the two specs agree, which is what let this one
     be migrated when three others could not.
+
+    Repackaged 2026-07-29 on ventusff/act's `nautilus` branch under the unified
+    run_eval contract, replacing YufengJin/act@579ccb3 (legacy dialect, mixed
+    dash/underscore flags, a GUI flag in an eval client, no results file). The
+    spec gains the two scripted task ids and the 400-step SIM_TASK_CONFIGS cap.
+    The image is a dependencies-only LOCAL build on proteus-u (Python 3.10,
+    torch 2.0+cu118 lock, policy_websocket 1.0 wheel @ b15d5b64 with a
+    PROTOCOL_VERSION==1 build assert); rebuild with `docker build -f
+    docker/Dockerfile -t ventusff/act:latest .` from a clone of the commit
+    above. mujoco 2.3.3 / dm_control 1.0.9 stay -- the paper's pins -- and
+    abort in C teardown at exit, so the eval client leaves via os._exit with
+    the real code; history.md in the repo records the decision. L1/L2/L3 pass
+    in this image.
 
 - name: dexteroushands
   status: verified
@@ -76,7 +89,7 @@ benchmarks:
   size: 2.19GB
   github: https://github.com/ventusff/gym-aloha
   branch: nautilus
-  commit: d58868d
+  commit: 69690a7
   user_id: ventusff
   submitted_at: '2026-07-26'
   verified_at: '2026-07-29'
@@ -126,7 +139,7 @@ benchmarks:
   size: 14.2GB
   github: https://github.com/ventusff/LIBERO
   branch: nautilus
-  commit: 7f4351d
+  commit: 8b52a6e
   user_id: ventusff
   submitted_at: '2026-05-04'
   verified_at: '2026-07-29'
