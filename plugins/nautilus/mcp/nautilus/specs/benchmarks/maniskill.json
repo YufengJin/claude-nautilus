@@ -198,5 +198,5 @@
    }
   ]
  },
- "notes": "RL benchmark: no policy server, no eval client socket. scripts/run_eval.py rolls out an sb3 checkpoint; training follows the repo's own baselines (examples/baselines). Captured in rgbd mode; the RL path trains and evaluates in obs_mode='state', whose vector is task-dependent and deliberately not part of this interface spec. info['success'] is the success predicate."
+ "notes": "RL benchmark: no policy server, no eval client socket. scripts/run_eval.py rolls out an sb3 checkpoint in obs_mode='state' -- the flattened state vector is task-dependent (extra.* varies per task) and therefore deliberately NOT what this spec describes. This spec documents the task-invariant interface a server-bound policy would bind: the base camera (rgbd capture) and agent.qpos/qvel, which are also present, flattened, inside state mode. A reader wiring an IL-style client binds these fields; a reader evaluating RL checkpoints uses run_eval.py and never consults the image blocks. info['success'] is the success predicate either way."
 }
