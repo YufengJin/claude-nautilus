@@ -98,18 +98,27 @@ got through without it.
 | `lib/ci/check_skill_size.py` | The 8 KB Codex truncation. No published linter checks it. |
 | `lib/ci/check_dead_links.py` | Pointers to files that were renamed or deleted. A stale pointer costs a turn and then gets improvised around. |
 | `lib/ci/check_name_collisions.py` | Two components claiming one name — Codex lists both and picks arbitrarily; Claude Code resolves by load order, which differs between a local and a marketplace install. |
+| `lib/ci/validate_registry.py` | A registry entry claiming an image, digest or spec that is not there — every claim is queried back through the MCP tools and compared. |
+| `lib/ci/check_symlinks.py` | A link that is absolute, escapes the checkout, or dangles. All three resolve on the author's machine and nowhere else. |
+| `lib/ci/check_mcp_tools.py` | The registry's tool surface drifting. A renamed tool breaks every skill that queries it, at model-call time, and looks like the model failing to find a benchmark. |
+| `lib/ci/check_manifest_parity.py` | Four manifests describing one plugin differently. `claude plugin validate` opens neither Codex manifest, so it cannot see them disagree; the symptom is a model that behaves differently per host for no visible reason. |
+| `lib/ci/check_description_budget.py` | A `description` over the house budget of 500. The spec's cap is 1024, so `skills-ref` passes it — serve-policy shipped at 519 and "every validator passed it". |
 | `pytest` | `lib/` regressions. |
 
-Run them locally exactly as CI does:
+Run them locally exactly as CI does — which is now literally the same command:
 
 ```bash
-python3 plugins/nautilus/lib/ci/check_frontmatter.py .
-python3 plugins/nautilus/lib/ci/check_skill_size.py plugins/nautilus/skills --max-bytes 8192 --max-lines 500
-python3 plugins/nautilus/lib/ci/check_dead_links.py . --repo-root .
-python3 plugins/nautilus/lib/ci/check_name_collisions.py plugins/nautilus --fail-on-duplicates
-bash    plugins/nautilus/lib/ci/validate_manifests.sh .
-python3 -m pytest plugins/nautilus/tests -q
+make check        # every gate above, plus the tests
+make gates        # the static gates only, no pytest
+make skills-ref   # the external spec validator (needs the network)
 ```
+
+That list used to be six hand-copied commands, and it was missing three of the
+nine assertions CI made: the MCP drift check, the symlink check and the
+skills-ref loop lived as inline YAML in the workflow and could not be run from
+a checkout at all. Any gate that cannot be run locally will be discovered by
+pushing, which is the slowest possible feedback and the reason a red main sat
+unnoticed.
 
 `validate_manifests.sh` runs `claude plugin validate --strict` on both manifests and tolerates
 nothing. Pointed at `plugins/nautilus` the CLI finds a `plugin.json` with no marketplace

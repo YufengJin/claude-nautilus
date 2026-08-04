@@ -6,6 +6,13 @@
 #
 # Without it the dependency list lived only inside .github/workflows/validate.yml,
 # which meant CI could pass while nobody could reproduce it locally.
+#
+# `mcp` was exactly that case until 2026-08-04: it was declared in the workflow,
+# in the MCP server's PEP 723 header and in README, with three different
+# constraints and an upper bound in none of them — and in neither this file nor
+# uv.lock. So the drift gate could not run from a fresh clone at all, and when
+# the SDK moved `mcp.server.fastmcp` out into a standalone `fastmcp`
+# distribution at 2.0, CI's unpinned `>=1.2.0` resolved straight past the move.
 
 [project]
 name = "nautilus-plugin"
@@ -15,13 +22,16 @@ requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
-# Kept in lock-step with .github/workflows/validate.yml.  jsonschema validates
-# the registry specs, h5py backs the dataset-spec capture tests, numpy is used
-# by the observation/action mapping tests.
-dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8"]
+# jsonschema validates the registry specs, h5py backs the dataset-spec capture
+# tests, numpy is used by the observation/action mapping tests, and mcp is what
+# the registry server imports. The `<2` bound is load-bearing: FastMCP left the
+# SDK at 2.0, so `mcp.server.fastmcp` does not exist there.
+dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8",
+       "mcp[cli]>=1.2,<2"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8"]
+dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8",
+       "mcp[cli]>=1.2,<2"]
 
 [tool.pytest.ini_options]
 testpaths = ["plugins/nautilus/tests", "tests"]

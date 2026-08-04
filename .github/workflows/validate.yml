@@ -1,3 +1,17 @@
+# This file runs Makefile targets and contains no logic of its own.
+#
+# The previous version carried three assertions that existed ONLY here — an
+# inline heredoc importing the MCP server through a private FastMCP attribute,
+# an inline bash symlink check that covered two of the ten links, and a
+# skills-ref loop that exited 0 when its glob was empty. None could be run from
+# a checkout, so CONTRIBUTING.md's "run them locally exactly as CI does" block
+# was missing a third of what CI ran. All three now live in
+# plugins/nautilus/lib/ci/ and are reachable as `make` targets.
+#
+# Dependencies are pinned. Every one of the three that were not is a way this
+# workflow went red without anybody changing the repo: `mcp[cli]>=1.2.0`
+# resolved past FastMCP leaving the SDK, `skills-ref` tracked a moving branch,
+# and `@anthropic-ai/claude-code` always installed latest.
 name: validate
 
 on:
@@ -9,163 +23,51 @@ concurrency:
   group: validate-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: "1"
+  # `claude plugin validate --strict` is the gate; the CLI shipping it is a
+  # dependency like any other.
+  CLAUDE_CODE_VERSION: "2.1.221"
+
 jobs:
-  spec:
-    # Frontmatter, size, links and names. Everything here is a defect that no
-    # vendor validator reports, so this job is the one that must never be skipped.
-    name: spec and drift gates
+  check:
+    name: make check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A same-repo PR is already covered by its push event; without this the
+    # whole workflow ran twice on every PR.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
-
-      - name: Install checker dependencies
-        run: python -m pip install --upgrade pip pyyaml
-
-      - name: Frontmatter parses as YAML
-        # A command whose frontmatter fails to parse loads with EMPTY metadata:
-        # it still works when a human types it, but the model has no description
-        # to match on. That is invisible to every other gate.
-        run: python3 plugins/nautilus/lib/ci/check_frontmatter.py .
-
-      - name: SKILL.md fits the Codex truncation budget
-        run: >
-          python3 plugins/nautilus/lib/ci/check_skill_size.py plugins/nautilus/skills
-          --max-bytes 8192 --max-lines 500
-
-      - name: No dead local links
-        run: python3 plugins/nautilus/lib/ci/check_dead_links.py . --repo-root .
-
-      - name: No component name collisions
-        run: >
-          python3 plugins/nautilus/lib/ci/check_name_collisions.py plugins/nautilus
-          --fail-on-duplicates
-
-      - name: Every registry claim is backed
-        # An entry marked verified with no image digest, or one naming a spec
-        # file that is not there, is a claim an agent will act on and lose a turn
-        # to. This gate also prints the provenance of every shipped spec, so a
-        # value that was reasoned to rather than measured cannot accumulate
-        # quietly.
-        run: python3 plugins/nautilus/lib/ci/validate_registry.py
-
-      - name: The registry MCP server starts and answers
-        # The tools are the registry's only interface. A data file that parses
-        # but cannot be queried has failed at its one job, and nothing else here
-        # would notice.
-        run: |
-          set -euo pipefail
-          python3 -m pip install --quiet "mcp[cli]>=1.2.0"
-          python3 - <<'PY'
-          import importlib.util, sys
-          from pathlib import Path
-          root = Path("plugins/nautilus/mcp/nautilus")
-          spec = importlib.util.spec_from_file_location("srv", root / "server.py")
-          module = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          names = {"list_benchmarks", "lookup_benchmark", "get_benchmark_spec"}
-          got = {t.name for t in module.mcp._tool_manager.list_tools()}
-          assert got == names, f"tools drifted: {got}"
-          assert module.list_benchmarks()["count"], "no verified benchmarks"
-          for tool in module.mcp._tool_manager.list_tools():
-              assert (tool.description or "").strip(), f"{tool.name} has no description"
-          print(f"ok {len(got)} tools, descriptions present")
-          PY
-
-      - name: Symlinks are relative and resolve inside the plugin
-        # An absolute or outward-pointing symlink is skipped on install and
-        # yields a plugin with no skills, silently.
-        run: |
-          set -euo pipefail
-          root="$(pwd)/plugins/nautilus"
-          for link in "$root/.agents/skills" "$root/.claude/skills"; do
-            target="$(readlink "$link")"
-            case "$target" in
-              /*) echo "FAIL $link is absolute ($target)"; exit 1 ;;
-            esac
-            resolved="$(readlink -f "$link")"
-            case "$resolved" in
-              "$root"/*) echo "ok   $link -> $target" ;;
-              *) echo "FAIL $link resolves outside the plugin ($resolved)"; exit 1 ;;
-            esac
-          done
-
-  skills-ref:
-    # The normative Agent Skills validator. It is a hard error on any frontmatter
-    # key outside the spec, which is what keeps skills/ portable across hosts.
-    name: agentskills spec validation
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install skills-ref
-        run: >
-          python -m pip install
-          "git+https://github.com/agentskills/agentskills.git#subdirectory=skills-ref"
-
-      - name: Validate every skill
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          skills=(plugins/nautilus/skills/*/)
-          if [ ${#skills[@]} -eq 0 ]; then
-            echo "no skills authored yet - nothing to validate"
-            exit 0
-          fi
-          status=0
-          for skill in "${skills[@]}"; do
-            echo "== $skill"
-            skills-ref validate "$skill" || status=1
-          done
-          exit $status
-
-  plugin-manifest:
-    # Descends into components only because the marketplace manifest lives at the
-    # repo root rather than beside plugin.json. That separation is the fix, not a
-    # stylistic preference.
-    name: claude plugin validate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+          enable-cache: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
+      - name: Install the Claude CLI (pinned)
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - run: make check
 
-      - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code
-
-      - name: Validate both manifests
-        # --strict on both targets, tolerating nothing. Pointed at
-        # plugins/nautilus the CLI has no marketplace manifest to stop at, so it
-        # descends into commands/, agents/ and skills/ and parses every
-        # frontmatter block -- the descent the old single-directory layout
-        # prevented.
-        run: bash plugins/nautilus/lib/ci/validate_manifests.sh .
-
-  tests:
-    name: pytest
+  # Its own job because it installs an external validator from git: when the
+  # upstream spec tightens, this should go red on its own rather than take the
+  # repo's own gates down with it.
+  skills-ref:
+    name: agentskills spec
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-
-      - name: Install test dependencies
-        # pyyaml: tests/test_host_adapters.py parses command and agent
-        # frontmatter with the same loader the host uses, which is the only way
-        # to assert that it parses at all.
-        run: python -m pip install --upgrade pip pytest pyyaml jsonschema numpy h5py
-
-      - name: Run unit tests
-        # Container and e2e markers need a GPU host and pulled images.
-        run: python -m pytest plugins/nautilus/tests -q -m "not container and not e2e"
+          cache: pip
+      - run: make skills-ref
