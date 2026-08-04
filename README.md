@@ -121,7 +121,7 @@ openhands "Evaluate this policy on LIBERO and report the success rate."
 AGENTS.md                           canonical repo context (CLAUDE.md symlinks to it)
 README.md  ARCHITECTURE.md  CONTRIBUTING.md
 plugins/nautilus/
-  .claude-plugin/plugin.json        no "version" key: installs track the git SHA
+  .claude-plugin/plugin.json        "version": required by `plugin validate --strict`
   .codex-plugin/plugin.json
   skills/                           THE SOURCE OF TRUTH
   .agents/skills -> ../skills       Codex, OpenCode, OpenHands

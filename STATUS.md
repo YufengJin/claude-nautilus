@@ -419,12 +419,11 @@ check_name_collisions    EXIT=1  name collisions: FAIL no skills, commands or ag
 
 Nothing here blocks the tree, but none of it should go unstated.
 
-- **`plugins/nautilus/references/` is superseded carry-over and partly duplicates the skills'
-  own `references/`.** `references/train-generator/{dataset-modes,hydra-mode,mapping-rules}.md`
-  have same-named, differing counterparts under `skills/train-policy/references/`. That is a
-  second place a behaviour is described, which `AGENTS.md` forbids. I did not delete it: two
-  of its files are still cited from `lib/env-generator/render_base.py:142,444,611`. Someone
-  who knows what is still wanted should fold in those two and delete the rest.
+- ~~**`plugins/nautilus/references/` duplicates the skills' own `references/`.**~~ *Resolved.*
+  `references/train-generator/{dataset-modes,hydra-mode,mapping-rules}.md` no longer exist;
+  the only copies are under `skills/train-policy/references/`, so the behaviour is described
+  once again. This entry stayed here after the fact, which is its own version of the same
+  defect — a document asserting a violation that the tree no longer has.
 
 - **Five of six skills sit at 98.2–99.7 % of the Codex 8 KB cap.** `train-policy` has 27 B of
   headroom, `cross-eval` 44 B, `serve-policy` 150 B, `package-benchmark` 114 B,

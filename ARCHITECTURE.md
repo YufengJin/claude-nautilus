@@ -30,7 +30,7 @@ Agent Skills is an open standard, not a Claude Code feature. All four target hos
 |---|---|---|
 | Claude Code | plugin `skills/`, `.claude/skills/` | `.claude-plugin/plugin.json` |
 | Codex CLI | `.agents/skills/`, `.codex/skills/` | `.codex-plugin/plugin.json` |
-| OpenCode | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `opencode.json` `plugin` array |
+| OpenCode | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` | `opencode.json` `skills.paths` |
 | OpenHands | `.agents/skills/`, `.openhands/skills/` | `.plugin/marketplace.json` |
 
 The asymmetry that decides the layout: **Claude Code is the only host that does not read
@@ -71,10 +71,15 @@ every frontmatter block in the repo, including the ones no vendor validator look
 
 ## Manifest choices worth explaining
 
-**No `version` key in `plugin.json`.** Claude Code falls back to the git commit SHA when
-`version` is absent, so every commit is a new version and installed copies track the branch.
-Setting a version pins users to that string until it is bumped — the previous manifest said
-`0.1.0` for the plugin's entire lifetime, so nobody who installed it ever received an update.
+**`version` is `2.0.0`, and it is not optional.** The original design left it out: Claude Code
+falls back to the git commit SHA when `version` is absent, so every commit is a new version and
+installed copies track the branch, whereas a pinned string strands users until someone bumps it
+— the previous manifest said `0.1.0` for the plugin's entire lifetime and nobody who installed
+it ever received an update. That reasoning still holds, and it lost: `claude plugin validate
+--strict` exits 1 without the key, and `validate_manifests.sh` used to whitelist exactly that
+one warning. A gate with a single exception carved out of it is a gate someone will widen, so
+the whitelist went and the key came in. Both manifests carry it, and
+`lib/ci/check_manifest_parity.py` now fails if they ever disagree about which version it is.
 
 **No component-path keys either.** `commands`, `agents` and `outputStyles` *replace* their
 default directories rather than adding to them, and since v2.1.140 declaring a key that points
