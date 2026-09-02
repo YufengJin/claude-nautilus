@@ -84,6 +84,37 @@ dataset with no field distinguishing them, per-frame encoded size is reliable si
 across 50 task blocks) — but always decode and eyeball a frame from each mode before
 trusting it.
 
+### A file named for the control mode is still not in that mode's units
+
+The `action space` and `action norm` rows are separate for a reason, and a dataset filename
+collapses them. Measured on ManiSkill's official demos, 2026-09-02, 200 episodes per file:
+
+| source | min / max | share of \|a\| > 1 |
+|---|---|---|
+| `rl/trajectory.none.pd_joint_delta_pos.physx_cuda.h5` | −3.43 / +3.71 | 14–30% |
+| `motionplanning/trajectory.h5` (stores `pd_joint_pos`) | −2.65 / +3.01 | 26–29% |
+| the same demos after `replay_trajectory -c pd_joint_delta_pos` | −1.000 / +1.000 | 0.00% |
+
+The spec declares the action space `pd_joint_delta_pos`, dim 8, bounds [-1, 1]. The file whose
+name matches that control mode holds values up to 3.7 — recorded from an env whose controller
+was not normalising — so the stored numbers are deltas in joint units, not the normalised
+action the eval contract accepts. Feeding them to a policy trains it to emit targets the
+environment silently clips.
+
+Replaying through the *target* controller is what converts them; the 0.00% row is that same
+data after replay. So: never take stored actions as contract-conformant because the filename
+or a `control_mode` field says so — measure the range against the spec's bounds, and when it
+does not fit, go to the controller's own code before touching a number. Two outcomes are
+legitimate there and one is not:
+
+- the controller **clips** (ManiSkill's does: `torch.clip(action, -1, 1)`, then maps to the
+  joint's physical range) — then the clipped value is what the environment actually executed,
+  and training on it is faithful to the demonstration;
+- **replay** through the target controller regenerates conformant actions, which is the
+  general answer when the stored space differs rather than merely overflowing;
+- **rescaling by hand** — dividing by the observed max, min-maxing to [-1, 1] — is not. It
+  invents a normalisation the demonstrator never used and the environment does not expect.
+
 ### The dataset must be able to succeed inside the benchmark's step cap
 
 A demonstration set can match every other row of this table — right action space, right
