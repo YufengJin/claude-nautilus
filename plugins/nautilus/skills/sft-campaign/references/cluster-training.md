@@ -253,7 +253,12 @@ numbers only once the bound expires. Without the retry half, the guard turns pol
 an indefinite stall and hands the card to whoever ignored the lease.
 
 On a shared host, treat every existing name, port and checkout as someone else's until
-proven otherwise: prefix every container, compose project and job name with a campaign id;
+proven otherwise: prefix every container, compose project and job name with a campaign id
+— for compose that means an explicit `-p <prefix>-<repo>` on every lifecycle verb, because
+the default project name is the compose file's parent directory (`docker`), which every
+checkout of every repo shares: measured 2026-09-03, `compose up` from a campaign's own copy
+of the LIBERO tree matched the user's `libero-headless` by project + service label and
+recreated it under the campaign's name and mounts (the bash guard now refuses the bare form);
 probe the port at bind time, every time — a port documented free this morning was another
 campaign's eval lane by noon; and snapshot the benchmark repo's `git status` before and
 after each eval run so drift is caught the run it happens.

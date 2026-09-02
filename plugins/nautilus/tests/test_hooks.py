@@ -109,7 +109,7 @@ def test_guard_denies_with_a_reason(command):
 
 
 @pytest.mark.parametrize("command", [
-    "docker compose -f docker/docker-compose.headless.yaml up -d",
+    "docker compose -p rc-x -f docker/docker-compose.headless.yaml up -d",
     "rm -rf ./build",
     "rm -rf /app/.venv",
     "git clone https://github.com/x/y /tmp/y",
@@ -470,7 +470,7 @@ def test_guard_allows_the_same_wait_in_the_foreground(tmp_path, command):
     "flock /tmp/gpu.lock -c 'docker wait rc-train'",
     "sbatch --dependency=afterany:123 train.sbatch",
     "docker run -d --name rc-train --gpus all train:local python train.py",
-    "docker compose -f docker/compose.yaml up -d rc-serve",
+    "docker compose -p rc-x -f docker/compose.yaml up -d rc-serve",
     "setsid nohup bash launch.sh > session.log 2>&1 < /dev/null &",
 ])
 def test_guard_registers_a_hold_for_long_work_and_lets_it_run(tmp_path, command):
@@ -583,3 +583,34 @@ def test_guard_warns_on_an_undetached_blocking_flock(tmp_path):
 def test_guard_does_not_warn_on_detached_or_nonblocking_flock(tmp_path, command):
     out = _bash(command, cwd=tmp_path)
     assert out is None or "blocking `flock`" not in json.dumps(out)
+
+
+# ---------------------------------------------- bash guard: compose project
+
+@pytest.mark.parametrize("command", [
+    "docker compose -f docker/docker-compose.headless.yaml up -d",
+    "cd work/LIBERO && docker compose up -d libero",
+    "docker compose -f docker/compose.yaml down",
+    "docker compose -f x.yaml run --rm -d --name rc-serve rc-serve",
+    "docker-compose up -d",
+    "docker compose -f docker/compose.yaml stop && echo done",
+])
+def test_guard_refuses_compose_lifecycle_without_a_project_name(tmp_path, command):
+    out = _bash(command, cwd=tmp_path)
+    decision = out["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "--project-name" in decision["permissionDecisionReason"] or "-p <campaign" in decision["permissionDecisionReason"]
+    assert "libero-headless" in decision["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "docker compose -p rc-oft-libero -f docker/docker-compose.headless.yaml up -d",
+    "docker compose --project-name rc-dp-serve -f docker/compose.yaml run --rm rc-dp-serve",
+    "COMPOSE_PROJECT_NAME=rc-act-serve docker compose -f docker/compose.yaml up -d",
+    "docker compose -f docker/compose.yaml config",
+    "docker compose -f docker/compose.yaml ps",
+    "docker compose -p rc-x -f docker/compose.yaml down",
+])
+def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(tmp_path, command):
+    out = _bash(command, cwd=tmp_path)
+    assert out is None or "permissionDecision" not in json.dumps(out)

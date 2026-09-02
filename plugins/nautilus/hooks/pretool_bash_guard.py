@@ -142,6 +142,26 @@ LONG_WORK = re.compile(
     r"\bdocker\s+compose\b[^\n]*\bup\b[^\n]*\s-d\b|\bnohup\b|\bsetsid\b"
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
+# `docker compose` names its project after the compose file's parent directory unless told
+# otherwise. Two checkouts of the same repo both have a `docker/` directory, so `up` from a
+# copy finds the *other* checkout's containers (same project + service labels) and recreates
+# or removes them -- measured: a campaign's `compose up` from its own LIBERO copy replaced
+# the user's `libero-headless`. A lifecycle verb without an explicit project name is refused.
+COMPOSE_LIFECYCLE = re.compile(
+    r"\bdocker(?:\s+compose|-compose)\b(?P<opts>[^\n]*?)\s(?:up|run|start|create|restart|down|rm|stop|kill)\b"
+)
+COMPOSE_PROJECT_GIVEN = re.compile(
+    r"(?:^|\s)(?:-p|--project-name)(?:\s|=)\S|\bCOMPOSE_PROJECT_NAME=\S"
+)
+COMPOSE_ADVICE = (
+    "Pass an explicit project name: `docker compose -p <campaign-prefix>-<repo> -f <file> "
+    "<verb> ...` (or set COMPOSE_PROJECT_NAME). Without it compose names the project after "
+    "the compose file's parent directory -- usually `docker` -- and two checkouts of the same "
+    "repo share that name, so `up` recreates and `down`/`rm`/`stop` remove containers that "
+    "belong to another checkout. Measured on a shared host: a campaign's `compose up` from "
+    "its own copy of a benchmark tree replaced the user's `libero-headless` container. The "
+    "project name is what keeps your containers yours."
+)
 # A blocking lease taken inside a tool call dies with the call's timeout and with the
 # session, while the job it guards keeps running. Only warn: the command may be short.
 BLOCKING_FLOCK = re.compile(r"\bflock\b(?![^\n]*\s-[nw]\b)")
@@ -271,6 +291,10 @@ def main() -> int:
                 "agent, where you can see what it is about to remove."
             )
             return 0
+
+    if COMPOSE_LIFECYCLE.search(command) and not COMPOSE_PROJECT_GIVEN.search(command):
+        deny(f"{PREFIX}refused a `docker compose` lifecycle command with no project name.\n\n{COMPOSE_ADVICE}")
+        return 0
 
     background = bool(tool_input.get("run_in_background"))
     if background and WAIT_SHAPED.search(command):
