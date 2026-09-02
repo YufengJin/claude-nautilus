@@ -58,6 +58,8 @@ written before any conversion or config. Columns that have each broken a real ru
 - **Format**: LeRobot v2.1 and v3.0 are mutually unreadable, and one author's datasets can
   mix both. Check the policy's *embedded* reader version before choosing conversion tooling.
 - **Rate & chunk**: dataset `fps` fields lie; derive control rate from the benchmark contract.
+- **Horizon**: step cap vs the demos' step-to-first-success — 78-step demos cannot be
+  imitated into a 50-step window, whatever the loss says. Measure before converting.
 
 Read `references/io-reconciliation.md` before writing any converter — it carries the worked
 examples and the full column checklist.

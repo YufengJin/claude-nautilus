@@ -21,6 +21,7 @@ from memory or convention instead of from a probe or the code is a blank cell.
 | state | ordered component layout and width the policy's proprio encoder was built for |
 | language | per-task vs per-episode vs per-frame; paraphrase multiplicity |
 | rate/chunk | control Hz from the benchmark contract (not the dataset fps field); chunk len |
+| horizon | the benchmark's per-task step cap vs the dataset's episode lengths and step-to-first-success |
 | format | LeRobot codebase_version vs the policy's embedded reader version |
 
 ## Rules with evidence
@@ -82,6 +83,35 @@ dataset with no field distinguishing them, per-frame encoded size is reliable si
 (clean scenes compress far smaller; the campaign saw a clean bimodal split, 0 violations
 across 50 task blocks) — but always decode and eyeball a frame from each mode before
 trusting it.
+
+### The dataset must be able to succeed inside the benchmark's step cap
+
+A demonstration set can match every other row of this table — right action space, right
+cameras, right rate — and still be untrainable toward the score, because its episodes run
+longer than the horizon the benchmark grades within. Measure two numbers per task before
+converting anything: the registration's `max_episode_steps`, and the **step at which the
+demonstration first satisfies the success predicate** (not the episode length — a demo may
+idle after success).
+
+Worked case, ManiSkill 2026-09-02. Both `motionplanning/` and `rl/` demos ship for
+PickCube / PushCube / StackCube, whose caps are 50 steps. The motion-planning demos median
+78 steps and reach success by step 50 in **6 / 0 / 0** episodes out of a thousand; the RL
+subsets fit the cap (997 / 1023 / 932 usable). Two agents converted the same download: the
+one that measured switched subsets; the one that checked only the control mode replayed
+1,000 motion-planning episodes per task and trained on data whose pace cannot finish inside
+the graded window — a clean loss curve over demonstrations the evaluator would truncate.
+
+The cost was then measured end to end on the same checkpoint, same server, same contract,
+50 episodes per cell: **PushCube-v1 scored 72.0% at a 100-step cap and 4.0% at the
+registered 50-step cap** — an 18x collapse produced by nothing but the horizon, on demos
+averaging 69.4 steps. A policy can imitate its demonstrations faithfully and still score
+near zero because the demonstrations do not fit the window they are graded in.
+
+The name is not evidence: "motionplanning" reads like the canonical IL source and is what
+the repo's own scripts replay for imitation baselines, but which subset fits the protocol is
+a measurement, not a convention. When no subset fits, that is a finding to report — say the
+horizon does not admit the demonstrations rather than training anyway and reporting whatever
+score comes out.
 
 ## Conversion validation
 
