@@ -64,6 +64,13 @@
             "shell": "bash",
             "async": true,
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/stop_hold_turn.py\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 10
           }
         ]
       }
@@ -76,6 +83,13 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/agent_audit_log.py\"",
             "shell": "bash",
             "async": true,
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/stop_hold_turn.py\"",
+            "shell": "bash",
+            "async": false,
             "timeout": 10
           }
         ]

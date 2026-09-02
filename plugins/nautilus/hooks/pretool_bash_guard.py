@@ -12,6 +12,13 @@ both look like they work.
   fallback branch replaced the matched pattern with the words "jq unavailable".
   The model was told it had been blocked but not what to change.
 
+It has a second job since 2026-09-03: it refuses a *background* wait and
+registers a hold on the turn when a command starts or waits on long work. Four
+campaign sessions ended their turn "while training runs" -- each after putting
+the wait in a background task the harness would reap with the turn -- and the
+prose rule against it had failed every time. The hold file this writes,
+`<cwd>/.nautilus/hold-turn`, is what `stop_hold_turn.py` reads.
+
 This is a guard against accidents, not a sandbox. It exists on Claude Code and
 OpenCode and nowhere else, so nothing may depend on it.
 
@@ -22,6 +29,7 @@ deny decision. It never fails closed and never fails silently.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 
@@ -119,14 +127,40 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
 
 PREFIX = "nautilus safety hook: "
 
+# A command whose whole purpose is to wait. Backgrounding one of these delegates
+# the session's liveness to a task with its own lifetime -- the mechanism behind
+# every "ended while training runs" campaign on record.
+WAIT_SHAPED = re.compile(
+    r"\buntil\s|\bwhile\s[^\n]*\bsleep\b|(?:^|[;&|(]\s*)sleep\s+\d|"
+    r"\bdocker\s+wait\b|\bflock\b(?![^\n]*\s-n\b)|\btail\s+-[a-zA-Z]*[fF]\b|"
+    r"\binotifywait\b|\bwait\s+(?:\$|\d|%)|\bsqueue\b|\bsacct\b"
+)
+# A command that starts or waits on work the session will have to see through.
+# Any of these opens a wait the Stop hook will hold the turn for.
+LONG_WORK = re.compile(
+    r"\bflock\b|\bdocker\s+wait\b|\bsbatch\b|\bdocker\s+run\b[^\n]*\s-d\b|"
+    r"\bdocker\s+compose\b[^\n]*\bup\b[^\n]*\s-d\b|\bnohup\b|\bsetsid\b"
+)
+HOLD_FILE = os.path.join(".nautilus", "hold-turn")
+BACKGROUND_WAIT_ADVICE = (
+    "A wait runs in the FOREGROUND. Four campaign sessions put their wait in a "
+    "background task, reported \"I will continue when it finishes\", and ended the "
+    "turn; the task was reaped with the turn and nothing evaluated the checkpoint. "
+    "Re-issue this command without run_in_background, with the longest timeout the "
+    "host allows (600000 ms here), and re-issue it again when it returns with the "
+    "condition still unmet. Meanwhile the turn stays open -- `.nautilus/hold-turn` "
+    "in the working directory records what is awaited, and the harness refuses to "
+    "end the turn while it exists."
+)
+
 
 def emit(obj: dict) -> None:
     json.dump(obj, sys.stdout)
     sys.stdout.write("\n")
 
 
-def read_command() -> tuple[str | None, str | None]:
-    """Return (command, warning). Either may be None."""
+def read_command() -> tuple[str | None, str | None, dict, str | None]:
+    """Return (command, warning, tool_input, cwd). The first two may be None."""
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw)
@@ -139,29 +173,71 @@ def read_command() -> tuple[str | None, str | None]:
                 return json.loads(f'"{match.group(1)}"'), (
                     PREFIX + "the hook payload was not valid JSON; the command "
                     "was recovered by pattern match and checked anyway."
-                )
+                ), {}, None
             except ValueError:
                 pass
         return None, PREFIX + (
             "the hook payload could not be read, so this command ran unchecked."
-        )
+        ), {}, None
 
     if not isinstance(payload, dict):
-        return None, PREFIX + "the hook payload was not an object; command ran unchecked."
+        return None, PREFIX + "the hook payload was not an object; command ran unchecked.", {}, None
 
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         # Not a Bash-shaped call. The matcher should have prevented this; there
         # is nothing to check and nothing to warn about.
-        return None, None
+        return None, None, {}, None
     command = tool_input.get("command")
     if not isinstance(command, str):
-        return None, None
-    return command, None
+        return None, None, {}, None
+    cwd = payload.get("cwd")
+    return command, None, tool_input, cwd if isinstance(cwd, str) else None
+
+
+def deny(reason: str) -> None:
+    emit(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            },
+            # Legacy spelling of the same decision, for hosts that read it.
+            "decision": "block",
+            "reason": reason,
+        }
+    )
+
+
+def register_hold(cwd: str | None, command: str) -> str | None:
+    """Append one line for this command to <cwd>/.nautilus/hold-turn.
+
+    Returns a warning if the file could not be written; the command still runs.
+    """
+    if not cwd:
+        # No working directory in the payload means no place the Stop hook would
+        # look; registering nowhere is better than registering in the wrong tree.
+        return None
+    path = os.path.join(cwd, HOLD_FILE)
+    line = " ".join(command.split())[:200]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        existing = ""
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as handle:
+                existing = handle.read()
+        if line in existing:
+            return None
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"started {line} -- remove this line when its result exists\n")
+    except OSError as exc:
+        return PREFIX + f"could not write {path} ({type(exc).__name__}); the turn is not held."
+    return None
 
 
 def main() -> int:
-    command, warning = read_command()
+    command, warning, tool_input, cwd = read_command()
 
     if command is None:
         if warning:
@@ -170,27 +246,28 @@ def main() -> int:
 
     for pattern, label, advice in RULES:
         if pattern.search(command):
-            reason = (
+            deny(
                 f"{PREFIX}refused this command; it contains {label}.\n\n{advice}\n\n"
                 "If this really is what you want, run it from a shell outside the "
                 "agent, where you can see what it is about to remove."
             )
-            emit(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason,
-                    },
-                    # Legacy spelling of the same decision, for hosts that read it.
-                    "decision": "block",
-                    "reason": reason,
-                }
-            )
             return 0
 
+    background = bool(tool_input.get("run_in_background"))
+    if background and WAIT_SHAPED.search(command):
+        register_hold(cwd, command)
+        deny(f"{PREFIX}refused to run a wait in the background.\n\n{BACKGROUND_WAIT_ADVICE}")
+        return 0
+
+    messages = []
+    if background or LONG_WORK.search(command):
+        hold_warning = register_hold(cwd, command)
+        if hold_warning:
+            messages.append(hold_warning)
     if warning:
-        emit({"systemMessage": warning})
+        messages.append(warning)
+    if messages:
+        emit({"systemMessage": " ".join(messages)})
     return 0
 
 
