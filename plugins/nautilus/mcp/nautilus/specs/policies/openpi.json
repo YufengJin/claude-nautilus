@@ -1,0 +1,135 @@
+{
+  "model_name": "openpi-pi05",
+  "schema_version": 1,
+  "captured_at": "2026-08-29T21:40:00+00:00",
+  "captured_from": {
+    "repo_path": "/home/yjin/repos/robo-policy/openpi",
+    "inference_script": "scripts/serve_policy.py",
+    "checkpoint_default": "gs://openpi-assets/checkpoints/pi05_base/params"
+  },
+  "inference_entry": {
+    "module": "openpi.policies.policy_config",
+    "callable": "create_trained_policy"
+  },
+  "expected_obs": {
+    "observation/image": {
+      "dtype": "uint8",
+      "shape": [
+        224,
+        224,
+        3
+      ],
+      "required": true,
+      "kind": "image_primary"
+    },
+    "observation/wrist_image": {
+      "dtype": "uint8",
+      "shape": [
+        224,
+        224,
+        3
+      ],
+      "required": true,
+      "kind": "image_wrist"
+    },
+    "observation/state": {
+      "dtype": "float32",
+      "required": true,
+      "kind": "proprio_state"
+    },
+    "prompt": {
+      "dtype": "str",
+      "required": true,
+      "kind": "language"
+    }
+  },
+  "action_output": {
+    "shape": [
+      7
+    ],
+    "dtype": "float32",
+    "controller": "OSC_POSE",
+    "is_chunk": true,
+    "chunk_horizon": 10,
+    "execute_steps_default": 10,
+    "gripper_convention": {
+      "open": -1,
+      "close": 1,
+      "binary": true,
+      "index": 6
+    }
+  },
+  "trained_on_benchmarks": [
+    "libero"
+  ],
+  "released_checkpoints": [
+    {
+      "name": "pi05_base",
+      "url": "gs://openpi-assets/checkpoints/pi05_base",
+      "format": "gcs"
+    },
+    {
+      "name": "pi05_libero",
+      "url": "gs://openpi-assets/checkpoints/pi05_libero",
+      "format": "gcs",
+      "benchmark": "libero",
+      "action_dim": 7
+    }
+  ],
+  "extra_notes": "action_output.shape is the RoboCasa SFT target: 7 = eef_pos_delta:3, eef_axangle_delta:3, gripper:1 -- the same width as the LIBERO precedent in this repo (pi05_libero is a 7-D osc_pose_delta policy), which is convenient but was confirmed against the config actually used rather than assumed. The pi0.5 model emits a padded 32-D action; the per-dataset Outputs transform slices it to 7. A robocasa server widens 7 -> the registered 11-D eval contract as [a0..a6, 0.0, 0.0, 0.0, 0.0] (base_vel:3, torso:1 all zero).",
+  "training": {
+    "entry_script": "scripts/train.py",
+    "dataloader_factory": "openpi.training.data_loader.create_torch_dataset",
+    "framework": "jax",
+    "config_schema": "openpi.training.config.TrainConfig",
+    "policy_class": "openpi.models.pi0.Pi0",
+    "batch_schema": {
+      "image": {
+        "dtype": "uint8",
+        "shape": [
+          null,
+          128,
+          128,
+          3
+        ],
+        "kind": "image_primary",
+        "notes": "Raw record key consumed by the DataConfig repack transform -> observation/image. openpi's ModelTransformFactory applies ResizeImages(224,224) afterwards, so the reader does not resize."
+      },
+      "wrist_image": {
+        "dtype": "uint8",
+        "shape": [
+          null,
+          128,
+          128,
+          3
+        ],
+        "kind": "image_wrist"
+      },
+      "state": {
+        "dtype": "float32",
+        "shape": [
+          null,
+          12
+        ],
+        "kind": "proprio_state",
+        "notes": "PadStatesAndActions(action_dim=32) pads this to 32 after normalization."
+      },
+      "actions": {
+        "dtype": "float32",
+        "shape": [
+          null,
+          10,
+          7
+        ],
+        "kind": "action",
+        "notes": "Action chunk of length model.action_horizon. PadStatesAndActions pads 7 -> 32."
+      },
+      "prompt": {
+        "dtype": "str",
+        "shape": [],
+        "kind": "language",
+        "notes": "TokenizePrompt turns this into observation.tokenized_prompt (int32 [B,200])."
+      }
+    }
+  }
+}

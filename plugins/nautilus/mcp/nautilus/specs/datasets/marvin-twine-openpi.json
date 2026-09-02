@@ -1,0 +1,88 @@
+{
+  "name": "marvin-twine-openpi",
+  "schema_version": 2,
+  "source": "lerobot-hf",
+  "format": "lerobot_hf",
+  "linked_benchmark": null,
+  "url": "local recording; LeRobot v2.1, written and read-back-verified 2026-08-30, staged on JUPITER at /e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+  "download_cmd": "# already staged on JUPITER; verify rather than fetch:\nssh jupiter \"find /e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine -type f -printf '%s\\n' | paste -sd+ | bc\"   # measured 245295292\nssh jupiter \"python3 -c \\\"import json;print(json.load(open('/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine/meta/info.json'))['total_frames'])\\\"\"   # measured 10744",
+  "host_root": "/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+  "mount_point": "/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+  "loader": {
+    "options": {
+      "repo_id": "marvin_twine",
+      "root": "/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+      "codebase_version": "v2.1",
+      "robot_type": "marvin_bimanual",
+      "fps": 30,
+      "total_episodes": 20,
+      "total_frames": 10744,
+      "video_backend": "pyav",
+      "video_codec": "h264",
+      "delta_timestamps": {"action": "[t / 30 for t in range(30)]"},
+      "action_horizon": 30,
+      "state_key": "observation.state",
+      "action_key": "action",
+      "state_dim": 16,
+      "action_dim": 16,
+      "column_order": [
+        "Joint1_L", "Joint2_L", "Joint3_L", "Joint4_L", "Joint5_L", "Joint6_L", "Joint7_L",
+        "Joint1_R", "Joint2_R", "Joint3_R", "Joint4_R", "Joint5_R", "Joint6_R", "Joint7_R",
+        "gripper_L", "gripper_R"
+      ],
+      "task": "pick up the ball of twine",
+      "prompt_from_task": true,
+      "train_episodes": [0, 17],
+      "heldout_episodes": [18, 19],
+      "train_frames": 9798,
+      "heldout_frames": 946,
+      "split_mechanism": "torch.utils.data.Subset over the FULL LeRobotDataset, sliced on episode_data_index. LeRobotDataset(episodes=[18,19]) does NOT work: lerobot 0.1.0 sizes episode_data_index by the subset (lerobot_dataset.py:505) but indexes it with the original episode id (lerobot_dataset.py:666), so it raises IndexError: index 18 is out of bounds for dimension 0 with size 2. Measured on this dataset.",
+      "delta_action_mask": "make_bool_mask(14, -2)",
+      "flip_images_vertically": false,
+      "rotate_images": false,
+      "resize_images": false,
+      "resize_done_by": "openpi ModelTransformFactory -> ResizeImages(224,224) -> image_tools.resize_with_pad (letterbox, aspect preserved)"
+    }
+  },
+  "batch_schema": {
+    "observation.images.cam_high": {
+      "dtype": "float32",
+      "shape": [null, 3, 504, 960],
+      "kind": "image_primary",
+      "notes": "Scene camera. LeRobotDataset decodes video to float32 CHW in [0,1]; the reader converts to uint8 HWC before openpi's transforms. Frames are already upright and the burned-in timestamp overlay was already cropped when the dataset was built: NO flip and NO rotation is applied. Paired with pi0.5 image slot base_0_rgb, mask True."
+    },
+    "observation.images.cam_left_wrist": {
+      "dtype": "float32",
+      "shape": [null, 3, 504, 960],
+      "kind": "image_wrist",
+      "notes": "Paired with pi0.5 image slot left_wrist_0_rgb, mask True."
+    },
+    "observation.images.cam_right_wrist": {
+      "dtype": "float32",
+      "shape": [null, 3, 504, 960],
+      "kind": "image_wrist",
+      "notes": "Paired with pi0.5 image slot right_wrist_0_rgb, mask True. Unlike the LIBERO and RoboCasa configs, this slot is a REAL camera here, so nothing is zero-filled and no image mask is False."
+    },
+    "observation.state": {
+      "dtype": "float32",
+      "shape": [null, 16],
+      "kind": "proprio_joint",
+      "notes": "Measured joint position (radians, roughly [-2.6, 2.7]) for 14 joints, then measured gripper opening for L and R. Gripper state overshoots to about [-0.023, 1.245]; that is real feedback overshoot and is NOT clipped. Quantile-normalised, then zero-padded 16 -> 32 by openpi's PadStatesAndActions. Reaches pi0.5 only as 256-bin discrete tokens inside the prompt (pi05 has no state_proj), which requires discrete_state_input=True."
+    },
+    "action": {
+      "dtype": "float32",
+      "shape": [null, 30, 16],
+      "kind": "action",
+      "notes": "Commanded joint position + gripper command, same 16-column order as state, chunked to action_horizon=30 (1.0 s at 30 fps) by LeRobot delta_timestamps. Commanded and measured correlate 0.997-0.999 per joint, so openpi's DeltaActions with make_bool_mask(14, -2) converts the 14 joint columns to deltas w.r.t. the current state and leaves the 2 gripper columns absolute; AbsoluteActions is registered as the inverse output transform. Padded 16 -> 32 by PadStatesAndActions; the padding is not masked out of the loss, which is openpi's standard behaviour for every under-32 action space."
+    },
+    "prompt": {
+      "dtype": "str",
+      "shape": [],
+      "kind": "task_text",
+      "notes": "Single task for the whole dataset: 'pick up the ball of twine'. Supplied by openpi's PromptFromLeRobotTask (DataConfig.prompt_from_task=True) from task_index -> meta.tasks."
+    }
+  },
+  "captured_at": "2026-08-30T23:35:00+00:00",
+  "captured_via": "/nautilus:train-policy policy=openpi dataset=marvin_twine (hand-written: lib/train-generator/capture_dataset_spec.py probes lerobot_hf with `docker exec`, and JUPITER has no Docker)",
+  "extra_notes": "Namespaced -openpi because mcp/nautilus/specs/datasets/marvin-twine.json is a CONCURRENT workspace's spec for the same recording paired with a different policy (opendm-dm05, OpenDM-JSONL export, held-out episodes 4 and 14, chunk 50). Both are correct for their own pairing; neither should overwrite the other. source/format are lerobot-hf/lerobot_hf because this IS a LeRobot v2.1 dataset, recorded locally rather than pulled from the hub, so `url` names the on-disk provenance and `download_cmd` verifies instead of fetching. mount_point equals host_root: there is no container on JUPITER, the venv reads the tree in place. gripper_convention is deliberately absent: training and any later serving both use this dataset's own convention, so the mapper has nothing to flip. Do not upgrade `datasets` in this venv: the parquet was written with datasets 3.6.0 on purpose because datasets>=5 writes a `List` feature type that 3.6.0 rejects, and openpi's uv.lock pins 3.6.0."
+}

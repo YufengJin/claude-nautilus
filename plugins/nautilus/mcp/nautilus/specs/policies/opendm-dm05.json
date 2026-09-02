@@ -1,0 +1,181 @@
+{
+  "model_name": "opendm-dm05",
+  "schema_version": 1,
+  "captured_at": "2026-08-29T23:30:00+00:00",
+  "captured_from": {
+    "repo_path": "/workspace/opendm",
+    "inference_script": "playground/dm05_sft_demo.py",
+    "checkpoint_default": "./checkpoints/DM05"
+  },
+  "inference_entry": {
+    "module": "opendm.exp.dm05_exp",
+    "callable": "_predict",
+    "init_callables": [
+      "_initialize_inference_runtime",
+      "_prepare_model_input"
+    ],
+    "init_kwargs": {
+      "backend": "default",
+      "note": "DM05Exp.inference() is a Flask app whose routes wrap inference_config._prepare_model_input() and ._predict(); the generated policy servers drive those two in-process."
+    }
+  },
+  "expected_obs": {
+    "images_1": {
+      "dtype": "uint8",
+      "shape": [
+        128,
+        128,
+        3
+      ],
+      "required": true,
+      "kind": "image_primary",
+      "notes": "PIL RGB handed to Gemma3ImageProcessorFast. opendm pads to square and resizes to 448 itself; no flip anywhere on the training path."
+    },
+    "images_2": {
+      "dtype": "uint8",
+      "shape": [
+        128,
+        128,
+        3
+      ],
+      "required": true,
+      "kind": "image_other",
+      "notes": "Second agentview camera."
+    },
+    "images_3": {
+      "dtype": "uint8",
+      "shape": [
+        128,
+        128,
+        3
+      ],
+      "required": true,
+      "kind": "image_wrist",
+      "notes": "Wrist / eye-in-hand camera."
+    },
+    "state": {
+      "dtype": "float32",
+      "shape": [
+        9
+      ],
+      "required": true,
+      "kind": "proprio_state",
+      "notes": "eef_pos:3 + eef_quat_xyzw:4 + gripper_qpos:2, matching robocasa spec state keys."
+    },
+    "prompt": {
+      "dtype": "str",
+      "required": true,
+      "kind": "task_text",
+      "notes": "Per-episode language from ep_meta['lang']."
+    }
+  },
+  "action_output": {
+    "shape": [
+      11
+    ],
+    "dtype": "float32",
+    "controller": "OSC_POSE",
+    "is_chunk": true,
+    "chunk_horizon": 10,
+    "execute_steps_default": 10,
+    "gripper_convention": {
+      "open": -1.0,
+      "close": 1.0,
+      "binary": true,
+      "index": 6
+    }
+  },
+  "trained_on_benchmarks": [
+    "libero",
+    "robotwin"
+  ],
+  "released_checkpoints": [
+    {
+      "name": "DM05",
+      "url": "Dexmal/DM05",
+      "format": "huggingface"
+    },
+    {
+      "name": "DM05-libero",
+      "url": "Dexmal/DM05-libero",
+      "benchmark": "libero",
+      "format": "huggingface",
+      "action_dim": 7
+    },
+    {
+      "name": "DM05-robotwin2",
+      "url": "Dexmal/DM05-robotwin2",
+      "benchmark": "robotwin",
+      "format": "huggingface"
+    }
+  ],
+  "extra_notes": "Captured by train-policy while wiring DM0.5 SFT onto RoboCasa v0.1 robomimic HDF5. DM05 consumes JSONL frame records, not tensors: the dataloader seam is a torch Dataset yielding {images_*, state, action, prompt, raw_lines, meta_data}, consumed by opendm.data.transforms.Pipeline. TRAINING BLOCK CAPTURED BY HAND, not by write_training_block.py: that tool probes a zero-argument dataloader factory, and opendm exposes none -- the probe returned \"TypeError: JsonlDataset.__init__() missing 1 required positional argument: 'jsonl_dir'\". The real seam is DM05DataConfig.build_dataset, a method needing a live AutoProcessor, replaced by subclassing exactly as playground/dm05_libero_lora.py does. batch_schema below is the RECORD the transform Pipeline consumes, not a tensor batch. action_output.shape is 11 = the EVAL CONTRACT width; the model head emits 7 (eef_pos_delta:3, eef_axangle_delta:3, gripper:1) and the serving adapter pads to [a0..a6, 0,0,0,0]. chunk_horizon is 10, matching the trained --chunk-size; training and inference must use the same value.",
+  "training": {
+    "entry_script": "scripts/train_robocasa.py",
+    "dataloader_factory": "opendm.exp.dm05_exp.DM05DataConfig.build_dataset",
+    "framework": "pytorch",
+    "config_schema": "opendm.exp.dm05_exp.DM05Exp",
+    "policy_class": "opendm.model.dm05.dm05_arch.DM05ForConditionalGeneration",
+    "batch_structure": "flat",
+    "requires": {
+      "python": ">=3.10",
+      "torch": ">=2.6"
+    },
+    "batch_schema": {
+      "images": {
+        "dtype": "PIL.Image",
+        "shape": [
+          null,
+          3,
+          128,
+          128,
+          3
+        ],
+        "kind": "image_primary",
+        "notes": "List of PIL RGB frames, one per registered image_key (images_1/2/3 = agentview_left, agentview_right, eye_in_hand). opendm pads to square and resizes to 448 itself; NO flip is applied on the training path."
+      },
+      "state": {
+        "dtype": "float32",
+        "shape": [
+          null,
+          9
+        ],
+        "kind": "proprio_state",
+        "notes": "eef_pos:3 + eef_quat_xyzw:4 + gripper_qpos:2, normalized by quantiles."
+      },
+      "action": {
+        "dtype": "float32",
+        "shape": [
+          null,
+          1,
+          10,
+          7
+        ],
+        "kind": "action",
+        "notes": "(1, chunk, 7) action chunk starting at the current frame; ABSOLUTE mode, so the recorded OSC delta command is the target as-is. PadAction(32) widens the last dim to 32 after tokenization. Serving pads 7 -> 11 with zeros for the eval contract."
+      },
+      "action_mask": {
+        "dtype": "bool",
+        "shape": [
+          null,
+          1,
+          10,
+          7
+        ],
+        "kind": "<UNKNOWN>"
+      },
+      "prompt": {
+        "dtype": "str",
+        "shape": [],
+        "kind": "task_text",
+        "notes": "Per-episode language, ep_meta['lang']."
+      },
+      "meta_data": {
+        "dtype": "dict",
+        "shape": [],
+        "kind": "<UNKNOWN>",
+        "notes": "dataset_meta (robot_type, state_desc) + frame_index. robot_type selects the norm-stats profile and is rendered into the prompt."
+      }
+    }
+  }
+}

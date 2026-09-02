@@ -12,7 +12,7 @@ See `ARCHITECTURE.md` for why the layout is shaped that way.
 
 ## Skill map
 
-Six skills, all authored and all discovered by Claude Code, Codex, OpenCode and OpenHands.
+Seven skills, all authored and all discovered by Claude Code, Codex, OpenCode and OpenHands.
 
 | Skill | Use it when |
 |---|---|
@@ -22,6 +22,7 @@ Six skills, all authored and all discovered by Claude Code, Codex, OpenCode and 
 | `serve-policy` | A policy must answer `get_action` over the `policy-websocket` protocol. |
 | `cross-eval` | A policy must be evaluated against a benchmark it was not trained on. |
 | `train-policy` | A policy must be trained or finetuned on a benchmark-native or LeRobot dataset. |
+| `sft-campaign` | A named policy must be reproduced and SFT-ed onto one or more benchmarks, full-param or LoRA — the campaign layer that delegates to the skills above. |
 
 The router resolves an unnamed target — "this policy", "my dataset", "the repo" — from what
 is on disk, then opens the skill in the same turn. It is not a place to stop and ask.

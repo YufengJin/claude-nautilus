@@ -1,0 +1,119 @@
+# Three-way I/O reconciliation — checklist and worked evidence
+
+Read this before writing any dataset converter or policy data config. Every rule below broke
+a real run first; the evidence lines name the 2026-08/09 campaign that produced them
+(4D-WAM + GigaBrain-0.7 onto LIBERO / RoboCasa / RoboTwin).
+
+## The table to write, per (policy, benchmark) pair
+
+One row per contract, three columns: what the **benchmark spec** declares, what the
+**training dataset** actually stores, what the **policy code** consumes. A cell you filled
+from memory or convention instead of from a probe or the code is a blank cell.
+
+| contract | what to pin down |
+|---|---|
+| action dim | spec dim vs dataset dim vs effective dims |
+| action space | EEF delta / EEF abs / joint abs; per-arm layout for bimanual |
+| action norm | min/max vs z-score vs quantile; which stats file; delta-before-or-after-norm |
+| gripper | index, sign convention, binary vs metric, per-arm indices |
+| rotation | axis-angle / euler / quat(xyzw or wxyz) / 6D — in state AND in action |
+| images | keys, resolution, count, color order, origin, and what the dataset really stores |
+| state | ordered component layout and width the policy's proprio encoder was built for |
+| language | per-task vs per-episode vs per-frame; paraphrase multiplicity |
+| rate/chunk | control Hz from the benchmark contract (not the dataset fps field); chunk len |
+| format | LeRobot codebase_version vs the policy's embedded reader version |
+
+## Rules with evidence
+
+**Effective dims ≠ dataset dims ≠ env dims.** RoboCasa stores (T,12) actions, the live env
+takes 11, and only the first 7 carry signal (cols 7:11 zero, col 11 constant −1). Train 7-D,
+serve zero-padded. Detect by scanning per-column min/max over episodes.
+
+**A ready-made conversion can be in the wrong action space.** The public LeRobot conversion
+of RoboTwin 2.0 stores 16-D dual-arm *EEF* actions (name: `..._eef_clean_50`); the benchmark
+contract is 14-D `joint_position_abs`. The `eef`/`joint`/`delta` token in a dataset name is
+the first thing to check, and the `names` list in `meta/info.json` is the proof.
+
+**Normalization is per-dataset even inside one repo.** FastWAM trains LIBERO with min/max
+and RoboTwin with z-score, declared in per-dataset data configs. Never assume the repo has
+"a" normalization.
+
+**The stats file is part of the checkpoint's identity.** Serving needs the exact stats the
+checkpoint trained against. Candidate siblings may be byte-identical (`diff` them before
+agonizing); when a repo generates stats on first run, capture that file and pin it.
+
+**Orientation: the dataset, not the spec.** The spec's `origin` describes the live env
+buffer. LIBERO's common training conversions ("no_noops" lineage) store frames rotated 180°
+relative to the raw render — the repo's own eval code says
+`obs["agentview_image"][::-1, ::-1]  # rotate 180 to match train preprocessing`, which is the
+authority. RoboCasa's HDF5 frames are already upright while the live env is origin=lower.
+Resolve every pair by reading the checkpoint's eval preprocessing, then PNG-check one frame.
+
+**Rotation representation is not guessable.** The same 8-D "eef pose + gripper" state is
+axis-angle in one policy (via robosuite `quat2axisangle`) and euler rpy in another dataset's
+`names`. Read the eval code; verify a converted value against scipy independently.
+
+**Store several state variants at conversion time.** Scalars cost nothing next to video.
+The campaign stored `observation.state` (pos+quat+gripper, 9-D), `observation.state_axangle`
+(8-D), `observation.joint_pos` (7-D) in one pass; both policies then bound to the dataset
+without a second conversion. Retrofitting a variant means re-walking every episode.
+
+**LeRobot v2.1 ↔ v3.0 are mutually unreadable.** A v2.1-pinned embedded reader hard-codes
+`CODEBASE_VERSION` and the episodes.jsonl layout; lerobot ≥0.4 raises
+`BackwardCompatibilityError` on v2.1 and only a v21→v30 converter exists (no reverse tool —
+re-convert from source with an old lerobot instead). One author's own preprocessed datasets
+mixed both versions. Also: the v21→v30 converter dies (`NotImplementedError`) on episodes
+metadata >100MB per file (80 paraphrases/episode inflates it); the *read* side supports
+multi-file episodes parquet, so shard the write — write-side limits are not format limits.
+
+**Codec follows the av wheel.** lerobot 0.3.x encodes through PyAV; av wheels commonly lack
+SVT-AV1 — probe encoders first and fall back to h264 for a v2.1 conversion.
+
+**fps fields lie.** A preprocessed RoboTwin set declares fps 50 while the benchmark's
+protocol steps at 16.67 Hz (save_freq 15 @ 250 Hz sim). Derive the serving rate from the
+benchmark contract.
+
+**Language multiplicity explodes downstream tables.** ~80 paraphrases per episode → a
+921k-row tasks table → tokenizer/embedding caches sized in TB if taken at face value. Count
+unique strings before precomputing anything (see cluster-training.md).
+
+**Mixed subsets without metadata flags.** When clean and domain-randomized episodes share a
+dataset with no field distinguishing them, per-frame encoded size is reliable side evidence
+(clean scenes compress far smaller; the campaign saw a clean bimodal split, 0 violations
+across 50 task blocks) — but always decode and eyeball a frame from each mode before
+trusting it.
+
+## Conversion validation
+
+After converting, re-open with the *consumer's* reader (the policy's embedded one, not just
+the writer's), then compare element-wise against the source for several episodes across
+several tasks: state/action exact, language exact, video mean-abs-diff at lossy-codec level
+(~0.01 in [0,1]). Watch source demo keys that start at `demo_1` — index by numeric sort, not
+by assuming `demo_0`.
+
+## Serving-side reconstruction rules (learned at eval time)
+
+**Per-dataset norm stats need a serve-time key.** Training that selects normalization by
+data path (one stats file per suite) leaves the server with no data path at inference.
+Rebuild a key derivable from observations — exact task-language match against the training
+task table (verify no cross-suite duplicates first), or a suite hint in the reset metadata —
+and fail loudly (`INFER_FAILED`) on a miss instead of guessing.
+
+**Reuse the training transform class, don't re-write preprocessing.** Instantiate the
+training config's transform with `is_train=False` and cross-check it against whatever
+sidecar the trainer wrote (`inference_config.json`); when the sidecar is partial, the
+training config is the authority.
+
+**Orientation by three-way PNG comparison.** Decode one frame from the training dataset,
+render the same scene's raw frame, apply rot180 and vflip variants, and eyeball which one
+matches — five minutes, more reliable than code comments.
+
+**Embedding caches don't transfer across GPU architectures.** The same bf16 text encoder
+produced cos≈0.985 embeddings on a different GPU generation vs the training cluster's cache;
+the CPU path matched at cos≈0.9996. Reuse the training cache; when computing missing
+entries, validate one already-cached string first and prefer the CPU path.
+
+**Enumerate the eval episodes' language up front.** Per-episode generated instructions can
+contain strings the training set never saw (the campaign: 17 unique strings across 60
+episodes, 3 unseen). Instantiate the benchmark with the eval seeds, collect the strings,
+check cache coverage, and precompute the gaps before the eval starts.

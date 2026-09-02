@@ -1,0 +1,112 @@
+{
+  "name": "marvin-twine",
+  "schema_version": 2,
+  "source": "lerobot-hf",
+  "format": "lerobot_hf",
+  "linked_benchmark": null,
+  "url": "local recording; LeRobot v2.1 written and read-back-verified 2026-08-30, staged on JUPITER at /e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+  "download_cmd": "# already staged on JUPITER; verify rather than fetch:\nfind /e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine -type f -printf '%s\\n' | paste -sd+ | bc   # -> 245295292\npython3 -c \"import json;print(json.load(open('/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine/meta/info.json'))['total_frames'])\"  # -> 10744",
+  "host_root": "/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine",
+  "mount_point": "/e/scratch/e-aif-2026pg01-1103/datasets/marvin_twine_opendm",
+  "loader": {
+    "options": {
+      "codebase_version": "v2.1",
+      "robot_type": "marvin_bimanual",
+      "fps": 30,
+      "total_episodes": 20,
+      "total_frames": 10744,
+      "video_keys": [
+        "observation.images.cam_high",
+        "observation.images.cam_left_wrist",
+        "observation.images.cam_right_wrist"
+      ],
+      "video_codec": "h264",
+      "state_key": "observation.state",
+      "action_key": "action",
+      "state_dim": 16,
+      "action_dim": 16,
+      "column_order": [
+        "Joint1_L",
+        "Joint2_L",
+        "Joint3_L",
+        "Joint4_L",
+        "Joint5_L",
+        "Joint6_L",
+        "Joint7_L",
+        "Joint1_R",
+        "Joint2_R",
+        "Joint3_R",
+        "Joint4_R",
+        "Joint5_R",
+        "Joint6_R",
+        "Joint7_R",
+        "gripper_L",
+        "gripper_R"
+      ],
+      "task": "pick up the ball of twine",
+      "exporter": "/e/project1/e-aif-2026pg01-1103/jobs/marvin-twine-dm05/export_lerobot_to_opendm.py",
+      "export_format": "opendm_jsonl",
+      "image_key_map": {
+        "images_1": "observation.images.cam_high",
+        "images_2": "observation.images.cam_left_wrist",
+        "images_3": "observation.images.cam_right_wrist"
+      },
+      "image_prompts": [
+        "Head",
+        "Left wrist",
+        "Right wrist"
+      ],
+      "state_desc": "JOINT x 14 + GRIPPER x 2",
+      "action_mode": "relative",
+      "chunk_size": 50,
+      "val_episodes": [
+        4,
+        14
+      ],
+      "flip_images_vertically": false,
+      "rotate_images": false,
+      "resize_images": false
+    }
+  },
+  "batch_schema": {
+    "images_1": {
+      "dtype": "uint8",
+      "shape": [null, 504, 960, 3],
+      "kind": "image_primary",
+      "notes": "observation.images.cam_high (scene). Stored upright; the burned-in timestamp overlay was cropped when the dataset was built. Exported as jpg q95 at native resolution; Gemma3ImageProcessorFast resizes to 448x448 at train time."
+    },
+    "images_2": {
+      "dtype": "uint8",
+      "shape": [null, 504, 960, 3],
+      "kind": "image_wrist",
+      "notes": "observation.images.cam_left_wrist. No flip, no rotation applied by the exporter."
+    },
+    "images_3": {
+      "dtype": "uint8",
+      "shape": [null, 504, 960, 3],
+      "kind": "image_wrist",
+      "notes": "observation.images.cam_right_wrist. No flip, no rotation applied by the exporter."
+    },
+    "state": {
+      "dtype": "float32",
+      "shape": [null, 16],
+      "kind": "proprio_joint",
+      "notes": "Measured joint position (radians, roughly [-2.61, 2.62]) for 14 joints, then measured gripper opening for L and R. Gripper state overshoots to [-0.024, 1.249]; not clipped, that is real feedback overshoot."
+    },
+    "action": {
+      "dtype": "float32",
+      "shape": [null, 50, 16],
+      "kind": "action",
+      "notes": "Commanded joint position + gripper command, same 16-column order as state. Chunked to 50 by opendm's BuildActionChunk, then delta-encoded against state for the 14 joint columns while columns 14 and 15 stay absolute (ActionRelative reads state_desc). Padded 16 -> 32 by PadAction with an action_mask; the padding is not supervised."
+    },
+    "prompt": {
+      "dtype": "str",
+      "shape": [],
+      "kind": "task_text",
+      "notes": "Single task for the whole dataset: 'pick up the ball of twine'."
+    }
+  },
+  "captured_at": "2026-08-30T23:30:00+00:00",
+  "captured_via": "/nautilus:train-policy policy=opendm-dm05 dataset=marvin_twine (hand-written: lib/train-generator/capture_dataset_spec.py probes lerobot_hf inside a container, and JUPITER has no Docker and no lerobot in the venv)",
+  "extra_notes": "source/format are set to lerobot-hf/lerobot_hf because this IS a LeRobot v2.1 dataset; it was recorded locally rather than pulled from the hub, so `url` names the on-disk provenance and `download_cmd` verifies instead of fetching. mount_point is not a bind mount: there is no container on JUPITER, so it names the converted OpenDM-JSONL root that the training entry point actually reads. DM0.5 has no LeRobot loader; the exporter decodes the three h264 mp4s per episode to jpg and emits one JSON object per frame in the format opendm/data/dataset.py:JsonlDataset already reads, so opendm's own dataloader runs unmodified. gripper_convention is deliberately absent: training and any later serving both use this dataset's own convention, so there is nothing to flip. Measured evidence for what that convention is, for whoever needs it later: the gripper command is continuous on [0.0, 1.0], sits at 0.0 at both the start and the end of an episode, and rises to 1.0 mid-episode; when it is commanded to 1.0 the right gripper's measured value plateaus at ~0.61 instead of following, which is the signature of a gripper blocked by the object it is holding. That reads as 1 = close, 0 = open, but it is an inference from the plateau, not a documented convention. Commanded-vs-measured correlation is 0.995-0.999 for the 14 joints and 0.940/0.954 for the two grippers; cross-arm correlation is ~-0.05, which is what confirmed the left/right column split. JsonlDataset._build_index indexes range(n-1) per file, so the last frame of every episode is dropped: 10,744 frames -> 10,724 loader samples across all 20 episodes."
+}

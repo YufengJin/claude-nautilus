@@ -63,6 +63,7 @@ to learn nothing a single directory listing would not have told it.
 - `serve-policy` — a checkpoint must answer a simulator or a robot over a socket…
 - `train-policy` — a policy must be fitted to new data, when a repo has a working…
 - `cross-eval` — a policy and a benchmark in different repos or containers must…
+- `sft-campaign` — takes a named policy — often existing only as a paper plus an…
 <!-- END skill-inventory -->
 
 ## Routing
@@ -80,6 +81,13 @@ Train, serve and eval requests go **straight to their own skill**. That skill ch
 container prerequisites and comes back to `dockerize-repo` if they are missing — which is a
 decision to make with the repo open, not one to make here. Sending every request through
 `dockerize-repo` first is how a "finetune this" turns into a container discussion.
+
+A request that spans the whole graph — "reproduce policy X and finetune it on benchmark(s)
+Y", a policy that exists only as a paper, a full-vs-LoRA comparison across pairs — opens
+`sft-campaign`, which owns the stages no worker skill covers (identity research, I/O
+reconciliation, preparing the full-vs-LoRA decision for the user, training-runtime
+discovery and discipline) and delegates the rest back into this graph. One known dataset
+into one known trainer is still `train-policy`, not a campaign.
 
 When two skills fit, take the earlier stage in the graph. When none obviously fits but the
 task is clearly robot-learning, open `dockerize-repo`: classification is its first step.
