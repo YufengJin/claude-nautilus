@@ -65,6 +65,26 @@ left frozen — revisit `modules_to_save`.
 6. **Smoke on the prod path**: a single-GPU smoke skips the launcher/FSDP path entirely in
    some trainers; add a multi-GPU smoke phase before the real chain.
 
+## Resuming a LoRA run: verify the adapter by tensor, not by "resume ran"
+
+A resume can restore the step, the optimizer moments and the scheduler and still hand you a
+fresh adapter. Measured 2026-09-03, lerobot 0.4.4 with its native PEFT path: on
+`--resume=true` the policy factory rebuilt the model through `PeftModel.from_pretrained`,
+which restored the trained adapter correctly but **frozen** (`inference_mode: true`,
+trainable = 0); the trainer then saw `cfg.peft` in the saved config and called
+`wrap_with_peft` a second time, which re-ran `get_peft_model` on a model that already had an
+adapter — PEFT warned twice and re-initialised it in place. Every `lora_B` went back to norm
+0.000000, every `lora_A` was redrawn, while step, 74 optimizer tensors and
+`scheduler.last_epoch` all restored. The run continues from step N with a zero-effect adapter
+and stale Adam moments and never crashes.
+
+Before relying on any resume path for a LoRA run: load the checkpoint the way the trainer
+does, then compare a handful of `lora_A` / `lora_B` tensors against the saved
+`adapter_model.safetensors` **after** every wrapping step the trainer performs, and check
+`trainable > 0`. Fixing it means patching the trainer (guard the second wrap, load with
+`is_trainable=True`) — a semantics change that is the campaign's decision to record, not the
+probe's to make silently. Until then, size `save_freq` so a crash costs a restart, not a resume.
+
 ## Comparison hygiene
 
 A full-vs-LoRA claim needs matched data, steps, global batch, schedule shape and eval
