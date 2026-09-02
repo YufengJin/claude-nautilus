@@ -144,6 +144,36 @@ the host caps command duration, and treat "an unevaluated checkpoint is still be
 as a hard bar against ending the turn. If the host really cannot hold a command that long,
 say so and hand the user a single command that finishes the job — do not end quietly.
 
+## The hold-turn file: the wait is registered, not promised
+
+The paragraph above was the third wording of the same rule, and on 2026-09-03 a fourth
+session read it and did the same thing: 3,600 of 60,000 steps in, it put
+`until [ -d …/checkpoints/015000 ]; do sleep 30; done` in a **background** task, wrote a
+complete status report ending "next: rehearse on the 15k checkpoint, then the 50-episode
+eval", and ended the turn (`subtype: success`, 126 turns). Its lock holder — `flock … bash -c
+'docker run -d …; docker wait'` — outlived it correctly, so the training finished with nobody
+to score it. Four of four sessions, three wordings: this is not a rule prose can carry.
+
+So the plugin holds the turn mechanically, and the skill's job is to feed it:
+
+- **Register every wait.** When you start work you must see through, append one line to
+  `<cwd>/.nautilus/hold-turn`: what is awaited and the file or condition that proves it done
+  (`training rc-dp-train → ckpt/…/060000/pretrained_model exists`). The PreToolUse bash guard
+  appends a line itself whenever it sees `flock`, `docker wait`, `sbatch`, a detached
+  `docker run -d` / `compose up -d`, `nohup` or `setsid`, and for *any* command run in the
+  background.
+- **The Stop hook refuses to end the turn while the file has lines**, handing back its
+  contents and the way forward. It is bounded — after 72 blocked stops the cap lifts with a
+  warning — so a stuck session cannot loop forever, and the file's path is in every message so
+  a deliberate override is one `rm` away.
+- **Background waits are refused outright** by the bash guard (`until`, `while … sleep`,
+  `sleep N`, `docker wait`, blocking `flock`, `tail -f`, `inotifywait` with
+  `run_in_background`). Re-issue the same command in the foreground with the host's maximum
+  timeout, and again when it returns unmet.
+- **Resolve, then delete.** Remove a line when its result exists and you have acted on it;
+  delete the file only when every pair has a score or a named blocker that needs the user.
+  On a host without hooks (Codex) the file is still the record, and the rule binds as prose.
+
 ## Smoke contract
 
 Before any chain: an 8–16 step run on real data through the **same execution path** as prod

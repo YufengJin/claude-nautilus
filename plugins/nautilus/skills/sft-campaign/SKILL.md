@@ -83,11 +83,17 @@ interval shrunk so each hook fires once; watch the first few hundred steps for a
 states, so silence cannot pass for health. `references/cluster-training.md` carries
 substrate discovery, the prologue, the -9 killer, resume chains and the shared-GPU rules.
 
-**The campaign never yields during a wait.** Three sessions died the same way: they ended
-the turn "while training runs" and handed the wait to a background watcher; when it ended,
-so did they. Hold the turn with a foreground wait, re-issued when the host caps command
-duration, and end it only when a success rate exists, input only the user can give is
-missing, or the user says stop.
+**The campaign never yields during a wait — and prose alone has not held that line.**
+Four sessions, three wordings of this paragraph, ended the turn "while training runs" with a
+status report; none of them evaluated anything. So the wait is registered, not promised: the
+moment a job you must see through starts (training, a queued job, an evaluation), write one
+line to `.nautilus/hold-turn` in the working directory — what is awaited and how you will
+know it is done (the bash guard writes it too when it sees `flock`, `docker wait`, `sbatch`,
+a detached `docker run`). While that file exists the harness refuses to end the turn. Wait in
+the foreground — one blocking command with the longest timeout the host allows, re-issued
+until the condition holds; never a background task, which the guard refuses. Delete the file
+only when a success rate exists or input only the user can give is missing; that deletion is
+what ends the turn. Hosts without hooks get the same rule as prose, and it binds there too.
 
 Artifact: the training receipt — steps, first and last loss, checkpoint path, adapter keys
 counted if LoRA.
