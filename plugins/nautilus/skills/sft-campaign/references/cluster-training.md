@@ -152,8 +152,10 @@ Budget VRAM per process before starting anything: policy servers (load in bf16 e
 checkpoint is fp32 — a 3.5B fp32 16.5GB checkpoint serves in ~7.7GB), the sim's EGL context
 (~1–2GB), any trainings. A background eval that OOMs writes "failed" into its state file and
 exits looking healthy — waiting loops must match failure signatures, not just success lines,
-and state files written inside containers are root-owned (fix ownership or edit in the
-container). Stop only containers your own session created, and prefer stopping an idle
+and state files written inside containers are root-owned (fix ownership afterwards with a
+busybox chown of your own paths, or edit in the container — do **not** reach for
+`--user $(id -u)`: the interpreter itself can sit behind a root-only path, and one
+policy image here fails before the first line of Python when the host UID is forced). Stop only containers your own session created, and prefer stopping an idle
 server whose eval is already recorded over gambling on headroom. A free-VRAM guard that
 *refuses to start* below a threshold beats one that starts and OOMs into someone's run.
 
