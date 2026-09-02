@@ -188,6 +188,17 @@ by assuming `demo_0`. When a codec or decoder is in doubt (AV1 on an exotic arch
 real frames and print per-camera std and distinct-value counts — "it imported" is not
 evidence that frames decode.
 
+**Never take a generated stats file on trust.** Recompute the normalization statistics from
+the source in float64 and diff them against the writer's `stats.json` before the first
+training step. Measured 2026-09-03: lerobot 0.4.4's `RunningQuantileStats.update` squares the
+**uint8** image batch before the `/255` rescale, so the squares wrap modulo 256 and
+`mean_of_squares - mean**2` collapses to ~0 — per-channel image std came out 50–100× too small
+(`0.0018` where `0.185` is right) while every mean and every float feature matched to 1e-5.
+ACT and Diffusion Policy normalise visual features with MEAN_STD, so the backbone would have
+seen tensors in [-274, +393] instead of [-4, +4], with a clean loss curve. An image std that is
+not O(0.1–0.3) in [0, 1] units is wrong whatever produced it; a ratio that differs per channel
+is the signature of overflow, not of a scale factor. Fix the stats file, not the policy.
+
 **A pretrained config carries its own embodiment.** Print the base checkpoint's declared
 input features and diff them against the dataset's before submitting anything: one loader
 rebuilt output features from the dataset unconditionally but kept the base's
