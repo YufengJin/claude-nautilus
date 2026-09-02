@@ -161,38 +161,3 @@ rebuilt output features from the dataset unconditionally but kept the base's
 documented rename escape hatch fixed only the names. The fix was a rebased copy of the base
 config with empty input features so the loader rebuilt names, shapes and normalization
 stats from the dataset together.
-
-## Serving-side reconstruction rules (learned at eval time)
-
-**Serve the environment's action dim, not the checkpoint's.** A 7-D-action checkpoint
-against an 11-D mobile-manipulation env (arm 7 + base 3 + torso 1): the eval client
-truncates oversized chunks (`[:env_dim]`) but never pads short ones, and its
-dim-mismatch escape hatch is documented as a transport smoke, "never to produce a score".
-Pad server-side — zeros for exactly the dims the training data never moves — declaring the
-padded dim and extended layout in the contract. A wrapper class around the unmodified
-7-D policy keeps the original server file untouched.
-
-**Per-dataset norm stats need a serve-time key.** Training that selects normalization by
-data path (one stats file per suite) leaves the server with no data path at inference.
-Rebuild a key derivable from observations — exact task-language match against the training
-task table (verify no cross-suite duplicates first), or a suite hint in the reset metadata —
-and fail loudly (`INFER_FAILED`) on a miss instead of guessing.
-
-**Reuse the training transform class, don't re-write preprocessing.** Instantiate the
-training config's transform with `is_train=False` and cross-check it against whatever
-sidecar the trainer wrote (`inference_config.json`); when the sidecar is partial, the
-training config is the authority.
-
-**Orientation by three-way PNG comparison.** Decode one frame from the training dataset,
-render the same scene's raw frame, apply rot180 and vflip variants, and eyeball which one
-matches — five minutes, more reliable than code comments.
-
-**Embedding caches don't transfer across GPU architectures.** The same bf16 text encoder
-produced cos≈0.985 embeddings on a different GPU generation vs the training cluster's cache;
-the CPU path matched at cos≈0.9996. Reuse the training cache; when computing missing
-entries, validate one already-cached string first and prefer the CPU path.
-
-**Enumerate the eval episodes' language up front.** Per-episode generated instructions can
-contain strings the training set never saw (the campaign: 17 unique strings across 60
-episodes, 3 unseen). Instantiate the benchmark with the eval seeds, collect the strings,
-check cache coverage, and precompute the gaps before the eval starts.
