@@ -100,11 +100,12 @@ resume chains and their traps (the scheduler copies the submitted script; a base
 carrying a step counter makes a weight-only resume exit "complete"). `references/cluster-training.md`
 carries the probe list, the universal discipline, and the Slurm-specific shapes.
 
-**The campaign never yields during a wait.** Two real sessions died identically: they ended
-their turn "while training runs", and their background watchers died with them — no
-convergence check, no eval, no score. A queued or running job is not a stopping point. Hold
-the turn with a foreground wait loop over the scheduler and the newest log, and end it only
-when a success rate exists, input only the user can give is missing, or the user says stop.
+**The campaign never yields during a wait.** Three sessions died identically: they ended the
+turn "while training runs", handing the wait to a background watcher — and when the watcher
+ended, so did the session. No convergence check, no eval, no score. A queued or running job
+is not a stopping point. Hold the turn with a *foreground* wait loop over the scheduler and
+the newest log, and end it only when a success rate exists, input only the user can give is
+missing, or the user says stop.
 
 ## Stage 4 — serve and score
 

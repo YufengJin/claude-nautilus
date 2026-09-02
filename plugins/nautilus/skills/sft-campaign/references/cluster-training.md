@@ -126,6 +126,24 @@ with health. Parsers break when trainers switch log layouts mid-run (a rich cons
 per-embodiment metrics to print `nan` for absent embodiments — match case-sensitively so a
 lowercase `nan` metric does not trip the alarm, and alert on `loss=nan` specifically.
 
+## A background waiter is not holding the turn
+
+Measured 2026-09-02, headless run, local box. The session finished its campaign turn, put
+`until grep -q "=== end" train.log; do sleep 300; done` in the **background**, and reported
+"I will be woken when training finishes". It was — twice, one turn each, printing step=500
+and step=1000. Then the waiter ended, nothing scheduled another turn, and the process exited
+at step ~1,000 of 12,000. Three `result` events, every one `subtype: success, is_error:
+false`, no rate limit, no crash. Two hours later the checkpoint existed and no one served or
+scored it. Its sibling on the same box, waiting in the **foreground** on a blocking `flock`
+and a foreground poll loop, was still alive and still working.
+
+The distinction is not stylistic. A background wait delegates the session's liveness to a
+task that has its own lifetime; a foreground wait *is* the session's liveness. So: put the
+wait in a foreground command that returns only when the condition holds, re-issue it when
+the host caps command duration, and treat "an unevaluated checkpoint is still being produced"
+as a hard bar against ending the turn. If the host really cannot hold a command that long,
+say so and hand the user a single command that finishes the job — do not end quietly.
+
 ## Smoke contract
 
 Before any chain: an 8–16 step run on real data through the **same execution path** as prod
