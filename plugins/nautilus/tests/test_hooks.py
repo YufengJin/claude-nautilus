@@ -448,6 +448,14 @@ def test_guard_refuses_a_background_wait_and_registers_the_hold(tmp_path, comman
     assert command.split()[0] in hold.read_text()
 
 
+def test_guard_registers_a_readable_first_line_for_a_script(tmp_path):
+    script = "docker run -d --name rc-train train:local bash -lc '\n  python train.py \\\n    --steps 60000 --very-long-flag-list " + "x" * 200 + "'"
+    _bash(script, cwd=tmp_path)
+    line = (tmp_path / ".nautilus" / "hold-turn").read_text().strip()
+    assert line.startswith("awaiting: docker run -d --name rc-train")
+    assert len(line.split(" | done when:")[0]) <= len("awaiting: ") + 100
+
+
 @pytest.mark.parametrize("command", [
     "until [ -d ckpt/000060 ]; do sleep 30; done; echo done",
     "docker wait rc-dp-train",
@@ -471,10 +479,11 @@ def test_guard_registers_a_hold_for_long_work_and_lets_it_run(tmp_path, command)
     hold = tmp_path / ".nautilus" / "hold-turn"
     assert hold.is_file()
     text = hold.read_text()
-    assert text.startswith("started ") and "remove this line" in text
+    assert text.startswith("awaiting: ") and "done when:" in text
+    assert "\n" not in text.strip(), "one line per registered wait"
     # Re-running the same command must not duplicate the line.
     _bash(command, cwd=tmp_path)
-    assert hold.read_text().count("started ") == 1
+    assert hold.read_text().count("awaiting: ") == 1
 
 
 def test_guard_registers_a_hold_for_any_background_command(tmp_path):

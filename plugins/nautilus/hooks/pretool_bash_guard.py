@@ -219,17 +219,25 @@ def register_hold(cwd: str | None, command: str) -> str | None:
         # look; registering nowhere is better than registering in the wrong tree.
         return None
     path = os.path.join(cwd, HOLD_FILE)
-    line = " ".join(command.split())[:200]
+    # The first meaningful line of the command, shortened: a squashed multi-line
+    # script is unreadable, and the point of the line is that the model rewrites
+    # it as "what is awaited + how to tell it is done".
+    first = next((ln.strip() for ln in command.splitlines() if ln.strip()), command.strip())
+    if len(first) > 100:
+        first = first[:97] + "..."
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         existing = ""
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as handle:
                 existing = handle.read()
-        if line in existing:
+        if first in existing:
             return None
         with open(path, "a", encoding="utf-8") as handle:
-            handle.write(f"started {line} -- remove this line when its result exists\n")
+            handle.write(
+                f"awaiting: {first} | done when: (auto-registered by the bash guard -- "
+                "rewrite this line as what is awaited and the file or condition that proves it done)\n"
+            )
     except OSError as exc:
         return PREFIX + f"could not write {path} ({type(exc).__name__}); the turn is not held."
     return None
