@@ -225,7 +225,15 @@ alive, training at step 1,624 of 12,000, and 18.4 GB still resident. The next ag
 that "free" lock legitimately, and only its own post-acquire VRAM check stood between two
 5.8B trainings on one 32 GB card. Hold the lease in a process whose life matches the job —
 `flock … -c 'docker wait <ctr>'`, a foreground `docker run`, or a holder that polls the
-container's PID — and **re-measure free VRAM after acquiring**, always: a free lock is not
+container's PID — **detached from the tool call that starts it** (`setsid nohup … &`, its
+own process group, output to a file), because a tool call's process group is killed at the
+call's timeout and again when the session ends. Measured 2026-09-03: a `flock … bash -c
+'docker run -d …; docker wait'` holder that had outlived its session by eight minutes was
+reaped at 00:24 with training at 6,979 of 60,000 steps and 7.4 GB resident; the lock went
+free, a sibling campaign saw it and logged it, and the supervisor had to re-establish the lease
+by hand. Three lifetimes have to match the job, not two: the lock client, the workload, and the
+process the harness owns. The detached holder is then *polled* from the foreground under the
+hold-turn rule — and **re-measure free VRAM after acquiring**, always: a free lock is not
 free memory. The same failure makes any holder note stale, so verify a `<lock>.holder` record
 against `nvidia-smi --query-compute-apps` before believing its ETA.
 

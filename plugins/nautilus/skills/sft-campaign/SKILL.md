@@ -77,7 +77,8 @@ Artifact: the diff table and a validated conversion.
 ## Step 4 — train, and hold the turn
 
 Every GPU-touching stage — replay, rendering, training, eval — runs under the user's lease
-on a shared machine. Smoke on the same execution path as the real run, with every periodic
+on a shared machine, held by a process detached from the tool call (`setsid nohup flock … -c
+'docker wait <ctr>' &`) so it dies with the job, not with the call's timeout or the session. Smoke on the same execution path as the real run, with every periodic
 interval shrunk so each hook fires once; watch the first few hundred steps for a
 *decreasing* loss before walking away; monitor progress, failure signatures and terminal
 states, so silence cannot pass for health. `references/cluster-training.md` carries
