@@ -88,6 +88,8 @@ discover it**: probe for schedulers (`sbatch`/`squeue`, `kubectl`, …), read lo
 and site docs, check GPU inventory and mounts, and write down what you found as the rules
 for the rest of the campaign.
 
+A shared workstation is a substrate too: the scheduler is whatever lease its users agreed
+on, and *every* GPU-touching stage — replay and rendering, not just training — goes under it.
 The discipline that holds on every substrate: smoke on the **same execution path** as the
 real run (a 1-GPU smoke does not test the multi-GPU launcher); checkpoint interval chosen
 by recompute tolerance, not disk; exitcode -9/SIGKILL means host RAM, not CUDA (many-core

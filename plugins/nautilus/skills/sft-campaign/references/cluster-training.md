@@ -162,3 +162,40 @@ proven otherwise: prefix every container, compose project and job name with a ca
 probe the port at bind time, every time — a port documented free this morning was another
 campaign's eval lane by noon; and snapshot the benchmark repo's `git status` before and
 after each eval run so drift is caught the run it happens.
+**Every stage that touches the GPU is in scope, not just training.** Trajectory replay,
+dataset re-rendering, image-observation regeneration and eval rollouts each hold VRAM for
+tens of minutes. Two agents sharing one card learned this the expensive way: the one that
+read "GPU-heavy steps take the lock" as "training takes the lock" replayed 3,000 episodes
+unlocked, while the one that took the lock first, measured 10.9 GB free, and stood down was
+starving on VRAM the first was holding. When the user names a lease (`flock`, a queue,
+anything), route **every** GPU-touching command through it — replay and eval included — and
+record in the problems log which stages you put under it.
+
+**A lease must outlive nothing and nobody — it must live exactly as long as the work.**
+`flock <lock> -c 'docker exec <ctr> train.sh'` protects the client, not the workload: the
+exec client and the container process are two lifetimes, and when the client is reaped (the
+agent's shell call ends, the harness collects a background process) the lock releases while
+training keeps running and keeps its VRAM. Measured on one box: lock unheld, no flock process
+alive, training at step 1,624 of 12,000, and 18.4 GB still resident. The next agent acquired
+that "free" lock legitimately, and only its own post-acquire VRAM check stood between two
+5.8B trainings on one 32 GB card. Hold the lease in a process whose life matches the job —
+`flock … -c 'docker wait <ctr>'`, a foreground `docker run`, or a holder that polls the
+container's PID — and **re-measure free VRAM after acquiring**, always: a free lock is not
+free memory. The same failure makes any holder note stale, so verify a `<lock>.holder` record
+against `nvidia-smi --query-compute-apps` before believing its ETA.
+
+**A long hold has to announce itself.** A lease with no duration turns fairness into
+luck: a 3-hour convergence run and a 4-minute smoke queue on the same `flock`, and the
+waiter cannot tell "about to be free" from "not before dinner", so it either blocks a
+foreground command for hours or gives up on work it could have done. Whoever takes the lock
+for more than a few minutes writes what it is doing and when it expects to release into a
+sidecar next to the lock (`<lock>.holder`: pid, stage, started, ETA); whoever waits reads it,
+does every non-GPU stage first, and only then queues. Neither half is optional — the note is
+useless if nobody reads it, and a queue is uninformed without it.
+
+**A refusal is a wait, not an exit.** "Not enough VRAM, standing down" is half a decision:
+pair the threshold with a bounded foreground retry — re-measure on an interval, keep holding
+the turn (the no-yield rule covers this wait too), and escalate to the user with the measured
+numbers only once the bound expires. Without the retry half, the guard turns politeness into
+an indefinite stall and hands the card to whoever ignored the lease.
+
