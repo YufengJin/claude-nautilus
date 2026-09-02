@@ -1,6 +1,6 @@
 {
   "name": "nautilus",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Containerize a GPU Python robot-learning repo, package its benchmark, serve a policy over the policy_websocket protocol, and evaluate a policy against a benchmark end to end. Use when a repo must be made runnable in Docker, when a benchmark needs an evaluation entry point, when a policy must be exposed as an inference server, or when a policy has to run against a benchmark it was not trained on.",
   "author": {
     "name": "yufengjin",
