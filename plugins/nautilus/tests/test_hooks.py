@@ -633,3 +633,9 @@ def test_guard_still_sees_the_command_after_a_heredoc(tmp_path):
     command = "cat > note.md <<'EOF'\nhello\nEOF\ndocker compose -f docker/x.yaml up -d"
     out = _bash(command, cwd=tmp_path)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_guard_does_not_register_a_hold_for_a_lock_probe(tmp_path):
+    out = _bash("flock -n /tmp/gpu.lock -c true && echo FREE || echo HELD", cwd=tmp_path)
+    assert out is None
+    assert not (tmp_path / ".nautilus").exists(), "a non-blocking probe is not long work"

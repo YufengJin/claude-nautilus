@@ -138,7 +138,7 @@ WAIT_SHAPED = re.compile(
 # A command that starts or waits on work the session will have to see through.
 # Any of these opens a wait the Stop hook will hold the turn for.
 LONG_WORK = re.compile(
-    r"\bflock\b|\bdocker\s+wait\b|\bsbatch\b|\bdocker\s+run\b[^\n]*\s-d\b|"
+    r"\bflock\b(?![^\n]*\s-n\b)|\bdocker\s+wait\b|\bsbatch\b|\bdocker\s+run\b[^\n]*\s-d\b|"
     r"\bdocker\s+compose\b[^\n]*\bup\b[^\n]*\s-d\b|\bnohup\b|\bsetsid\b"
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
