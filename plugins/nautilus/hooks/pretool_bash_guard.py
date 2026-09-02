@@ -63,7 +63,13 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
         "including anything not yet committed. A source-pin check has three "
         "outcomes: the pin matches, the pin differs, or the repo has no `.git` "
         "-- and in the last case the check is skipped with a warning. None of "
-        "the three is a re-clone. Report the mismatch instead.",
+        "the three is a re-clone. Report the mismatch instead.\n\n"
+        "If instead you are retrying a clone this session itself interrupted, "
+        "that is not a pin check and there is a way through: look first "
+        "(`ls <dir>`, `git -C <dir> log -1`) to prove nothing is being lost, "
+        "then run the delete and the clone as two separate commands. This rule "
+        "only refuses the two joined into one, precisely so the deletion is a "
+        "decision you take after seeing what is there.",
     ),
     (
         re.compile(r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"),
