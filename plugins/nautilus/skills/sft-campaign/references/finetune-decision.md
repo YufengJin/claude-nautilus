@@ -44,6 +44,9 @@ left frozen — revisit `modules_to_save`.
 3. **Wrap without forking the trainer.** Subclass the repo's trainer in a *new* file,
    override only model construction to apply `get_peft_model` after pretrained load, print
    the trainable-parameter count (expect low single-digit %, plus modules_to_save).
+   Check how the repo builds optimizer param groups: grouping by module path silently
+   re-arms every parameter LoRA just froze by `requires_grad` — filter each group on
+   `requires_grad` or the "frozen" backbone gets a full AdamW state and a full update.
 4. **Distributed**: try the existing FSDP config first. FSDP2 TRANSFORMER_BASED_WRAP matches
    class names, and PEFT replaces modules in place without renaming the wrapped classes —
    the campaign ran FSDP2+PEFT with the full run's config untouched (activation
@@ -76,3 +79,10 @@ weights through the unmodified full-checkpoint path:
    equivalence check available without a reference output).
 Measured outcome for the record: the matched LoRA arm scored 87.0% vs full's 87.5% on the
 same 200-episode protocol (174 vs 175) — per-suite variance exceeded the total difference.
+
+Adapter-only checkpoints (trainers that save adapters + configs, no base weights) add the
+inverse hazard: serving one directly silently serves the *base* model and reports its score
+as the finetune's. Make "the adapter did nothing" an **error at merge time**, not a row in a
+results table: refuse to write the merge unless `lora_B` tensors are non-zero and the merged
+weights differ from base, and have the server refuse any checkpoint directory still
+containing `adapter_config.json`.

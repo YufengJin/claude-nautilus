@@ -89,9 +89,27 @@ After converting, re-open with the *consumer's* reader (the policy's embedded on
 the writer's), then compare element-wise against the source for several episodes across
 several tasks: state/action exact, language exact, video mean-abs-diff at lossy-codec level
 (~0.01 in [0,1]). Watch source demo keys that start at `demo_1` — index by numeric sort, not
-by assuming `demo_0`.
+by assuming `demo_0`. When a codec or decoder is in doubt (AV1 on an exotic arch), decode
+real frames and print per-camera std and distinct-value counts — "it imported" is not
+evidence that frames decode.
+
+**A pretrained config carries its own embodiment.** Print the base checkpoint's declared
+input features and diff them against the dataset's before submitting anything: one loader
+rebuilt output features from the dataset unconditionally but kept the base's
+`input_features` (wrong camera names *and* a 6-D state vs the dataset's 9-D), and the
+documented rename escape hatch fixed only the names. The fix was a rebased copy of the base
+config with empty input features so the loader rebuilt names, shapes and normalization
+stats from the dataset together.
 
 ## Serving-side reconstruction rules (learned at eval time)
+
+**Serve the environment's action dim, not the checkpoint's.** A 7-D-action checkpoint
+against an 11-D mobile-manipulation env (arm 7 + base 3 + torso 1): the eval client
+truncates oversized chunks (`[:env_dim]`) but never pads short ones, and its
+dim-mismatch escape hatch is documented as a transport smoke, "never to produce a score".
+Pad server-side — zeros for exactly the dims the training data never moves — declaring the
+padded dim and extended layout in the contract. A wrapper class around the unmodified
+7-D policy keeps the original server file untouched.
 
 **Per-dataset norm stats need a serve-time key.** Training that selects normalization by
 data path (one stats file per suite) leaves the server with no data path at inference.

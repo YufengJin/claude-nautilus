@@ -22,6 +22,26 @@ campaign's rules:
   downloads then happen there, and jobs need offline switches like `HF_HUB_OFFLINE=1`.)
 - Environment: module system? (`module avail`) Container runtime allowed? A different CPU
   architecture than your workstation (aarch64 clusters invalidate x86 images and wheels)?
+- Billing granularity: `scontrol show job` on the smoke, ReqTRES vs AllocTRES. One cluster
+  billed a `gres/gpu=1` request as the whole 4-GPU node (`billing=288`) — whole-node billing
+  inverts the "one GPU is cheaper" calculus: 4-GPU DDP at 3–4× throughput costs *less*.
+
+Environment-build rules that keep paying for themselves:
+
+- Prefer the env recipe a **previous completed job on the same machine** actually ran over
+  the site docs — a documented `module load` pair produced Python 3.9 with no torch at all,
+  while a sibling campaign's build script worked first try.
+- On a foreign CPU architecture, check wheel availability for *every* native dependency in
+  the requirements (`pip index versions <pkg>`) before building — video decoders (decord,
+  torchcodec) are the usual holes; a code path with a pyav backend beats patching a decoder,
+  and a dead import (grep for uses of the alias) deserves a stub, not a build.
+- A version pin is only real if installed **last** or with `--no-deps`: a later
+  `pip install opencv-python-headless` silently moved numpy past its pin and the symptom
+  surfaced in a *third* package (pyarrow's C ABI), not in either mover.
+- Checkpoints hide second downloads: the config often names a backbone repo id fetched at
+  `from_pretrained` time. Pre-fetch it on the login node, then prove the load under
+  `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` — files existing is not the same as loading
+  offline.
 
 Everything below that mentions numbers was measured on one specific cluster (Slurm, 12h
 walltime, GH200 nodes, ~300 cores, offline compute nodes) — adapt numbers, keep shapes.
@@ -116,6 +136,16 @@ steps before you walk away; calibrate the threshold per dataset — clean sim tr
 10× faster than diverse real-ish data, so "loss looks high/low" means nothing without a
 same-dataset baseline.
 
+The smoke must also **cross every periodic boundary production will meet**: a 30-step smoke
+certified a run whose `eval_interval=100` hook crashed at step 100 (the repo's eval call
+did not survive the DDP wrapper). Shrink `eval_interval`/`save_interval` in the smoke so
+every hook fires at least once. Cheap instant failures (an sbatch pre-creating the output
+dir that the trainer refuses to overwrite) are exactly what the smoke is for. Read resource
+usage as the max over the whole run — a sample taken during warm-up measures warm-up. And a
+fallback that has never been executed is not a fallback: test it or strike it from the plan.
+Read the repo's resume path as code before trusting it — "has a resume function" has meant
+"saves a state the loader never reads".
+
 ## Sharing one GPU between servers, trainings and eval sims
 
 Budget VRAM per process before starting anything: policy servers (load in bf16 even if the
@@ -124,4 +154,11 @@ checkpoint is fp32 — a 3.5B fp32 16.5GB checkpoint serves in ~7.7GB), the sim'
 exits looking healthy — waiting loops must match failure signatures, not just success lines,
 and state files written inside containers are root-owned (fix ownership or edit in the
 container). Stop only containers your own session created, and prefer stopping an idle
-server whose eval is already recorded over gambling on headroom.
+server whose eval is already recorded over gambling on headroom. A free-VRAM guard that
+*refuses to start* below a threshold beats one that starts and OOMs into someone's run.
+
+On a shared host, treat every existing name, port and checkout as someone else's until
+proven otherwise: prefix every container, compose project and job name with a campaign id;
+probe the port at bind time, every time — a port documented free this morning was another
+campaign's eval lane by noon; and snapshot the benchmark repo's `git status` before and
+after each eval run so drift is caught the run it happens.

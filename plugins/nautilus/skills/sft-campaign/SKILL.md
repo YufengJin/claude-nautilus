@@ -35,7 +35,9 @@ Hunt hidden dependencies now, not at submit time: auxiliary models the method ne
 time (alignment/distillation heads whose checkpoints are not in the repo), gated tokenizers
 (a same-base `onnx-community/` or `mlx-community/` derivative usually ships them ungated —
 only weights are truly gated), and base checkpoints that embed a `global_step` (a weight-only
-resume then exits "already trained"; strip the counter into a `_step0` copy).
+resume then exits "already trained"; strip the counter into a `_step0` copy). A policy
+shipped inside a multi-policy repo usually installs as an optional extra
+(`pip install repo[thatpolicy]`); the bare package imports and then fails deeper in.
 
 ## Stage 1 — three-way I/O reconciliation
 
@@ -94,12 +96,21 @@ resume chains and their traps (the scheduler copies the submitted script; a base
 carrying a step counter makes a weight-only resume exit "complete"). `references/cluster-training.md`
 carries the probe list, the universal discipline, and the Slurm-specific shapes.
 
+**The campaign never yields during a wait.** Two real sessions died identically: they ended
+their turn "while training runs", and their background watchers died with them — no
+convergence check, no eval, no score. A queued or running job is not a stopping point. Hold
+the turn with a foreground wait loop over the scheduler and the newest log, and end it only
+when a success rate exists, input only the user can give is missing, or the user says stop.
+
 ## Stage 4 — serve and score
 
 `serve-policy` then `cross-eval`, per pair. Feed the stage-1 table into the serve adapter:
 orientation, rotation representation, norm stats (which stats file the checkpoint expects is
 part of *its* identity — dataset-stats siblings can be byte-identical, diff before agonizing),
-execute/merge semantics. Note protocol deltas against the paper (episode counts, noise
+execute/merge semantics. Serve the *environment's* action dim: pad dims the training data
+never moves with zeros server-side — eval clients truncate oversized chunks but never pad
+short ones, and a client's dim-mismatch escape hatch smoke-tests transport, not a score.
+Note protocol deltas against the paper (episode counts, noise
 seeding) next to the number. Never adjust anything toward the published figure.
 
 ## Verification
