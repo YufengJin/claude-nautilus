@@ -147,8 +147,11 @@ HOLD_FILE = os.path.join(".nautilus", "hold-turn")
 # copy finds the *other* checkout's containers (same project + service labels) and recreates
 # or removes them -- measured: a campaign's `compose up` from its own LIBERO copy replaced
 # the user's `libero-headless`. A lifecycle verb without an explicit project name is refused.
+# Anchored at a command position (start of text or after a separator, optionally behind
+# VAR=value assignments): prose that mentions the command is not the command.
 COMPOSE_LIFECYCLE = re.compile(
-    r"\bdocker(?:\s+compose|-compose)\b(?P<opts>[^\n]*?)\s(?:up|run|start|create|restart|down|rm|stop|kill)\b"
+    r"(?:^|[;&|(]\s*|\n\s*)(?:[A-Z_]+=\S+\s+)*docker(?:\s+compose|-compose)\b[^\n;&|]*?"
+    r"\s(?:up|run|start|create|restart|down|rm|stop|kill)\b"
 )
 COMPOSE_PROJECT_GIVEN = re.compile(
     r"(?:^|\s)(?:-p|--project-name)(?:\s|=)\S|\bCOMPOSE_PROJECT_NAME=\S"
@@ -183,6 +186,19 @@ BACKGROUND_WAIT_ADVICE = (
     "`.nautilus/hold-turn` in the working directory; the turn does not end while that "
     "file has lines, and deleting it when the result exists is what ends the turn."
 )
+
+
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(?:.*?\n)*?\s*\2\s*(?=\n|$)", re.DOTALL)
+
+
+def executable_text(command: str) -> str:
+    """The command with heredoc bodies removed.
+
+    A `cat > problems.md <<'EOF' ... EOF` that *describes* a compose command or a
+    `flock` is documentation, not an action; matching it refused the write-up of the very
+    incident the rule exists for, and registered holds for scripts being written to disk.
+    """
+    return HEREDOC.sub("<<HEREDOC", command)
 
 
 def emit(obj: dict) -> None:
@@ -283,6 +299,8 @@ def main() -> int:
             emit({"systemMessage": warning})
         return 0
 
+    exe = executable_text(command)
+
     for pattern, label, advice in RULES:
         if pattern.search(command):
             deny(
@@ -292,20 +310,20 @@ def main() -> int:
             )
             return 0
 
-    if COMPOSE_LIFECYCLE.search(command) and not COMPOSE_PROJECT_GIVEN.search(command):
+    if COMPOSE_LIFECYCLE.search(exe) and not COMPOSE_PROJECT_GIVEN.search(exe):
         deny(f"{PREFIX}refused a `docker compose` lifecycle command with no project name.\n\n{COMPOSE_ADVICE}")
         return 0
 
     background = bool(tool_input.get("run_in_background"))
-    if background and WAIT_SHAPED.search(command):
+    if background and WAIT_SHAPED.search(exe):
         register_hold(cwd, command)
         deny(f"{PREFIX}refused to run a wait in the background.\n\n{BACKGROUND_WAIT_ADVICE}")
         return 0
 
     messages = []
-    if BLOCKING_FLOCK.search(command) and not DETACHED.search(command):
+    if BLOCKING_FLOCK.search(exe) and not DETACHED.search(exe):
         messages.append(PREFIX + UNDETACHED_LEASE_ADVICE)
-    if background or LONG_WORK.search(command):
+    if background or LONG_WORK.search(exe):
         hold_warning = register_hold(cwd, command)
         if hold_warning:
             messages.append(hold_warning)

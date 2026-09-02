@@ -614,3 +614,22 @@ def test_guard_refuses_compose_lifecycle_without_a_project_name(tmp_path, comman
 def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(tmp_path, command):
     out = _bash(command, cwd=tmp_path)
     assert out is None or "permissionDecision" not in json.dumps(out)
+
+
+# ------------------------------------------- bash guard: prose is not a command
+
+@pytest.mark.parametrize("command", [
+    "cat >> docs/problems.md <<'EOF'\n## P8 -- `docker compose up` in my copy deleted a container\nEvidence: docker compose -f docker/x.yaml up -d\nEOF",
+    "python3 - <<'PY'\ns = open('m.md').read() + 'never bare `docker compose up`; use flock and docker wait'\nopen('m.md','w').write(s)\nPY",
+    "cat > scripts/lease.sh <<'SH'\nflock /tmp/gpu.lock -c 'docker wait rc-train'\nuntil [ -f DONE ]; do sleep 5; done\nSH\nchmod +x scripts/lease.sh",
+])
+def test_guard_ignores_commands_quoted_inside_heredocs(tmp_path, command):
+    out = _bash(command, cwd=tmp_path)
+    assert out is None, out
+    assert not (tmp_path / ".nautilus").exists(), "a script being written is not a wait being started"
+
+
+def test_guard_still_sees_the_command_after_a_heredoc(tmp_path):
+    command = "cat > note.md <<'EOF'\nhello\nEOF\ndocker compose -f docker/x.yaml up -d"
+    out = _bash(command, cwd=tmp_path)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
