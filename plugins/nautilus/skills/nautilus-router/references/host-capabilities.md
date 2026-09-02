@@ -10,10 +10,32 @@ from a missing capability.
 |---|---|---|---|---|
 | Reads `SKILL.md` | yes | yes | yes | yes |
 | Subagents | yes | yes, opt-in | yes | yes |
-| MCP client | yes | yes | yes | yes, per-skill |
+| MCP client | yes | yes, but not for a plugin-shipped stdio server | yes | yes, per-skill |
 | Hooks | yes | no | yes | no |
 | Slash commands | yes | converted to skills | yes | via `inputs:` |
 | Per-tool allowlist honoured | yes | via config | no | no |
+
+## The registry MCP server, and why Codex does not get it
+
+Measured on Codex CLI 0.152.0, 2026-09-02. Codex reads the plugin's `.mcp.json` and registers
+the server (`codex mcp get nautilus` shows it), and it does launch the process on first use.
+What it does not do is tell that process where the plugin lives: `${CLAUDE_PLUGIN_ROOT}` and
+`${PLUGIN_ROOT}` are both passed through **unexpanded**, a `./`-relative command resolves
+against the *session* directory, and a wrapper launched by Codex reports
+`PLUGIN_ROOT=unset CLAUDE_PLUGIN_ROOT=unset PLUGIN_DATA=unset` with `pwd` equal to the
+session cwd. Every path form therefore misses, and the failure surfaces as
+`MCP startup failed: handshaking with MCP server failed: connection closed`. The server is
+fine — launched by absolute path it completes the handshake and answers.
+
+So on Codex there is no registry. Say it once, in the problems log, and carry on: nothing in
+nautilus needs the registry to reach an outcome. What you lose is the pinned image, commit
+and spec you would otherwise have read off an entry — recover them from the repo you are
+handed (its `.nautilus/`, its `history.md`) and record where you got them.
+
+The durable fix is not another placeholder: it is to make the server reachable **by name**
+rather than by path, i.e. ship it as a console script the host can run from `PATH`
+(`uvx nautilus-registry`), which needs no plugin-root at all and works identically on every
+host. Until that exists, Codex runs registry-less by design.
 
 ## Delegation
 

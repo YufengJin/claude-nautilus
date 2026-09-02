@@ -99,7 +99,10 @@ permitted.
 
 The registry of verified benchmark images is an MCP server named `nautilus`, not a file. Call
 `list_benchmarks`, `lookup_benchmark` and `get_benchmark_spec`, matching the trailing name
-because hosts prefix differently. It indexes benchmarks only; there is no policy registry.
+because hosts prefix differently. **Not every host exposes it** — on Codex the plugin's
+server cannot locate itself and never starts, so the tools are simply absent. That is a
+missing convenience, not a missing capability: note it once and carry on reading the pinned
+repo directly. Never let an absent registry become "unsupported". It indexes benchmarks only; there is no policy registry.
 Never read `mcp/nautilus/data/*.yaml` instead. A miss means unregistered, not unsupported:
 every negative carries a `reason` — read it, then carry on.
 
