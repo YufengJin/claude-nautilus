@@ -177,11 +177,6 @@ policy image here fails before the first line of Python when the host UID is for
 server whose eval is already recorded over gambling on headroom. A free-VRAM guard that
 *refuses to start* below a threshold beats one that starts and OOMs into someone's run.
 
-On a shared host, treat every existing name, port and checkout as someone else's until
-proven otherwise: prefix every container, compose project and job name with a campaign id;
-probe the port at bind time, every time — a port documented free this morning was another
-campaign's eval lane by noon; and snapshot the benchmark repo's `git status` before and
-after each eval run so drift is caught the run it happens.
 **Every stage that touches the GPU is in scope, not just training.** Trajectory replay,
 dataset re-rendering, image-observation regeneration and eval rollouts each hold VRAM for
 tens of minutes. Two agents sharing one card learned this the expensive way: the one that
@@ -219,3 +214,8 @@ the turn (the no-yield rule covers this wait too), and escalate to the user with
 numbers only once the bound expires. Without the retry half, the guard turns politeness into
 an indefinite stall and hands the card to whoever ignored the lease.
 
+On a shared host, treat every existing name, port and checkout as someone else's until
+proven otherwise: prefix every container, compose project and job name with a campaign id;
+probe the port at bind time, every time — a port documented free this morning was another
+campaign's eval lane by noon; and snapshot the benchmark repo's `git status` before and
+after each eval run so drift is caught the run it happens.
