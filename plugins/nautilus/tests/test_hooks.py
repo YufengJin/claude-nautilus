@@ -567,3 +567,19 @@ def test_stop_releases_once_the_file_is_deleted(tmp_path):
 def test_stop_warns_rather_than_failing_on_a_bad_payload():
     out = run("stop_hold_turn.py", None, raw="not json")
     assert "systemMessage" in out and "not checked" in out["systemMessage"]
+
+
+def test_guard_warns_on_an_undetached_blocking_flock(tmp_path):
+    out = _bash("flock /tmp/gpu.lock -c 'docker wait rc-train'", cwd=tmp_path)
+    assert "permissionDecision" not in json.dumps(out), "a warning, never a refusal"
+    assert "setsid nohup" in out["systemMessage"] and "timeout" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("command", [
+    "setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' > holder.log 2>&1 &",
+    "flock -n /tmp/gpu.lock -c true && echo free",
+    "flock -w 60 /tmp/gpu.lock -c 'nvidia-smi'",
+])
+def test_guard_does_not_warn_on_detached_or_nonblocking_flock(tmp_path, command):
+    out = _bash(command, cwd=tmp_path)
+    assert out is None or "blocking `flock`" not in json.dumps(out)

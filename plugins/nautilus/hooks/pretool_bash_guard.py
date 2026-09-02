@@ -142,6 +142,18 @@ LONG_WORK = re.compile(
     r"\bdocker\s+compose\b[^\n]*\bup\b[^\n]*\s-d\b|\bnohup\b|\bsetsid\b"
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
+# A blocking lease taken inside a tool call dies with the call's timeout and with the
+# session, while the job it guards keeps running. Only warn: the command may be short.
+BLOCKING_FLOCK = re.compile(r"\bflock\b(?![^\n]*\s-[nw]\b)")
+DETACHED = re.compile(r"\bsetsid\b|\bnohup\b|\bdisown\b|\bsystemd-run\b|\btmux\b|\bscreen\b")
+UNDETACHED_LEASE_ADVICE = (
+    "this command takes a blocking `flock` inside the tool call. A tool call's process group "
+    "is killed at the call's timeout and when the session ends, so the lease dies while the "
+    "job it guards keeps running (measured: lock free, training at 6,979/60,000 steps, 7.4 GB "
+    "still resident). For a lease that must outlast this call, start the holder detached "
+    "(`setsid nohup flock <lock> -c 'docker wait <ctr>' > holder.log 2>&1 &`) and poll it "
+    "in the foreground."
+)
 BACKGROUND_WAIT_ADVICE = (
     "A wait runs in the FOREGROUND (sft-campaign skill, step 4): a background task is "
     "reaped with the turn, and every campaign that waited that way ended before its "
@@ -267,6 +279,8 @@ def main() -> int:
         return 0
 
     messages = []
+    if BLOCKING_FLOCK.search(command) and not DETACHED.search(command):
+        messages.append(PREFIX + UNDETACHED_LEASE_ADVICE)
     if background or LONG_WORK.search(command):
         hold_warning = register_hold(cwd, command)
         if hold_warning:
