@@ -1,8 +1,42 @@
-# Three-way I/O reconciliation — checklist and worked evidence
+# Steps 2 and 3 — measure the dataset, then diff it against the model's batch
 
 Read this before writing any dataset converter or policy data config. Every rule below broke
-a real run first; the evidence lines name the 2026-08/09 campaign that produced them
-(4D-WAM + GigaBrain-0.7 onto LIBERO / RoboCasa / RoboTwin).
+a real run first; the evidence lines name the campaign that produced them.
+
+## Step 2 — six measurements and one question, per task
+
+Write a script, not a note. It walks every episode of the candidate subset and prints, per
+task, numbers with the file they came from:
+
+1. **Episodes and subset.** Count per file; list every subset the download ships
+   (`motionplanning/`, `rl/`, `teleop/` on ManiSkill; clean vs randomized on RoboTwin).
+2. **Episode lengths** — min / median / p95 / max — next to the benchmark's registered
+   step cap (`max_episode_steps` in the spec's task inventory).
+3. **Step to first success**: replay or read the per-step success flag and record the first
+   index where the predicate holds; a demo can idle after success, so length is not it.
+   Report the share of episodes whose first success is at or under the cap.
+4. **Action range per dimension** — min / max and the share of |a| beyond the spec bounds.
+5. **Images**: keys, shape, dtype, count; decode one frame from the *dataset* to PNG and put
+   it beside a raw render from the live env, with rot180 and vflip variants.
+6. **Observation keys present**, against the spec's `dropped_keys` and `hidden` objects.
+
+Then the question the numbers answer: can a policy that sees only these observations, at
+this pace, satisfy the success predicate inside the cap? Read the predicate in the
+benchmark's source (`evaluate()`, `_check_success()`) and check that every quantity it
+tests is either observable in a kept key or fixed across resets. A goal randomized per reset
+and reachable only through a dropped key is "unscoreable through this interface"; a demo set
+whose first-success step exceeds the cap is "cannot be imitated into the graded window".
+Both are findings; neither is a reason to convert and train anyway.
+
+## Step 3 — diff two real samples, then change only what the diff names
+
+Take one real batch from the policy's **own** training loader — `train-policy`'s
+`write_training_block.py` probes it in the container and writes the schema into the policy
+spec — and one sample of your converted dataset read back through the same reader. Print
+them side by side: key, shape, dtype, min / max, and for images the orientation PNG from
+step 2. Every mismatch becomes a row of the table below, and the fix is whatever that row
+names: a converter, a data config, an adapter. A row you can fill only from memory or
+convention is a blank row.
 
 ## The table to write, per (policy, benchmark) pair
 
