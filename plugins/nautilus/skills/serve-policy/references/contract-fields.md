@@ -106,6 +106,17 @@ the client declared `language: false`, the handshake then fails, which is the
 correct outcome: a language-conditioned policy fed an empty instruction produces
 plausible motion and a bad score.
 
+That failure is a question, not a dead end, and it has exactly one honest answer
+when the benchmark genuinely has no instruction field (ManiSkill's spec carries
+`language.required=false`, `source=<NONE>`, and its envs expose no task string):
+the **client** supplies one, derived from the task identity it already has — the
+registered task id, or a fixed phrase per id — declares `language: true`, and
+**writes the exact strings it sent next to the score**. They are part of the
+protocol, not a detail: rephrasing them is a different experiment, and a reader
+comparing your number to a published one needs to see them. What is never
+acceptable is relaxing the server's `required=True` to make the handshake pass,
+or sending `""` — both trade a failed handshake for a quietly meaningless score.
+
 ## `ActionSpec`
 
 | Field | Required | Notes |
