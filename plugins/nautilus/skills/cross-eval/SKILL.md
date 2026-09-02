@@ -141,6 +141,12 @@ Three failures give no signal you would recognise later:
 - **`success_rate: 0.0` with every episode completing is a wiring failure, not a weak
   policy.** Diagnose it; never report it as a score.
 
+A low rate has two unrelated causes and one probe separates them: ask the *served*
+checkpoint for actions on frames it was **trained on** and compare against the recorded
+actions. Reproduced → serving is faithful and the cause is upstream (the data, the horizon,
+the training itself); not reproduced → the adapter is wrong and no score from it means
+anything. Run that before reporting any surprisingly low number.
+
 ## Before calling it done
 
 - [ ] Both side skills ran, or the fast path was satisfied by files checked this session
