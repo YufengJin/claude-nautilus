@@ -1,12 +1,19 @@
-# Full-parameter vs LoRA — decision inputs, injection recipe, evidence
+# Full-parameter vs LoRA — ask first; inputs and recipe for when they are needed
 
-Read this at stage 2, once the coverage matrix and I/O tables exist. **The choice belongs
-to the user.** This file exists so you can put a well-formed question in front of them:
-fill the table's rows with the pair's actual facts, attach a recommendation, and ask —
-once, covering every pair. Proceed unasked only on a preference the user already stated,
-and record whose decision it was.
+Read this at step 1. **The choice belongs to the user, and it is cheap to ask**: one message,
+every pair, together with the compute rules. Do not gather inputs before asking — a user who
+knows their card and their budget answers in a line, and the table below exists for the user
+who says "you tell me". Proceed unasked only on a preference the user already stated, in
+the request or as a standing rule, and record whose decision it was either way.
 
-## Decision inputs (present these, with a recommendation)
+**Once a mode is chosen, check what the repo ships before injecting anything.** Grep the
+training config and model builder for `use_lora`, `lora_rank`, `peft`, `freeze`,
+`trainable_modules`. Evidence, 2026-09-02: OpenDM's `dm05_exp.py` builds the model with
+`build_model(use_lora=...)`; two agents finetuning DM-0.5 both used that path, and the
+injection recipe below went unread. The recipe applies only when the repo has no such path —
+an injection you own must earn its place against the repo's own machinery.
+
+## Decision inputs (only when the user asks for a recommendation)
 
 Start from what the repo ships: academic VLA repos overwhelmingly ship **full-param only**
 (both campaign policies did; neither had a LoRA flag). Using the repo's own recipe keeps its
