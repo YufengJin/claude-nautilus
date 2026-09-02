@@ -10,121 +10,111 @@ description: >-
 
 # SFT any policy on any benchmark
 
-A campaign, not a single wiring job. This skill owns the stages no other skill covers —
-establishing what the policy *is*, reconciling three I/O contracts, choosing full vs LoRA,
-and keeping cluster training alive — and delegates the rest: containers to `dockerize-repo`,
-dataloader wiring to `train-policy`, serving to `serve-policy`, scoring to `cross-eval`.
-Keep a problems log from the first command; every failure becomes a rule with its evidence.
+Five steps, each ending in something you can show: a recorded decision, a table of measured
+numbers, a diff of two real samples, a training receipt, a match check against the live
+benchmark — then a score. The campaign owns those and delegates the rest: containers to
+`dockerize-repo`, dataloader wiring to `train-policy`, serving to `serve-policy`, scoring to
+`cross-eval`. Keep a problems log from the first command; every failure becomes a rule with
+its evidence. When a rule here and a measurement disagree, the measurement wins.
 
-## Stage 0 — identity and coverage, before any clone
+## Step 1 — the user's decisions, first, once
 
-**The name is not the repo.** A "policy" may be a post-training method over someone else's
-backbone (two sub-repos with mutually incompatible CUDA pins in one paper repo), and papers
-share names across fields. Research first: paper, official repo, license, framework, and the
-released-checkpoint inventory. Then write the coverage matrix — for each (policy, benchmark):
+Two decisions belong to the user and cost nothing to ask: **full-parameter or LoRA**, and
+**where training runs** — machine, scheduler, quota, lease, storage, what not to touch. Ask
+both in one message covering every (policy, benchmark) pair. If the request or a standing
+rule already says, do not ask: record the choice and whose it was. Prepare the decision
+inputs in `references/finetune-decision.md` only when the user asks for a recommendation.
+Then check whether the repo ships the chosen mode natively (a `use_lora` flag, a freeze
+list) before opening the injection recipe — an injection you own is a last resort.
 
-| tier | meaning | work |
-|---|---|---|
-| released checkpoint | official weights for this benchmark | serve + eval only; never retrain |
-| recipe, no weights | configs exist, checkpoint doesn't | finetune from their base |
-| no support | benchmark absent from the repo | author data config + conversion yourself |
+**The name is not the repo.** Establish what the policy is — paper, official repo, license,
+framework, released checkpoints — and write one line per pair naming its coverage tier:
+*released checkpoint* (serve and eval, never retrain), *recipe without weights* (finetune
+from their base), *no support* (you author the data config). The tiers differ by an order
+of magnitude of work. `references/identity-and-coverage.md` has the tier table and the
+hidden dependencies to hunt now rather than at submit time.
 
-The tiers differ by an order of magnitude of work; scope the campaign off this table.
+Artifact: `campaign.md` — decisions with their owner, compute rules, a tier per pair.
 
-Hunt hidden dependencies now, not at submit time: auxiliary models the method needs at train
-time (alignment/distillation heads whose checkpoints are not in the repo), gated tokenizers
-(a same-base `onnx-community/` or `mlx-community/` derivative usually ships them ungated —
-only weights are truly gated), and base checkpoints that embed a `global_step` (a weight-only
-resume then exits "already trained"; strip the counter into a `_step0` copy). A policy
-shipped inside a multi-policy repo usually installs as an optional extra
-(`pip install repo[thatpolicy]`); the bare package imports and then fails deeper in.
+## Step 2 — look at the dataset: six numbers and one question
 
-## Stage 1 — three-way I/O reconciliation
+Measure, per task, before converting anything:
 
-The core artifact: one table per (benchmark spec ↔ training dataset ↔ policy input) triple,
-written before any conversion or config. Columns that have each broken a real run:
+1. episodes, and which subset — a download often ships several (motion-planning, RL, teleop);
+2. episode-length distribution against the benchmark's registered step cap;
+3. the step at which each demo first satisfies the success predicate, not its length;
+4. per-dimension action min/max against the spec's bounds — a file named for a control mode
+   is not thereby in that mode's units;
+5. image keys, resolution, count and orientation — decode one frame to PNG and look;
+6. the observation keys present, against the spec's `dropped_keys`.
 
-- **Action**: dim, effective dims (dataset 12-D / env 11-D / 7 with signal happens), space
-  (EEF delta vs absolute joint — a "ready-made" LeRobot conversion of the same benchmark can
-  be in the *wrong space* for the eval contract; the `eef`/`joint` in its name is the first
-  clue), normalization (min/max vs z-score *per dataset within one repo*), gripper sign and
-  metric range.
-- **Rotation**: axis-angle vs euler vs quat vs 6D — read it off the checkpoint's own eval
-  code, not off conventions. Store several state variants at conversion time (quat + axis-
-  angle + joints); scalars are free next to video, and different policies want different ones.
-- **Images**: keys, resolution, camera count, and orientation. The benchmark spec's `origin`
-  describes the live env; the *dataset* may already be flipped or 180°-rotated. The only
-  authority for what the checkpoint expects is its own eval preprocessing.
-- **Format**: LeRobot v2.1 and v3.0 are mutually unreadable, and one author's datasets can
-  mix both. Check the policy's *embedded* reader version before choosing conversion tooling.
-- **Rate & chunk**: dataset `fps` fields lie; derive control rate from the benchmark contract.
-- **Horizon**: step cap vs the demos' step-to-first-success — 78-step demos cannot be
-  imitated into a 50-step window, whatever the loss says. Measure before converting.
+Then ask one question of the numbers: **can a policy that sees only these observations, at
+this pace, satisfy this benchmark's success predicate inside its step cap?** A goal that
+lives in a dropped key or a hidden object makes the task unscoreable through this interface;
+demos that first succeed past the cap cannot be imitated into the graded window, whatever
+the loss says (measured: 72% → 4% from the cap alone). Either answer is a finding to
+report, not a reason to train anyway.
 
-Read `references/io-reconciliation.md` before writing any converter — it carries the worked
-examples and the full column checklist.
+Artifact: the measurement table — numbers and file paths, per task.
 
-## Stage 2 — full-param vs LoRA: prepare the inputs, the user decides
+## Step 3 — diff the dataset against the model's own training batch
 
-Which finetuning mode to use is the user's call, not the skill's. Your job is to make that
-call cheap and informed: fill in, per pair, what the repo ships (most academic repos are
-full-param only; LoRA is an injection you would own), the data scale, the compute the user
-actually has (stage 3 establishes it), the VRAM/storage cost of each mode, and the measured
-evidence in `references/finetune-decision.md`. Then put the choice to the user with a
-recommendation — one question covering all pairs at once, not one per pair. Proceed without
-asking only when the user has already stated a preference (in this request or as a standing
-rule); record whose decision it was either way. The reference also carries the injection
-recipe and the checks (adapter keys in every checkpoint, EMA merge before serving) that
-apply once LoRA is chosen.
+Pull one real batch from the policy's *own* training loader (train-policy's probe does this
+in the container) and one sample of your converted data, and diff them: keys, shapes,
+dtypes, value ranges, orientation, rotation representation, normalization and its stats
+file, gripper sign, language, control rate and chunk, dataset format version. The
+three-way table in `references/io-reconciliation.md` records that diff — one row per
+contract, spec vs dataset vs policy — and a cell filled from memory is a blank cell.
 
-## Stage 3 — establish the training runtime, then hold the discipline
+The targeted change is whatever the diff says: a converter, a data config, an adapter. Two
+conversions are legitimate — replay through the target controller, or clip exactly as the
+controller clips — and hand-rescaling to the bounds is not. Store several state variants at
+conversion time; scalars are free next to video. Validate by re-reading the converted data
+with the *consumer's* reader and comparing element-wise against the source.
 
-Where training runs is not the skill's assumption to make. Some users train on the local
-GPU box, some on a cluster; the cluster may be Slurm, Kubernetes, or something bespoke.
-**First ask the user for their compute rules** — which machine(s), scheduler and partition,
-walltime and quota limits, storage layout (what is fast, what is shared, what is quotaed),
-whether compute nodes have internet, submission etiquette. **If they have none to give,
-discover it**: probe for schedulers (`sbatch`/`squeue`, `kubectl`, …), read login banners
-and site docs, check GPU inventory and mounts, and write down what you found as the rules
-for the rest of the campaign.
+Artifact: the diff table and a validated conversion.
 
-A shared workstation is a substrate too: the scheduler is whatever lease its users agreed
-on, and *every* GPU-touching stage — replay and rendering, not just training — goes under it.
-The discipline that holds on every substrate: smoke on the **same execution path** as the
-real run (a 1-GPU smoke does not test the multi-GPU launcher); checkpoint interval chosen
-by recompute tolerance, not disk; exitcode -9/SIGKILL means host RAM, not CUDA (many-core
-boxes want `MALLOC_ARENA_MAX=2` from day one); count unique keys × item size before
-precomputing any embedding cache; monitor progress *and* failure signatures *and*
-terminal states — silence must not look like health. Walltime-limited schedulers add
-resume chains and their traps (the scheduler copies the submitted script; a base checkpoint
-carrying a step counter makes a weight-only resume exit "complete"). `references/cluster-training.md`
-carries the probe list, the universal discipline, and the Slurm-specific shapes.
+## Step 4 — train, and hold the turn
 
-**The campaign never yields during a wait.** Three sessions died identically: they ended the
-turn "while training runs", handing the wait to a background watcher — and when the watcher
-ended, so did the session. No convergence check, no eval, no score. A queued or running job
-is not a stopping point. Hold the turn with a *foreground* wait loop over the scheduler and
-the newest log, and end it only when a success rate exists, input only the user can give is
+Every GPU-touching stage — replay, rendering, training, eval — runs under the user's lease
+on a shared machine. Smoke on the same execution path as the real run, with every periodic
+interval shrunk so each hook fires once; watch the first few hundred steps for a
+*decreasing* loss before walking away; monitor progress, failure signatures and terminal
+states, so silence cannot pass for health. `references/cluster-training.md` carries
+substrate discovery, the prologue, the -9 killer, resume chains and the shared-GPU rules.
+
+**The campaign never yields during a wait.** Three sessions died the same way: they ended
+the turn "while training runs" and handed the wait to a background watcher; when it ended,
+so did they. Hold the turn with a foreground wait, re-issued when the host caps command
+duration, and end it only when a success rate exists, input only the user can give is
 missing, or the user says stop.
 
-## Stage 4 — serve and score
+Artifact: the training receipt — steps, first and last loss, checkpoint path, adapter keys
+counted if LoRA.
 
-`serve-policy` then `cross-eval`, per pair. Feed the stage-1 table into the serve adapter:
-orientation, rotation representation, norm stats (which stats file the checkpoint expects is
-part of *its* identity — dataset-stats siblings can be byte-identical, diff before agonizing),
-execute/merge semantics. Serve the *environment's* action dim: pad dims the training data
-never moves with zeros server-side — eval clients truncate oversized chunks but never pad
-short ones, and a client's dim-mismatch escape hatch smoke-tests transport, not a score.
-Note protocol deltas against the paper (episode counts, noise
-seeding) next to the number. Never adjust anything toward the published figure.
+## Step 5 — prove eval matches training, then score
+
+Before any episode is counted, three checks against the *served* checkpoint
+(`references/eval-match.md`): one live observation from the benchmark through the serving
+preprocessor beside one training sample — shape, dtype, range, orientation, keys, the exact
+language string; one served action against the environment's dim and bounds, padding
+server-side the dims the data never moves; and an open-loop probe — training frames in,
+recorded actions compared, MAE against a zero predictor. A transposed image, an inverted
+gripper or the wrong stats cannot pass all three. Then `serve-policy` and `cross-eval` per
+pair. Scores come only from the eval client's results file, protocol deltas noted beside
+them; never adjust anything toward a number.
+
+## Delegation
+
+Step 1 and the question in step 2 need the user. Everything after a recorded decision runs
+in its own context as the `nautilus-sft-campaign` subagent: it reads `campaign.md`, stops
+and names any decision it finds missing, and returns scores with their receipts.
 
 ## Verification
 
-- [ ] Coverage matrix written before cloning; tier stated per pair.
-- [ ] I/O reconciliation table exists per pair; conversion validated by re-reading a sample
-      and comparing element-wise against the source.
-- [ ] Full/LoRA choice recorded with its reason; LoRA checkpoints show adapter keys.
-- [ ] Every training chain smoked on the prod path; monitor covers failure and completion.
-- [ ] Scores come from the eval client's results file, with protocol deltas noted.
-- [ ] The problems log has an entry — problem, root cause, fix, generalized rule — for every
-      failure hit; nothing was fixed silently.
+- [ ] `campaign.md` records mode and compute rules with their owner, and a tier per pair.
+- [ ] Six measurements and the predicate question answered per task, with numbers.
+- [ ] Diff table per pair; conversion re-read with the consumer's reader, element-wise.
+- [ ] Smoke on the prod path; monitor covers failure and completion; the turn was held.
+- [ ] All three eval-match checks recorded before the first scored episode.
+- [ ] Scores from the client's results file; every failure in the problems log with its rule.
