@@ -77,6 +77,18 @@ Task-specific keys — per-object poses, aggregated `object-state`, anything who
 with the scene — belong in `dropped_keys`, not in `state`. They are not part of the robot
 interface and a policy that binds to them cannot transfer to another task.
 
+**Then check what dropping them costs, task by task.** Read each task's success predicate and
+ask whether a policy holding only what you declared could ever satisfy it. A task whose goal
+lives in a key you dropped — or in an object the renderer hides — is **unscoreable through
+this interface**, and the spec has to say so, by name, next to the task list. Measured case:
+ManiSkill's `PickCube-v1` succeeds when the cube sits within 2.5 cm of `goal_site` and the
+arm is static. `goal_site` is registered in `_hidden_objects`, so it is never drawn in any
+camera frame, its pose is re-randomised in three axes every reset, and `extra.goal_pos` sits
+in `dropped_keys`. A camera+proprioception policy therefore cannot know where to put the
+cube; it scored 6% while `PushCube-v1` (visible target marker) scored 72% and `StackCube-v1`
+(target is the other cube) 60% — same checkpoint, same server, same contract, one run apart.
+Without that note the 6% reads as a weak policy instead of an unanswerable question.
+
 ## Action fields
 
 | Field | How to answer it |
