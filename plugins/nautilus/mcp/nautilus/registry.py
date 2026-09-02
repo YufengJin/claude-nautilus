@@ -52,11 +52,18 @@ REQUIRED_FIELDS = (
 #: Fields an entry must carry once it claims `status: verified`. An unverified
 #: entry has no image yet, which is the whole meaning of the word.
 VERIFIED_FIELDS = ("image", "image_id", "image_digest", "size", "verified_at")
+#: Optional, but the difference between a usable entry and a dead end on a fresh
+#: host: `image_pullable` (anonymous `docker manifest inspect` succeeds),
+#: `pullability_checked_at`, and for an unpullable image a `build` block
+#: {context, dockerfile, command, verified_at, notes} recording how it was
+#: rebuilt from this entry's own branch/commit pin.
+OPTIONAL_DISTRIBUTION_FIELDS = ("image_pullable", "pullability_checked_at", "build")
 
 TABLE_HEADERS = (
     "name",
     "user_id",
     "image",
+    "image_pullable",
     "category",
     "status",
     "spec",
@@ -208,11 +215,44 @@ def list_benchmarks(status: str | None = "verified", category: str | None = None
     return {"count": len(keep), "benchmarks": keep, "formatted_table": format_table(headers, rows)}
 
 
+def _pullability_hint(entry: dict) -> str | None:
+    """What to do when this entry's image cannot be pulled.
+
+    `image_pullable: false` means the published image sits in a private
+    namespace: a host without credentials for it gets `denied: requested access
+    to the resource is denied`, which reads like the benchmark is unsupported
+    when in fact only the *distribution* is. The entry still pins a branch and a
+    commit, and that pin is the answer -- rebuilding from it keeps the packaged
+    contract (eval entry point, spec, wire-protocol wheel), whereas going back to
+    the upstream project re-packages a different tree.
+    """
+    if entry.get("image_pullable") is not False:
+        return None
+    build = entry.get("build") or {}
+    cmd = build.get("command")
+    where = f"{entry.get('github')} @ {entry.get('branch')} ({entry.get('commit')})"
+    tail = (
+        f" Verified build: clone {where}, then `{cmd}`."
+        if cmd
+        else f" No build recipe recorded yet: clone {where} and look for its own Dockerfile."
+    )
+    return (
+        f"{entry['image']} is not anonymously pullable"
+        f" (checked {entry.get('pullability_checked_at', 'undated')})."
+        " Rebuild from this entry's pin rather than re-packaging upstream; the rebuild"
+        " has its own digest, so image_digest above no longer describes it." + tail
+    )
+
+
 def lookup_benchmark(name_or_url: str) -> dict:
     for entry in load_benchmarks():
         mt = match_entry(entry, name_or_url)
         if mt:
-            return {"found": True, "benchmark": entry, "match_type": mt}
+            result = {"found": True, "benchmark": entry, "match_type": mt}
+            hint = _pullability_hint(entry)
+            if hint:
+                result["image_hint"] = hint
+            return result
     return {
         "found": False,
         "reason": (

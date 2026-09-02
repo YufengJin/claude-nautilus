@@ -64,7 +64,13 @@ def lookup_benchmark(name_or_url: str) -> dict:
     digits and punctuation stripped. The last rule is why a fork at
     `github.com/someone/ManiSkill3` finds the `maniskill` entry.
 
-    Returns {found, benchmark, match_type} or {found: false, reason}.
+    Returns {found, benchmark, match_type} or {found: false, reason}. When the
+    entry's image is not anonymously pullable, the result also carries
+    `image_hint`: half the verified images live in a private namespace, and a
+    `denied: requested access` on the pull means the distribution is closed, not
+    that the benchmark is unsupported -- rebuild from the entry's own
+    branch/commit pin (a `build` block records the verified command when one
+    exists) instead of re-packaging the upstream project.
     """
     return registry.lookup_benchmark(name_or_url)
 
