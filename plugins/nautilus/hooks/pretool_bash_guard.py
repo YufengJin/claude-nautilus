@@ -143,14 +143,13 @@ LONG_WORK = re.compile(
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
 BACKGROUND_WAIT_ADVICE = (
-    "A wait runs in the FOREGROUND. Four campaign sessions put their wait in a "
-    "background task, reported \"I will continue when it finishes\", and ended the "
-    "turn; the task was reaped with the turn and nothing evaluated the checkpoint. "
-    "Re-issue this command without run_in_background, with the longest timeout the "
-    "host allows (600000 ms here), and re-issue it again when it returns with the "
-    "condition still unmet. Meanwhile the turn stays open -- `.nautilus/hold-turn` "
-    "in the working directory records what is awaited, and the harness refuses to "
-    "end the turn while it exists."
+    "A wait runs in the FOREGROUND (sft-campaign skill, step 4): a background task is "
+    "reaped with the turn, and every campaign that waited that way ended before its "
+    "checkpoint was evaluated. Re-issue this command without run_in_background, with the "
+    "longest timeout the host allows (600000 ms here), and re-issue it again when it "
+    "returns with the condition still unmet. The awaited work is now recorded in "
+    "`.nautilus/hold-turn` in the working directory; the turn does not end while that "
+    "file has lines, and deleting it when the result exists is what ends the turn."
 )
 
 

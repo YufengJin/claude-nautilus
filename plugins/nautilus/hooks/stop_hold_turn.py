@@ -92,18 +92,18 @@ def main() -> int:
         return 0
 
     reason = (
-        f"{PREFIX}this turn is not over. `{hold}` registers work this session is "
-        f"waiting for (block {blocks} of {BLOCK_CAP}):\n{waits}\n\n"
-        "A campaign never yields during a wait: the four sessions that ended their turn "
-        "\"while training runs\" produced no convergence check, no evaluation and no "
-        "score. Do not summarise and stop. Instead:\n"
-        "  1. wait in the FOREGROUND -- one blocking command (a poll loop, `docker wait`, "
-        "`flock`) with the longest timeout the host allows, re-issued when it returns "
-        "with the condition still unmet; never `run_in_background`;\n"
-        "  2. when a wait's result exists (the checkpoint, the score file), act on it and "
-        "remove its line; when input only the user can give is missing, say exactly what;\n"
-        f"  3. delete `{hold}` only when every line is resolved -- that deletion is what ends "
-        "the turn."
+        f"{PREFIX}`{hold}` lists work this session registered as awaited and has not yet "
+        f"resolved (block {blocks} of {BLOCK_CAP}):\n{waits}\n\n"
+        "This is the sft-campaign skill's step-4 mechanism (a campaign does not end its turn "
+        "while a job it started is still producing the result it exists for). To proceed:\n"
+        "  1. wait in the FOREGROUND: one blocking command (a poll loop, `docker wait`, "
+        "`flock`) with the longest timeout the host allows, re-issued while the condition is "
+        "unmet; never `run_in_background`;\n"
+        "  2. when a line's result exists (checkpoint, score file), act on it and remove the "
+        "line; when input only the user can give is missing, say exactly what is missing;\n"
+        f"  3. delete `{hold}` when every line is resolved -- that deletion ends the turn. "
+        "If the file is stale (the work is done or was never started), deleting it is the "
+        "correct action."
     )
     emit({"decision": "block", "reason": reason})
     return 0
