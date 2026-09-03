@@ -639,3 +639,25 @@ def test_guard_does_not_register_a_hold_for_a_lock_probe(tmp_path):
     out = _bash("flock -n /tmp/gpu.lock -c true && echo FREE || echo HELD", cwd=tmp_path)
     assert out is None
     assert not (tmp_path / ".nautilus").exists(), "a non-blocking probe is not long work"
+
+
+@pytest.mark.parametrize("command", [
+    "pgrep -af flock | head; cat /tmp/gpu.lock.holder",
+    "echo 'the lease is held by flock, see docker wait in gpu_lease.sh'",
+    "grep -n 'docker wait' scripts/*.sh",
+    "ps -p 123 -o cmd= | grep -c sbatch",
+])
+def test_guard_does_not_register_a_hold_for_a_mention_of_a_wait_command(tmp_path, command):
+    out = _bash(command, cwd=tmp_path)
+    assert out is None or "permissionDecision" not in json.dumps(out)
+    assert not (tmp_path / ".nautilus").exists()
+
+
+@pytest.mark.parametrize("command", [
+    "LOCK_WAIT=600 setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' > h.log 2>&1 &",
+    "cd work && docker wait rc-train",
+    "timeout 600 flock /tmp/gpu.lock -c true; echo got",
+])
+def test_guard_still_registers_a_real_wait_command(tmp_path, command):
+    _bash(command, cwd=tmp_path)
+    assert (tmp_path / ".nautilus" / "hold-turn").is_file(), command

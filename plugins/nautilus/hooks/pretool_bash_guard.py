@@ -141,8 +141,14 @@ WAIT_SHAPED = re.compile(
 # tool containers or servers, not work the session must see through, and registering them
 # left one campaign with nine stale lines to delete at exit. A training container started
 # detached is registered through the `flock`/`docker wait`/`nohup` that holds its lease.
+# Anchored at a command position, behind optional VAR=value assignments and the usual
+# prefix commands, so `pgrep -f flock`, `cat holder` or an echo that mentions the word
+# does not register a wait (measured: a `pgrep` re-created a finished campaign's hold file
+# and the Stop hook blocked its exit on it).
+_PREFIX_CMDS = r"(?:(?:setsid|nohup|exec|time|sudo|env|timeout\s+\S+)\s+)*"
 LONG_WORK = re.compile(
-    r"\bflock\b(?![^\n]*\s-n\b)|\bdocker\s+wait\b|\bsbatch\b|\bnohup\b|\bsetsid\b"
+    r"(?:^|[;&|(]\s*|\n\s*)(?:[A-Z_]+=\S+\s+)*" + _PREFIX_CMDS +
+    r"(?:flock\b(?![^\n]*\s-n\b)|docker\s+wait\b|sbatch\b|nohup\b|setsid\b)"
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
 # `docker compose` names its project after the compose file's parent directory unless told
