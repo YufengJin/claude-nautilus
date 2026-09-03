@@ -170,6 +170,13 @@ So the plugin holds the turn mechanically, and the skill's job is to feed it:
   `sleep N`, `docker wait`, blocking `flock`, `tail -f`, `inotifywait` with
   `run_in_background`). Re-issue the same command in the foreground with the host's maximum
   timeout, and again when it returns unmet.
+- **The session is an observer; the stage must finish without it.** Hooks cannot stop a
+  session from dying on the API side — measured 2026-09-03, a campaign 286 turns in ended on
+  `API Error: 529 Overloaded` while its LoRA rerun was at step 7,097 of 9,500. Nothing was
+  lost, because its lease holder was detached (`setsid nohup`) and its stage script carried the
+  whole chain — train → merge → gate → eval → results file — so the stage completed on disk
+  with no session watching. Write every GPU stage that way, and make resumption a session
+  that reads receipts, not one that redoes work.
 - **Resolve, then delete.** Remove a line when its result exists and you have acted on it;
   delete the file only when every pair has a score or a named blocker that needs the user.
   On a host without hooks (Codex) the file is still the record, and the rule binds as prose.
