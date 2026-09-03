@@ -252,6 +252,20 @@ the turn (the no-yield rule covers this wait too), and escalate to the user with
 numbers only once the bound expires. Without the retry half, the guard turns politeness into
 an indefinite stall and hands the card to whoever ignored the lease.
 
+**Rehearse every in-lease script off the GPU before queuing for the lease.** A campaign
+that had waited five hours acquired the lock, passed two of its three gate checks, and lost
+the lease to a one-line API error in its own probe script (`get_action` returns a chunk
+object, not an array); the lock released correctly within a minute and the campaign went back
+to the end of the queue. Its sibling ran the whole serve → probe → gate → eval chain against a
+2-step CPU checkpoint and a stub server hours before its turn and used the lease once. The
+lease is the scarce thing; a stub costs nothing.
+
+**`flock` is not a queue.** Whoever wakes first after a release wins; measured on one host,
+a campaign lost two consecutive rounds to faster wakers while a 5-minute eval queued behind
+a 3-hour training twice. Where several campaigns share one lock, either agree a ticket
+scheme (numbered files in a directory; only the lowest ticket may take the lock) or accept
+that a short stage may wait for hours — and say so in the holder note so waiters can plan.
+
 On a shared host, treat every existing name, port and checkout as someone else's until
 proven otherwise: prefix every container, compose project and job name with a campaign id
 — for compose that means an explicit `-p <prefix>-<repo>` on every lifecycle verb, because
