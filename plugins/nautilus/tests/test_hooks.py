@@ -449,10 +449,10 @@ def test_guard_refuses_a_background_wait_and_registers_the_hold(tmp_path, comman
 
 
 def test_guard_registers_a_readable_first_line_for_a_script(tmp_path):
-    script = "docker run -d --name rc-train train:local bash -lc '\n  python train.py \\\n    --steps 60000 --very-long-flag-list " + "x" * 200 + "'"
+    script = "setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' bash -lc '\n  python train.py \\\n    --steps 60000 --very-long-flag-list " + "x" * 200 + "'"
     _bash(script, cwd=tmp_path)
     line = (tmp_path / ".nautilus" / "hold-turn").read_text().strip()
-    assert line.startswith("awaiting: docker run -d --name rc-train")
+    assert line.startswith("awaiting: setsid nohup flock /tmp/gpu.lock")
     assert len(line.split(" | done when:")[0]) <= len("awaiting: ") + 100
 
 
@@ -469,8 +469,6 @@ def test_guard_allows_the_same_wait_in_the_foreground(tmp_path, command):
 @pytest.mark.parametrize("command", [
     "flock /tmp/gpu.lock -c 'docker wait rc-train'",
     "sbatch --dependency=afterany:123 train.sbatch",
-    "docker run -d --name rc-train --gpus all train:local python train.py",
-    "docker compose -p rc-x -f docker/compose.yaml up -d rc-serve",
     "setsid nohup bash launch.sh > session.log 2>&1 < /dev/null &",
 ])
 def test_guard_registers_a_hold_for_long_work_and_lets_it_run(tmp_path, command):
@@ -496,6 +494,8 @@ def test_guard_registers_a_hold_for_any_background_command(tmp_path):
     "docker ps --format '{{.Names}}'",
     "python3 scripts/measure_dataset.py",
     "docker run --rm busybox chown -R 1001:1001 /w",
+    "docker run -d --name rc-tools --gpus all bench:local tail -f /dev/null",
+    "docker compose -p rc-x -f docker/compose.yaml up -d rc-serve",
 ])
 def test_guard_writes_no_hold_for_ordinary_commands(tmp_path, command):
     out = _bash(command, cwd=tmp_path)

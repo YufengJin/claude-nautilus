@@ -137,9 +137,12 @@ WAIT_SHAPED = re.compile(
 )
 # A command that starts or waits on work the session will have to see through.
 # Any of these opens a wait the Stop hook will hold the turn for.
+# `docker run -d` and `compose up -d` are deliberately absent: most detached containers are
+# tool containers or servers, not work the session must see through, and registering them
+# left one campaign with nine stale lines to delete at exit. A training container started
+# detached is registered through the `flock`/`docker wait`/`nohup` that holds its lease.
 LONG_WORK = re.compile(
-    r"\bflock\b(?![^\n]*\s-n\b)|\bdocker\s+wait\b|\bsbatch\b|\bdocker\s+run\b[^\n]*\s-d\b|"
-    r"\bdocker\s+compose\b[^\n]*\bup\b[^\n]*\s-d\b|\bnohup\b|\bsetsid\b"
+    r"\bflock\b(?![^\n]*\s-n\b)|\bdocker\s+wait\b|\bsbatch\b|\bnohup\b|\bsetsid\b"
 )
 HOLD_FILE = os.path.join(".nautilus", "hold-turn")
 # `docker compose` names its project after the compose file's parent directory unless told
