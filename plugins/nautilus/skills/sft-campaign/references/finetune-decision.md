@@ -44,8 +44,10 @@ for an effective batch of 64) at batch 2 drove the loss to 0.34 and held it ther
 the constant-predictor L1 of 0.336 — for 15,500 steps (0.57 epochs, ~0.3% of the recipe's
 sample budget). The merged checkpoint emitted one constant action on 240 probe frames and
 scored **0.0%** (0/500), while the released checkpoint served through the same server scored
-98.8%. A single-variable rerun at lr 1e-4 (sqrt-scaled for the batch) crossed below 0.336 by
-step 900 and reached 0.18. So, at step 1, put beside the VRAM estimate: the recipe's steps ×
+98.8%. A single-variable rerun at lr 1e-4 (sqrt-scaled for the batch), same data, same
+batch, *fewer* steps (9,500), crossed below 0.336 by step 900, reached 0.18, and scored
+**82.4%** (412/500) on the same server and protocol — one learning-rate change, 82 points. So,
+at step 1, put beside the VRAM estimate: the recipe's steps ×
 effective batch, what fraction of it the user's budget buys, and the lr rescaled for the batch
 you can afford — and compute the constant-predictor loss of the normalized actions before
 training, so "the loss went down" has a floor to be compared against.
