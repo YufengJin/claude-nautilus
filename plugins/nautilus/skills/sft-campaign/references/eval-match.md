@@ -16,13 +16,14 @@ transform. Write both frames to PNG side by side with rot180 and vflip variants,
 Print the exact language string the client will send beside the strings in the training
 task table. **Push the live observation through the policy's normalization too**, not only
 the client's geometry (flip, resize, transpose), and report the per-key shift between the
-normalized live tensor and the normalized training sample in units of the training std: a
-shift of a few sigma on an image key means the serving distribution is off even when the
-frames look identical and the open-loop probe passes. Measured 2026-09-03: a Diffusion
-Policy whose `stats.json` carried the lerobot 0.4.4 image-std bug (std ≈ 0.001 instead of
-0.18) passed check 3 with a 79× margin on training frames and scored 4% closed-loop —
-the 6/255 render difference between the live env and the dataset, invisible to the eye,
-became a ~24-sigma input shift after normalization.
+normalized live tensor and the normalized training sample in units of the training std —
+using the normalizer tensors the checkpoint saved, not the dataset's stats file (lerobot
+overrides image stats with ImageNet constants by default, and the file does not know that).
+A shift of a few sigma on an image key means the serving distribution is off even when the
+frames look identical and the open-loop probe passes. A passing probe on training frames
+proves the binding, not the closed-loop behaviour: a Diffusion Policy passed check 3 with a
+79× margin and scored 4% (2026-09-03); its normalizer was fine, so the cause lay elsewhere —
+which is exactly what the checks are for: they narrow the search, they do not end it.
 
 **2. One served action against the contract.** Request one chunk. Assert its dim equals the
 environment's, every value sits inside the spec's bounds, and the gripper column follows the

@@ -188,16 +188,25 @@ by assuming `demo_0`. When a codec or decoder is in doubt (AV1 on an exotic arch
 real frames and print per-camera std and distinct-value counts — "it imported" is not
 evidence that frames decode.
 
-**Never take a generated stats file on trust.** Recompute the normalization statistics from
-the source in float64 and diff them against the writer's `stats.json` before the first
-training step. Measured 2026-09-03: lerobot 0.4.4's `RunningQuantileStats.update` squares the
-**uint8** image batch before the `/255` rescale, so the squares wrap modulo 256 and
-`mean_of_squares - mean**2` collapses to ~0 — per-channel image std came out 50–100× too small
-(`0.0018` where `0.185` is right) while every mean and every float feature matched to 1e-5.
-ACT and Diffusion Policy normalise visual features with MEAN_STD, so the backbone would have
-seen tensors in [-274, +393] instead of [-4, +4], with a clean loss curve. An image std that is
-not O(0.1–0.3) in [0, 1] units is wrong whatever produced it; a ratio that differs per channel
-is the signature of overflow, not of a scale factor. Fix the stats file, not the policy.
+**Never take a generated stats file on trust — and never reason from it about what the model
+saw.** Recompute the normalization statistics from the source in float64 and diff them
+against the writer's `stats.json` before the first training step. Measured 2026-09-03:
+lerobot 0.4.4's `RunningQuantileStats.update` squares the **uint8** image batch before the
+`/255` rescale, so the squares wrap modulo 256 and `mean_of_squares - mean**2` collapses to
+~0 — per-channel image std came out 50–100× too small (`0.0028` where `0.22` is right) while
+every mean and every float feature matched to 1e-5. An image std that is not O(0.1–0.3) in
+[0, 1] units is wrong whatever produced it; a ratio that differs per channel is the signature
+of overflow.
+
+But what the model *saw* is a property of the checkpoint, not of the file. The same day, a
+campaign inferred from that file that its ACT backbone had trained on tensors in
+[-274, +393], and a second inferred that a 4% Diffusion Policy score came from the same
+cause — both wrong: lerobot's `make_dataset()` replaces every camera key's mean/std with
+ImageNet constants when `use_imagenet_stats` is true, which is the default, so neither run
+ever applied the overflowed std to a pixel. The proof was in the checkpoints all along:
+`policy_preprocessor_*_normalizer_processor.safetensors` held `[0.485, 0.456, 0.406]` /
+`[0.229, 0.224, 0.225]`. Before attributing any result to normalization, read the
+normalizer the checkpoint saved; the stats file is upstream of overrides you have not read.
 
 **A pretrained config carries its own embodiment.** Print the base checkpoint's declared
 input features and diff them against the dataset's before submitting anything: one loader
