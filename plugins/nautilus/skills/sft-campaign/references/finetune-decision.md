@@ -35,6 +35,21 @@ slightly above at matched steps (campaign: 0.136 vs 0.127 @ step 500, converging
 LoRA run stuck ~2× above full at matched steps usually means a dense action-side module was
 left frozen — revisit `modules_to_save`.
 
+## The third input: the recipe's sample budget, and its learning rate
+
+VRAM decides whether a step *runs*; the sample budget decides whether the run *means*
+anything. A published recipe's learning rate is tuned for its effective batch. Measured
+2026-09-03, OpenVLA-OFT LoRA on LIBERO-spatial, one 32 GB card: the recipe's lr 5e-4 (tuned
+for an effective batch of 64) at batch 2 drove the loss to 0.34 and held it there — exactly
+the constant-predictor L1 of 0.336 — for 15,500 steps (0.57 epochs, ~0.3% of the recipe's
+sample budget). The merged checkpoint emitted one constant action on 240 probe frames and
+scored **0.0%** (0/500), while the released checkpoint served through the same server scored
+98.8%. A single-variable rerun at lr 1e-4 (sqrt-scaled for the batch) crossed below 0.336 by
+step 900 and reached 0.18. So, at step 1, put beside the VRAM estimate: the recipe's steps ×
+effective batch, what fraction of it the user's budget buys, and the lr rescaled for the batch
+you can afford — and compute the constant-predictor loss of the normalized actions before
+training, so "the loss went down" has a floor to be compared against.
+
 ## Injection recipe (PyTorch / PEFT), zero source edits
 
 1. **Dry-run the module tree** (meta device is fine): print `named_modules()`, decide
