@@ -74,7 +74,7 @@ with the *consumer's* reader and comparing element-wise against the source.
 
 Artifact: the diff table and a validated conversion.
 
-## Step 4 — train, and hold the turn
+## Step 4 — train, and see it through
 
 Every GPU-touching stage — replay, rendering, training, eval — runs under the user's lease
 on a shared machine, held by a process detached from the tool call (`setsid nohup flock … -c
@@ -84,17 +84,19 @@ interval shrunk so each hook fires once; watch the first few hundred steps for a
 states, so silence cannot pass for health. `references/cluster-training.md` carries
 substrate discovery, the prologue, the -9 killer, resume chains and the shared-GPU rules.
 
-**The campaign never yields during a wait — and prose alone has not held that line.**
-Four sessions, three wordings of this paragraph, ended the turn "while training runs" with a
-status report; none of them evaluated anything. So the wait is registered, not promised: the
-moment a job you must see through starts (training, a queued job, an evaluation), write one
-line to `.nautilus/hold-turn` in the working directory — what is awaited and how you will
-know it is done (the bash guard writes it too when it sees `flock`, `docker wait`, `sbatch`,
-a detached `docker run`). While that file exists the harness refuses to end the turn. Wait in
-the foreground — one blocking command with the longest timeout the host allows, re-issued
-until the condition holds; never a background task, which the guard refuses. Delete the file
-only when a success rate exists or input only the user can give is missing; that deletion is
-what ends the turn. Hosts without hooks get the same rule as prose, and it binds there too.
+**Decide at launch whether this turn needs the result.** Four sessions ended with a status
+report while their checkpoint went unevaluated, so do not leave it to drift. If the turn is
+pointless without the result — a smoke of a few minutes, an eval of a quarter hour — wait in
+the foreground: one command that blocks until the completion marker exists, with the longest
+timeout the host allows, not a loop of short checks. Where hooks exist, register that wait
+first, and the turn cannot end until you release it:
+
+    python3 "${CLAUDE_PLUGIN_ROOT}/hooks/hold.py" add "<what> | done when: <file or condition>"
+    python3 "${CLAUDE_PLUGIN_ROOT}/hooks/hold.py" done <n|all>
+
+A job measured in hours is not held: report the start evidence, the log path, the completion
+marker and the next step, and let a later session or subagent pick it up from the receipts.
+Either way the stage must finish on disk with nobody watching.
 
 Artifact: the training receipt — steps, first and last loss, checkpoint path, adapter keys
 counted if LoRA.
@@ -126,6 +128,7 @@ headless or batch run should work the skill directly.
 - [ ] `campaign.md` records mode and compute rules with their owner, and a tier per pair.
 - [ ] Six measurements and the predicate question answered per task, with numbers.
 - [ ] Diff table per pair; conversion re-read with the consumer's reader, element-wise.
-- [ ] Smoke on the prod path; monitor covers failure and completion; the turn was held.
+- [ ] Smoke on the prod path; monitor covers failure and completion; a running job was
+      either seen through or handed on with its log path and completion marker.
 - [ ] All three eval-match checks recorded before the first scored episode.
 - [ ] Scores from the client's results file; every failure in the problems log with its rule.

@@ -56,7 +56,8 @@ def test_hooks_json_points_at_files_that_exist():
                 name = command.split("/hooks/")[1].rstrip('"')
                 referenced.add(name)
                 assert (HOOKS / name).is_file(), f"{name} is wired up but absent"
-    on_disk = {p.name for p in HOOKS.glob("*.py")}
+    helpers = {"hold.py", "hold_state.py"}  # a CLI and a module, not hook entry points
+    on_disk = {p.name for p in HOOKS.glob("*.py")} - helpers
     assert on_disk == referenced, f"unwired hook scripts: {on_disk - referenced}"
 
 
@@ -417,7 +418,8 @@ def test_output_too_small_to_fold_stays_quiet():
     assert "systemMessage" not in out, out
 
 
-# ------------------------------------------------- bash guard: waits and holds
+# ------------------------------------------------- bash guard: background waits
+# Turn holds (explicit, per session) are tested in test_hold_turn.py.
 
 def _bash(command, *, cwd=None, background=False):
     payload = {"tool_name": "Bash", "tool_input": {"command": command}}
@@ -437,23 +439,13 @@ def _bash(command, *, cwd=None, background=False):
     "tail -F logs/train.log | grep --line-buffered loss",
     "inotifywait -m ckpt/",
 ])
-def test_guard_refuses_a_background_wait_and_registers_the_hold(tmp_path, command):
+def test_guard_refuses_a_background_wait(tmp_path, command):
     out = _bash(command, cwd=tmp_path, background=True)
     decision = out["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
     reason = decision["permissionDecisionReason"]
     assert "FOREGROUND" in reason and "run_in_background" in reason and "600000" in reason
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    assert hold.is_file(), "a refused background wait must still register what was awaited"
-    assert command.split()[0] in hold.read_text()
-
-
-def test_guard_registers_a_readable_first_line_for_a_script(tmp_path):
-    script = "setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' bash -lc '\n  python train.py \\\n    --steps 60000 --very-long-flag-list " + "x" * 200 + "'"
-    _bash(script, cwd=tmp_path)
-    line = (tmp_path / ".nautilus" / "hold-turn").read_text().strip()
-    assert line.startswith("awaiting: setsid nohup flock /tmp/gpu.lock")
-    assert len(line.split(" | done when:")[0]) <= len("awaiting: ") + 100
+    assert not (tmp_path / ".nautilus").exists(), "a refused command registers nothing"
 
 
 @pytest.mark.parametrize("command", [
@@ -464,29 +456,6 @@ def test_guard_registers_a_readable_first_line_for_a_script(tmp_path):
 def test_guard_allows_the_same_wait_in_the_foreground(tmp_path, command):
     out = _bash(command, cwd=tmp_path)
     assert out is None or "permissionDecision" not in json.dumps(out)
-
-
-@pytest.mark.parametrize("command", [
-    "flock /tmp/gpu.lock -c 'docker wait rc-train'",
-    "sbatch --dependency=afterany:123 train.sbatch",
-    "setsid nohup bash launch.sh > session.log 2>&1 < /dev/null &",
-])
-def test_guard_registers_a_hold_for_long_work_and_lets_it_run(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
-    assert out is None or "permissionDecision" not in json.dumps(out)
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    assert hold.is_file()
-    text = hold.read_text()
-    assert text.startswith("awaiting: ") and "done when:" in text
-    assert "\n" not in text.strip(), "one line per registered wait"
-    # Re-running the same command must not duplicate the line.
-    _bash(command, cwd=tmp_path)
-    assert hold.read_text().count("awaiting: ") == 1
-
-
-def test_guard_registers_a_hold_for_any_background_command(tmp_path):
-    _bash("docker build -t x:local .", cwd=tmp_path, background=True)
-    assert (tmp_path / ".nautilus" / "hold-turn").is_file()
 
 
 @pytest.mark.parametrize("command", [
@@ -501,72 +470,6 @@ def test_guard_writes_no_hold_for_ordinary_commands(tmp_path, command):
     out = _bash(command, cwd=tmp_path)
     assert out is None
     assert not (tmp_path / ".nautilus").exists()
-
-
-def test_guard_registers_nowhere_without_a_cwd(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    out = _bash("docker wait rc-train")
-    assert out is None
-    assert not (tmp_path / ".nautilus").exists()
-
-
-# ------------------------------------------------------------ stop hold-turn
-
-def _stop(cwd, **extra):
-    payload = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(cwd),
-               "stop_hook_active": False}
-    payload.update(extra)
-    return run("stop_hold_turn.py", payload)
-
-
-def test_stop_is_silent_without_a_hold_file(tmp_path):
-    assert _stop(tmp_path) is None
-
-
-def test_stop_blocks_while_the_hold_file_has_lines(tmp_path):
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    hold.parent.mkdir()
-    hold.write_text("training rc-dp-train -> ckpt/060000 exists\n")
-    out = _stop(tmp_path)
-    assert out["decision"] == "block"
-    reason = out["reason"]
-    assert "rc-dp-train" in reason, "the model must be handed what it is waiting for"
-    assert "FOREGROUND" in reason and "run_in_background" in reason
-    assert str(hold) in reason, "the override must be one command away"
-    assert "block 1 of" in reason
-
-
-def test_stop_keeps_blocking_when_stop_hook_active(tmp_path):
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    hold.parent.mkdir()
-    hold.write_text("eval -> results.json\n")
-    assert _stop(tmp_path, stop_hook_active=True)["decision"] == "block"
-    assert _stop(tmp_path, stop_hook_active=True)["decision"] == "block"
-    assert (hold.parent / "hold-turn.blocks").read_text().strip() == "2"
-
-
-def test_stop_cap_lifts_with_a_warning(tmp_path):
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    hold.parent.mkdir()
-    hold.write_text("training\n")
-    (hold.parent / "hold-turn.blocks").write_text("72\n")
-    out = _stop(tmp_path)
-    assert "decision" not in out
-    assert "cap lifted" in out["systemMessage"] and "NOT been reported" in out["systemMessage"]
-
-
-def test_stop_releases_once_the_file_is_deleted(tmp_path):
-    hold = tmp_path / ".nautilus" / "hold-turn"
-    hold.parent.mkdir()
-    hold.write_text("training\n")
-    assert _stop(tmp_path)["decision"] == "block"
-    hold.unlink()
-    assert _stop(tmp_path) is None
-
-
-def test_stop_warns_rather_than_failing_on_a_bad_payload():
-    out = run("stop_hold_turn.py", None, raw="not json")
-    assert "systemMessage" in out and "not checked" in out["systemMessage"]
 
 
 def test_guard_warns_on_an_undetached_blocking_flock(tmp_path):
@@ -626,38 +529,9 @@ def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(tmp_path, c
 def test_guard_ignores_commands_quoted_inside_heredocs(tmp_path, command):
     out = _bash(command, cwd=tmp_path)
     assert out is None, out
-    assert not (tmp_path / ".nautilus").exists(), "a script being written is not a wait being started"
 
 
 def test_guard_still_sees_the_command_after_a_heredoc(tmp_path):
     command = "cat > note.md <<'EOF'\nhello\nEOF\ndocker compose -f docker/x.yaml up -d"
     out = _bash(command, cwd=tmp_path)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-def test_guard_does_not_register_a_hold_for_a_lock_probe(tmp_path):
-    out = _bash("flock -n /tmp/gpu.lock -c true && echo FREE || echo HELD", cwd=tmp_path)
-    assert out is None
-    assert not (tmp_path / ".nautilus").exists(), "a non-blocking probe is not long work"
-
-
-@pytest.mark.parametrize("command", [
-    "pgrep -af flock | head; cat /tmp/gpu.lock.holder",
-    "echo 'the lease is held by flock, see docker wait in gpu_lease.sh'",
-    "grep -n 'docker wait' scripts/*.sh",
-    "ps -p 123 -o cmd= | grep -c sbatch",
-])
-def test_guard_does_not_register_a_hold_for_a_mention_of_a_wait_command(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
-    assert out is None or "permissionDecision" not in json.dumps(out)
-    assert not (tmp_path / ".nautilus").exists()
-
-
-@pytest.mark.parametrize("command", [
-    "LOCK_WAIT=600 setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' > h.log 2>&1 &",
-    "cd work && docker wait rc-train",
-    "timeout 600 flock /tmp/gpu.lock -c true; echo got",
-])
-def test_guard_still_registers_a_real_wait_command(tmp_path, command):
-    _bash(command, cwd=tmp_path)
-    assert (tmp_path / ".nautilus" / "hold-turn").is_file(), command

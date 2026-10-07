@@ -36,5 +36,5 @@ success-rate line with its `results.json` path, step cap, episode count and prot
 the three eval-match checks, pass or fail, with the PNG and open-loop paths; the training
 receipt — steps, first and last loss, checkpoint path, adapter key count if LoRA; the
 measurement and diff table paths; the problems log path and its entry count. Then what was
-left undone and why. The turn ends only when every pair has a score or a named blocker —
-never while a training or an evaluation is still running.
+left undone and why. A pair whose job is still running is reported with its start evidence,
+log path, completion marker and next step; wait for it only when the result is minutes away.

@@ -140,36 +140,36 @@ and a foreground poll loop, was still alive and still working.
 The distinction is not stylistic. A background wait delegates the session's liveness to a
 task that has its own lifetime; a foreground wait *is* the session's liveness. So: put the
 wait in a foreground command that returns only when the condition holds, re-issue it when
-the host caps command duration, and treat "an unevaluated checkpoint is still being produced"
-as a hard bar against ending the turn. If the host really cannot hold a command that long,
-say so and hand the user a single command that finishes the job — do not end quietly.
+the host caps command duration — when this turn needs the result at all. When it does not
+(an hours-long run), end the turn on purpose with the start evidence, the log path, the
+completion marker and the next step, never with a background waiter that only looks like
+someone is watching.
 
-## The hold-turn file: the wait is registered, not promised
+## Holding the turn: explicit, per session, for short waits only
 
-The paragraph above was the third wording of the same rule, and on 2026-09-03 a fourth
-session read it and did the same thing: 3,600 of 60,000 steps in, it put
-`until [ -d …/checkpoints/015000 ]; do sleep 30; done` in a **background** task, wrote a
-complete status report ending "next: rehearse on the 15k checkpoint, then the 50-episode
-eval", and ended the turn (`subtype: success`, 126 turns). Its lock holder — `flock … bash -c
-'docker run -d …; docker wait'` — outlived it correctly, so the training finished with nobody
-to score it. Four of four sessions, three wordings: this is not a rule prose can carry.
+On 2026-09-03 a fourth session read the paragraph above and did the same thing: 3,600 of
+60,000 steps in, it put `until [ -d …/checkpoints/015000 ]; do sleep 30; done` in a
+**background** task, wrote a status report ending "next: rehearse on the 15k checkpoint, then
+the 50-episode eval", and ended the turn. The training finished with nobody to score it.
 
-So the plugin holds the turn mechanically, and the skill's job is to feed it:
+The plugin gives a session a way to make "this turn needs the result" binding:
 
-- **Register every wait.** When you start work you must see through, append one line to
-  `<cwd>/.nautilus/hold-turn`: what is awaited and the file or condition that proves it done
-  (`training rc-dp-train → ckpt/…/060000/pretrained_model exists`). The PreToolUse bash guard
-  appends a line itself whenever it sees `flock`, `docker wait`, `sbatch`, a detached
-  `docker run -d` / `compose up -d`, `nohup` or `setsid`, and for *any* command run in the
-  background.
-- **The Stop hook refuses to end the turn while the file has lines**, handing back its
-  contents and the way forward. It is bounded — after 72 blocked stops the cap lifts with a
-  warning — so a stuck session cannot loop forever, and the file's path is in every message so
-  a deliberate override is one `rm` away.
-- **Background waits are refused outright** by the bash guard (`until`, `while … sleep`,
-  `sleep N`, `docker wait`, blocking `flock`, `tail -f`, `inotifywait` with
-  `run_in_background`). Re-issue the same command in the foreground with the host's maximum
-  timeout, and again when it returns unmet.
+- **Register only what this turn needs.** `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/hold.py" add
+  "smoke rc-dp | done when: runs/smoke/DONE exists"`, run as a command of its
+  own. On Claude Code and OpenCode the Stop hook then refuses to end the turn (main thread or
+  the subagent that registered it, nobody else) until `hold.py done <n|all>`; `hold.py list`
+  shows what is open. It is for waits of minutes — a smoke, a short eval. An hours-long run is
+  not held; it is reported and resumed from its receipts.
+- **Nothing registers by itself.** Until 2.5.0 the bash guard registered a hold whenever a
+  command mentioned `flock`, `nohup`, `sbatch`, `setsid` or ran in the background, into a
+  `<cwd>/.nautilus/hold-turn` every session in that directory shared. It held sessions that
+  had started nothing, including a `grep` for those very words. Holds now live under the
+  plugin's data directory, keyed by session and subagent.
+- **The block is bounded.** After 12 blocked stops the hold is dropped with a warning, so a
+  session that cannot act on it does not loop. Releasing every hold resets the count.
+- **Background waits are refused** by the bash guard (`until`, `while … sleep`, `sleep N`,
+  `docker wait`, blocking `flock`, `tail -f`, `inotifywait` with `run_in_background`): if the
+  turn needs the result, wait in the foreground with the host's maximum timeout.
 - **The session is an observer; the stage must finish without it.** Hooks cannot stop a
   session from dying on the API side — measured 2026-09-03, a campaign 286 turns in ended on
   `API Error: 529 Overloaded` while its LoRA rerun was at step 7,097 of 9,500. Nothing was
@@ -177,9 +177,6 @@ So the plugin holds the turn mechanically, and the skill's job is to feed it:
   whole chain — train → merge → gate → eval → results file — so the stage completed on disk
   with no session watching. Write every GPU stage that way, and make resumption a session
   that reads receipts, not one that redoes work.
-- **Resolve, then delete.** Remove a line when its result exists and you have acted on it;
-  delete the file only when every pair has a score or a named blocker that needs the user.
-  On a host without hooks (Codex) the file is still the record, and the rule binds as prose.
 
 ## Smoke contract
 
@@ -239,8 +236,8 @@ call's timeout and again when the session ends. Measured 2026-09-03: a `flock �
 reaped at 00:24 with training at 6,979 of 60,000 steps and 7.4 GB resident; the lock went
 free, a sibling campaign saw it and logged it, and the supervisor had to re-establish the lease
 by hand. Three lifetimes have to match the job, not two: the lock client, the workload, and the
-process the harness owns. The detached holder is then *polled* from the foreground under the
-hold-turn rule — and **re-measure free VRAM after acquiring**, always: a free lock is not
+process the harness owns. The detached holder is then *polled* from the foreground when the
+turn needs the result — and **re-measure free VRAM after acquiring**, always: a free lock is not
 free memory. The same failure makes any holder note stale, so verify a `<lock>.holder` record
 against `nvidia-smi --query-compute-apps` before believing its ETA.
 

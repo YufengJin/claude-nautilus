@@ -58,7 +58,9 @@ summary got wrong.
 ## Hooks
 
 Claude Code and OpenCode only. `plugins/nautilus/hooks/` truncates noisy output, refuses
-obviously destructive shell commands and appends an audit line. On Codex and OpenHands none
+obviously destructive shell commands, appends an audit line, and keeps a turn open while the
+session holds an explicit `hold.py add` wait (per session, never inferred from a command). On
+Codex and OpenHands none
 of that runs. That is why the safety rules are written into the skills as instructions rather
 than left to `pretool_safety_check.sh`, and why the previous SessionStart registry hook was
 replaced by prose in `nautilus-router` — two of four hosts never saw it.

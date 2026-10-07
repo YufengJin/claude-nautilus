@@ -38,6 +38,13 @@
             "shell": "bash",
             "async": false,
             "timeout": 20
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/posttool_hold.py\"",
+            "shell": "bash",
+            "async": false,
+            "timeout": 10
           }
         ]
       }

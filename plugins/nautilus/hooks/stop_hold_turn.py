@@ -1,35 +1,26 @@
 #!/usr/bin/env python3
-"""Stop / SubagentStop: refuse to end the turn while a registered wait is open.
+"""Stop / SubagentStop: refuse to end the turn while this session holds an open wait.
 
-Why this exists. Four sft-campaign sessions, three versions of the SKILL.md
-paragraph telling them not to, ended their turn "while training runs" -- twice
-handing the wait to a background task, twice just stopping with a status
-report. Every one of them had the paragraph in context. The convergence check,
-the evaluation and the score never happened; someone else had to serve the
-checkpoint hours later. A rule that fails four times out of four in prose is
-not a prose rule, so this hook makes the turn hold mechanically.
+Why this exists. Four sft-campaign sessions ended their turn "while training runs"
+with a status report and never evaluated anything; prose alone did not hold that
+line. So a session that has decided "this turn is pointless without result X" can
+say so mechanically with `hold.py add`, and this hook keeps the turn open until it
+says `hold.py done`.
 
-The contract. When a session starts work it has to wait for -- a training run,
-a queued job, an evaluation -- it writes `<cwd>/.nautilus/hold-turn`, one line
-per open wait saying what is awaited and how to tell it is done. The PreToolUse
-bash guard writes that file too, when it sees a command that starts or waits on
-such work. While the file exists, this hook blocks the stop and hands the model
-the file's contents plus the way forward: wait in the foreground, re-issue when
-the host caps command duration, and delete the file only when the awaited result
-exists or input only the user can give is missing. Deleting the file is the
-deliberate act that ends the turn.
+Only explicit holds count, and only the caller's own. The state is the
+`hold_state.py` file for this payload's `session_id` -- plus `agent_id` on a
+SubagentStop -- so another session in the same working directory, or the main
+thread's hold, never blocks this stop. (The previous version read a shared
+`<cwd>/.nautilus/hold-turn` that a keyword match on `nohup`/`flock`/... wrote; in
+three weeks it blocked 643 stops, many of them in sessions that had registered
+nothing.)
 
-A block is not a wall. It is bounded (BLOCK_CAP consecutive blocks, then the
-stop is allowed with a warning) so a model that cannot act on the message does
-not loop forever, and the message always names the file so an override is one
-command away.
+A block is not a wall: after BLOCK_CAP consecutive blocks the hold is dropped with
+a warning, so a model that cannot act on the message does not loop. Resolving every
+hold deletes the file, which resets the counter.
 
-Hooks exist on Claude Code and OpenCode only. Nothing may depend on this one;
-the prose rule stays in the skill for hosts without it.
-
-Exit status is always 0. The block is expressed as `decision: "block"` on
-stdout, the documented shape for Stop hooks; exit 2 would also block but throws
-stdout away.
+Hooks exist on Claude Code and OpenCode only; nothing may depend on this one.
+Exit status is always 0; the block is `decision: "block"` on stdout.
 """
 
 from __future__ import annotations
@@ -39,9 +30,14 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hold_state import describe, load, save, state_path  # noqa: E402
+
 PREFIX = "nautilus hold-turn hook: "
-HOLD_FILE = Path(".nautilus") / "hold-turn"
-BLOCK_CAP = 72  # 72 x a 10-minute foreground wait = 12 hours before the cap lifts
+# Holds are for waits of minutes, not hours: 12 blocks of a 10-minute foreground wait
+# is two hours, past which the work should have been reported and handed on.
+BLOCK_CAP = 12
+HOLD_CMD = f'python3 "{Path(__file__).resolve().parent / "hold.py"}"'
 
 
 def emit(obj: dict) -> None:
@@ -61,49 +57,44 @@ def main() -> int:
         emit({"systemMessage": PREFIX + "payload was not an object; the stop was not checked."})
         return 0
 
-    cwd = payload.get("cwd") or os.getcwd()
-    hold = Path(cwd) / HOLD_FILE
-    if not hold.is_file():
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not session:
+        return 0
+    agent = payload.get("agent_id") if isinstance(payload.get("agent_id"), str) else None
+    if payload.get("hook_event_name") == "SubagentStop" and not agent:
+        return 0  # cannot tell which subagent this is; never borrow the main thread's hold
+    path = state_path(session, agent)
+    if not path.is_file():
+        return 0
+    state = load(path)
+    if not state["waits"]:
+        path.unlink(missing_ok=True)
         return 0
 
-    try:
-        lines = [ln for ln in hold.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    except OSError as exc:
-        emit({"systemMessage": PREFIX + f"{hold} exists but could not be read "
-                                        f"({type(exc).__name__}); the stop was allowed."})
+    state["blocks"] += 1
+    if state["blocks"] > BLOCK_CAP:
+        waits = describe(state)
+        state["waits"] = []
+        save(path, state)
+        emit({"systemMessage": PREFIX + f"{BLOCK_CAP} stops were blocked and the holds "
+                                        f"below are still open; they were dropped and this "
+                                        f"stop allowed. The awaited work has NOT been "
+                                        f"reported:\n{waits}"})
         return 0
-
-    counter = hold.with_name(hold.name + ".blocks")
     try:
-        blocks = int(counter.read_text().strip() or 0) if counter.is_file() else 0
-    except (OSError, ValueError):
-        blocks = 0
-    blocks += 1
-    try:
-        counter.write_text(f"{blocks}\n")
+        save(path, state)
     except OSError:
         pass
 
-    waits = "\n".join(f"  - {ln}" for ln in lines) or "  - (file is empty)"
-    if blocks > BLOCK_CAP:
-        emit({"systemMessage": PREFIX + f"{hold} still lists open waits after {BLOCK_CAP} "
-                                        "blocked stops; the cap lifted and this stop was "
-                                        "allowed. The awaited work has NOT been reported."})
-        return 0
-
     reason = (
-        f"{PREFIX}`{hold}` lists work this session registered as awaited and has not yet "
-        f"resolved (block {blocks} of {BLOCK_CAP}):\n{waits}\n\n"
-        "This is the sft-campaign skill's step-4 mechanism (a campaign does not end its turn "
-        "while a job it started is still producing the result it exists for). To proceed:\n"
-        "  1. wait in the FOREGROUND: one blocking command (a poll loop, `docker wait`, "
-        "`flock`) with the longest timeout the host allows, re-issued while the condition is "
-        "unmet; never `run_in_background`;\n"
-        "  2. when a line's result exists (checkpoint, score file), act on it and remove the "
-        "line; when input only the user can give is missing, say exactly what is missing;\n"
-        f"  3. delete `{hold}` when every line is resolved -- that deletion ends the turn. "
-        "If the file is stale (the work is done or was never started), deleting it is the "
-        "correct action."
+        f"{PREFIX}this turn registered waits it has not resolved "
+        f"(block {state['blocks']} of {BLOCK_CAP}):\n{describe(state)}\n\n"
+        "Either wait for the result with ONE foreground command that blocks until the "
+        "'done when' condition holds (give it the longest timeout the host allows; no "
+        "short polling loop of separate calls), then act on it; or, if the wait turned out "
+        "to be long or input only the user can give is missing, report the start evidence, "
+        "log path, completion marker and next step instead.\n"
+        f"Then release: `{HOLD_CMD} done <n|all>` as a command of its own."
     )
     emit({"decision": "block", "reason": reason})
     return 0

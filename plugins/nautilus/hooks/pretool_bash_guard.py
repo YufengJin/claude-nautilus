@@ -12,12 +12,14 @@ both look like they work.
   fallback branch replaced the matched pattern with the words "jq unavailable".
   The model was told it had been blocked but not what to change.
 
-It has a second job since 2026-09-03: it refuses a *background* wait and
-registers a hold on the turn when a command starts or waits on long work. Four
-campaign sessions ended their turn "while training runs" -- each after putting
-the wait in a background task the harness would reap with the turn -- and the
-prose rule against it had failed every time. The hold file this writes,
-`<cwd>/.nautilus/hold-turn`, is what `stop_hold_turn.py` reads.
+It also refuses a *background* wait (a poll loop, `docker wait`, a blocking
+`flock` ... with `run_in_background`): waiting is one foreground command that
+blocks until the completion marker exists. It no longer registers turn holds:
+until 2.5.0 it did, from keywords (`nohup`, `flock`, `sbatch`, ...) and from any
+background command, into a `<cwd>/.nautilus/hold-turn` shared by every session in
+that directory -- which held unrelated sessions and fired on read-only commands
+that merely mentioned the words. Holds are now explicit (`hold.py add`) and
+per-session; see `hold_state.py`.
 
 This is a guard against accidents, not a sandbox. It exists on Claude Code and
 OpenCode and nowhere else, so nothing may depend on it.
@@ -29,7 +31,6 @@ deny decision. It never fails closed and never fails silently.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 
@@ -135,22 +136,6 @@ WAIT_SHAPED = re.compile(
     r"\bdocker\s+wait\b|\bflock\b(?![^\n]*\s-n\b)|\btail\s+-[a-zA-Z]*[fF]\b|"
     r"\binotifywait\b|\bwait\s+(?:\$|\d|%)|\bsqueue\b|\bsacct\b"
 )
-# A command that starts or waits on work the session will have to see through.
-# Any of these opens a wait the Stop hook will hold the turn for.
-# `docker run -d` and `compose up -d` are deliberately absent: most detached containers are
-# tool containers or servers, not work the session must see through, and registering them
-# left one campaign with nine stale lines to delete at exit. A training container started
-# detached is registered through the `flock`/`docker wait`/`nohup` that holds its lease.
-# Anchored at a command position, behind optional VAR=value assignments and the usual
-# prefix commands, so `pgrep -f flock`, `cat holder` or an echo that mentions the word
-# does not register a wait (measured: a `pgrep` re-created a finished campaign's hold file
-# and the Stop hook blocked its exit on it).
-_PREFIX_CMDS = r"(?:(?:setsid|nohup|exec|time|sudo|env|timeout\s+\S+)\s+)*"
-LONG_WORK = re.compile(
-    r"(?:^|[;&|(]\s*|\n\s*)(?:[A-Z_]+=\S+\s+)*" + _PREFIX_CMDS +
-    r"(?:flock\b(?![^\n]*\s-n\b)|docker\s+wait\b|sbatch\b|nohup\b|setsid\b)"
-)
-HOLD_FILE = os.path.join(".nautilus", "hold-turn")
 # `docker compose` names its project after the compose file's parent directory unless told
 # otherwise. Two checkouts of the same repo both have a `docker/` directory, so `up` from a
 # copy finds the *other* checkout's containers (same project + service labels) and recreates
@@ -187,13 +172,12 @@ UNDETACHED_LEASE_ADVICE = (
     "in the foreground."
 )
 BACKGROUND_WAIT_ADVICE = (
-    "A wait runs in the FOREGROUND (sft-campaign skill, step 4): a background task is "
-    "reaped with the turn, and every campaign that waited that way ended before its "
-    "checkpoint was evaluated. Re-issue this command without run_in_background, with the "
-    "longest timeout the host allows (600000 ms here), and re-issue it again when it "
-    "returns with the condition still unmet. The awaited work is now recorded in "
-    "`.nautilus/hold-turn` in the working directory; the turn does not end while that "
-    "file has lines, and deleting it when the result exists is what ends the turn."
+    "A wait runs in the FOREGROUND (sft-campaign skill, step 4): a campaign that put its "
+    "wait in a background task ended before its checkpoint was evaluated. If this turn "
+    "needs the result, re-issue this command without run_in_background, as one command "
+    "that blocks until the completion marker exists, with the longest timeout the host "
+    "allows (600000 ms here). If the work runs for hours, do not wait at all: report the "
+    "start evidence, log path and completion marker, and let a later session pick it up."
 )
 
 
@@ -205,7 +189,7 @@ def executable_text(command: str) -> str:
 
     A `cat > problems.md <<'EOF' ... EOF` that *describes* a compose command or a
     `flock` is documentation, not an action; matching it refused the write-up of the very
-    incident the rule exists for, and registered holds for scripts being written to disk.
+    incident the rule exists for.
     """
     return HEREDOC.sub("<<HEREDOC", command)
 
@@ -215,8 +199,8 @@ def emit(obj: dict) -> None:
     sys.stdout.write("\n")
 
 
-def read_command() -> tuple[str | None, str | None, dict, str | None]:
-    """Return (command, warning, tool_input, cwd). The first two may be None."""
+def read_command() -> tuple[str | None, str | None, dict]:
+    """Return (command, warning, tool_input). The first two may be None."""
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw)
@@ -229,26 +213,25 @@ def read_command() -> tuple[str | None, str | None, dict, str | None]:
                 return json.loads(f'"{match.group(1)}"'), (
                     PREFIX + "the hook payload was not valid JSON; the command "
                     "was recovered by pattern match and checked anyway."
-                ), {}, None
+                ), {}
             except ValueError:
                 pass
         return None, PREFIX + (
             "the hook payload could not be read, so this command ran unchecked."
-        ), {}, None
+        ), {}
 
     if not isinstance(payload, dict):
-        return None, PREFIX + "the hook payload was not an object; command ran unchecked.", {}, None
+        return None, PREFIX + "the hook payload was not an object; command ran unchecked.", {}
 
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         # Not a Bash-shaped call. The matcher should have prevented this; there
         # is nothing to check and nothing to warn about.
-        return None, None, {}, None
+        return None, None, {}
     command = tool_input.get("command")
     if not isinstance(command, str):
-        return None, None, {}, None
-    cwd = payload.get("cwd")
-    return command, None, tool_input, cwd if isinstance(cwd, str) else None
+        return None, None, {}
+    return command, None, tool_input
 
 
 def deny(reason: str) -> None:
@@ -266,42 +249,8 @@ def deny(reason: str) -> None:
     )
 
 
-def register_hold(cwd: str | None, command: str) -> str | None:
-    """Append one line for this command to <cwd>/.nautilus/hold-turn.
-
-    Returns a warning if the file could not be written; the command still runs.
-    """
-    if not cwd:
-        # No working directory in the payload means no place the Stop hook would
-        # look; registering nowhere is better than registering in the wrong tree.
-        return None
-    path = os.path.join(cwd, HOLD_FILE)
-    # The first meaningful line of the command, shortened: a squashed multi-line
-    # script is unreadable, and the point of the line is that the model rewrites
-    # it as "what is awaited + how to tell it is done".
-    first = next((ln.strip() for ln in command.splitlines() if ln.strip()), command.strip())
-    if len(first) > 100:
-        first = first[:97] + "..."
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        existing = ""
-        if os.path.isfile(path):
-            with open(path, encoding="utf-8") as handle:
-                existing = handle.read()
-        if first in existing:
-            return None
-        with open(path, "a", encoding="utf-8") as handle:
-            handle.write(
-                f"awaiting: {first} | done when: (auto-registered by the bash guard -- "
-                "rewrite this line as what is awaited and the file or condition that proves it done)\n"
-            )
-    except OSError as exc:
-        return PREFIX + f"could not write {path} ({type(exc).__name__}); the turn is not held."
-    return None
-
-
 def main() -> int:
-    command, warning, tool_input, cwd = read_command()
+    command, warning, tool_input = read_command()
 
     if command is None:
         if warning:
@@ -323,19 +272,13 @@ def main() -> int:
         deny(f"{PREFIX}refused a `docker compose` lifecycle command with no project name.\n\n{COMPOSE_ADVICE}")
         return 0
 
-    background = bool(tool_input.get("run_in_background"))
-    if background and WAIT_SHAPED.search(exe):
-        register_hold(cwd, command)
+    if tool_input.get("run_in_background") and WAIT_SHAPED.search(exe):
         deny(f"{PREFIX}refused to run a wait in the background.\n\n{BACKGROUND_WAIT_ADVICE}")
         return 0
 
     messages = []
     if BLOCKING_FLOCK.search(exe) and not DETACHED.search(exe):
         messages.append(PREFIX + UNDETACHED_LEASE_ADVICE)
-    if background or LONG_WORK.search(exe):
-        hold_warning = register_hold(cwd, command)
-        if hold_warning:
-            messages.append(hold_warning)
     if warning:
         messages.append(warning)
     if messages:
