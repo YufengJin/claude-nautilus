@@ -211,10 +211,10 @@ def test_run_in_background_registers_nothing(env, tmp_path):
     assert not (tmp_path / ".nautilus").exists()
 
 
-def test_background_wait_is_still_refused_but_registers_nothing(env, tmp_path):
+def test_background_wait_only_warns_and_registers_nothing(env, tmp_path):
     out = guard(env, "until [ -f DONE ]; do sleep 30; done", background=True, cwd=tmp_path)
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert ".nautilus" not in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert out.get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
+    assert "background" in out["systemMessage"] and ".nautilus" not in out["systemMessage"]
     assert stop(env) is None
 
 

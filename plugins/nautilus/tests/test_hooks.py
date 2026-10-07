@@ -439,13 +439,13 @@ def _bash(command, *, cwd=None, background=False):
     "tail -F logs/train.log | grep --line-buffered loss",
     "inotifywait -m ckpt/",
 ])
-def test_guard_refuses_a_background_wait(tmp_path, command):
+def test_guard_warns_on_a_background_wait(tmp_path, command):
+    # A warning, not a refusal: the host's own guidance backgrounds `until` loops for
+    # one-shot completion notices, and the user's global rule allows background waits.
     out = _bash(command, cwd=tmp_path, background=True)
-    decision = out["hookSpecificOutput"]
-    assert decision["permissionDecision"] == "deny"
-    reason = decision["permissionDecisionReason"]
-    assert "FOREGROUND" in reason and "run_in_background" in reason and "600000" in reason
-    assert not (tmp_path / ".nautilus").exists(), "a refused command registers nothing"
+    assert "hookSpecificOutput" not in out or out["hookSpecificOutput"].get("permissionDecision") != "deny"
+    assert "background" in out["systemMessage"]
+    assert not (tmp_path / ".nautilus").exists(), "a warning registers nothing"
 
 
 @pytest.mark.parametrize("command", [

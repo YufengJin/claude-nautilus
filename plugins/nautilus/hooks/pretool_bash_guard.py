@@ -12,7 +12,7 @@ both look like they work.
   fallback branch replaced the matched pattern with the words "jq unavailable".
   The model was told it had been blocked but not what to change.
 
-It also refuses a *background* wait (a poll loop, `docker wait`, a blocking
+It also warns about a *background* wait (a poll loop, `docker wait`, a blocking
 `flock` ... with `run_in_background`): waiting is one foreground command that
 blocks until the completion marker exists. It no longer registers turn holds:
 until 2.5.0 it did, from keywords (`nohup`, `flock`, `sbatch`, ...) and from any
@@ -272,11 +272,11 @@ def main() -> int:
         deny(f"{PREFIX}refused a `docker compose` lifecycle command with no project name.\n\n{COMPOSE_ADVICE}")
         return 0
 
-    if tool_input.get("run_in_background") and WAIT_SHAPED.search(exe):
-        deny(f"{PREFIX}refused to run a wait in the background.\n\n{BACKGROUND_WAIT_ADVICE}")
-        return 0
-
     messages = []
+    if tool_input.get("run_in_background") and WAIT_SHAPED.search(exe):
+        # Only a warning: the host's own guidance uses `run_in_background` + an `until` loop
+        # for one-shot completion notices, and the user's global rule allows background waits.
+        messages.append(f"{PREFIX}this is a wait running in the background.\n\n{BACKGROUND_WAIT_ADVICE}")
     if BLOCKING_FLOCK.search(exe) and not DETACHED.search(exe):
         messages.append(PREFIX + UNDETACHED_LEASE_ADVICE)
     if warning:
