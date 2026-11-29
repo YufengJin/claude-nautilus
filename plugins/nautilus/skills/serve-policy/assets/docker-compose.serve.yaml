@@ -1,9 +1,9 @@
 # Policy server. Sibling profile to docker/docker-compose.headless.yaml:
 #
-#     docker compose -f docker/docker-compose.serve.yaml up -d --build
-#     docker compose -f docker/docker-compose.serve.yaml logs      # "Policy server on ws://"
-#     HOST=0.0.0.0 docker compose -f docker/docker-compose.serve.yaml up -d
-#     EXTRA_ARGS=--random-weights docker compose -f docker/docker-compose.serve.yaml up -d
+#     docker compose -p <name>-serve -f docker/docker-compose.serve.yaml up -d --build
+#     docker compose -p <name>-serve -f docker/docker-compose.serve.yaml logs      # "Policy server on ws://"
+#     HOST=0.0.0.0 docker compose -p <name>-serve -f docker/docker-compose.serve.yaml up -d
+#     EXTRA_ARGS=--random-weights docker compose -p <name>-serve -f docker/docker-compose.serve.yaml up -d
 #
 # Copy `environment:` and `volumes:` from the base headless compose verbatim
 # rather than inventing them here. That file is the one that was tested, and the

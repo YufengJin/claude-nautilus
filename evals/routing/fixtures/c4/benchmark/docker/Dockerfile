@@ -3,4 +3,4 @@ RUN apt-get update && apt-get install -y python3 python3-pip python3-dev git lib
 RUN pip3 install --upgrade pip setuptools
 RUN pip3 install mujoco robosuite torch opencv-python
 
-# {{EXTRA_PIP_INSTALLS}}
+# <<<EXTENSION_INSERT_ABOVE>>>

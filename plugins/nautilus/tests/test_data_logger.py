@@ -1,17 +1,9 @@
 """Sweep every data-logger configuration: render it, then verify it runs.
 
-This replaces a hand-run script that was never collected by pytest -- it had a
-`main()` and no test function, so CI never saw it -- and that computed the path
-to the renderer by counting parent directories, got the count wrong, and
-reported twelve identical "no such file" failures with exit status 0. Both
-halves of that are why this is a normal parametrized test module now: pytest
-finds it, and it locates the scripts through the `plugin_root` fixture rather
-than by counting.
-
 Twelve configurations: three backend choices times the four subsets of the two
-optional log types. The point of sweeping rather than spot-checking is that the
-template's conditional blocks interact -- an image block that only compiles when
-the TensorBoard block is also present is the exact failure this catches.
+optional log types. Sweeping rather than spot-checking catches conditional
+blocks that interact -- e.g. an image block that only compiles when the
+TensorBoard block is also present.
 """
 
 from __future__ import annotations
@@ -96,11 +88,7 @@ def test_unknown_feature_is_refused(data_logger_lib, tmp_path):
 
 
 def test_template_is_found_from_any_cwd(data_logger_lib, tmp_path):
-    """The bug this file exists for: the renderer must not depend on the cwd.
-
-    It was invoked from the repo root and resolved its template by counting
-    parents from `__file__`; one extra directory level and every render failed.
-    """
+    """The renderer must resolve its template independent of the cwd."""
     out = tmp_path / "data_logger.py"
     result = subprocess.run(
         [

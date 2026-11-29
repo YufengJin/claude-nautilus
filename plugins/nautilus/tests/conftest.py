@@ -1,10 +1,4 @@
-"""Shared pytest fixtures for nautilus train-pipeline tests.
-
-Run from repo root:
-    pytest tests/ -m "not e2e and not container"           # unit only
-    pytest tests/ -m container                             # container integration
-    pytest tests/ -m e2e                                   # full end-to-end
-"""
+"""Shared pytest fixtures for nautilus tests."""
 from __future__ import annotations
 
 import sys
@@ -17,11 +11,6 @@ TESTS_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = TESTS_DIR / "fixtures"
 
 sys.path.insert(0, str(PLUGIN_ROOT / "lib"))
-
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "container: requires docker daemon and pulled images")
-    config.addinivalue_line("markers", "e2e: full /nautilus:train end-to-end with monitor subagent")
 
 
 @pytest.fixture(scope="session")

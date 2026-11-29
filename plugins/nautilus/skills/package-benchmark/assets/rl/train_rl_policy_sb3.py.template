@@ -1,9 +1,9 @@
 """
 {{PROJECT_NAME}} RL training with stable-baselines3 + nautilus DataLogger.
 
-Rendered by the package-benchmark skill for ALL non-IsaacGym RL benchmarks (both
-dispatcher and sb3 modes), providing a uniform sb3 reference path with
-unified TB + W&B logging via the DataLogger utility at utils/data_logger.py.
+Rendered by the package-benchmark skill as scripts/train_rl_policy.py for RL
+benchmarks in sb3 mode (no in-tree baselines), with TB + W&B logging via the
+DataLogger utility at utils/data_logger.py.
 
 Logging:
     - TensorBoard: always written to <log_dir>/tb/
@@ -13,8 +13,8 @@ Logging:
       final/* keys at training end.
 
 Example:
-    python scripts/train_rl_policy_sb3.py --algo ppo total_timesteps=1_000_000
-    python scripts/train_rl_policy_sb3.py --algo sac total_timesteps=500_000 wandb=my-project
+    python scripts/train_rl_policy.py --algo ppo total_timesteps=1_000_000
+    python scripts/train_rl_policy.py --algo sac total_timesteps=500_000 wandb=my-project
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
-# DataLogger lives at <repo>/utils/data_logger.py, auto-rendered alongside this file.
+# DataLogger lives at <repo>/utils/data_logger.py, rendered by lib/data-logger/render_data_logger.py.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils.data_logger import DataLogger  # noqa: E402
 

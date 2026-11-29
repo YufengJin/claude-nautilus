@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Stop / SubagentStop: refuse to end the turn while this session holds an open wait.
 
-Why this exists. Four sft-campaign sessions ended their turn "while training runs"
-with a status report and never evaluated anything; prose alone did not hold that
-line. So a session that has decided "this turn is pointless without result X" can
+Why this exists: sft-campaign sessions ended their turn "while training runs" with a
+status report and never evaluated anything; prose alone did not hold that line. So
+a session that has decided "this turn is pointless without result X" can
 say so mechanically with `hold.py add`, and this hook keeps the turn open until it
 says `hold.py done`.
 
 Only explicit holds count, and only the caller's own. The state is the
 `hold_state.py` file for this payload's `session_id` -- plus `agent_id` on a
 SubagentStop -- so another session in the same working directory, or the main
-thread's hold, never blocks this stop. (The previous version read a shared
-`<cwd>/.nautilus/hold-turn` that a keyword match on `nohup`/`flock`/... wrote; in
-three weeks it blocked 643 stops, many of them in sessions that had registered
-nothing.)
+thread's hold, never blocks this stop.
 
 A block is not a wall: after BLOCK_CAP consecutive blocks the hold is dropped with
 a warning, so a model that cannot act on the message does not loop. Resolving every

@@ -1,39 +1,19 @@
 #!/usr/bin/env python3
 """Fail if a Markdown file points at a repo path that does not exist.
 
-Progressive disclosure only works if the pointer resolves. A skill that says
-"read references/egl.md when the smoke test fails with libEGL.so.1" is worse
-than saying nothing when that file was renamed: the agent burns a turn, finds
-nothing, and improvises. The previous plugin accumulated fourteen such
-references, including one to a command file that had been deleted.
+Progressive disclosure only works if the pointer resolves: an agent told to read
+a renamed reference burns a turn, finds nothing, and improvises.
 
-Checked: Markdown inline links `[text](target)`, reference definitions
-`[label]: target`, autolinks `<target>`, and -- the important case here --
-**backticked paths**. External schemes (http, https, mailto, ...) are not
-fetched. Bare anchors (`#section`) are skipped.
+Checked: inline links, reference definitions, relative autolinks, and
+**backticked paths** -- the house style writes a pointer as prose with a
+backticked path, not as a Markdown link. Most backticked paths name files in the
+*user's* repo, so a token counts as a pointer only when its first segment is in
+POINTER_ROOTS, directories that can only mean this repo. `scripts/` is absent on
+purpose: every skill has one AND generates one in the target repo, so the token
+is ambiguous and left to review. External schemes and bare anchors are skipped.
 
-Backticks matter because the house style writes a progressive-disclosure
-pointer as prose with a backticked path, not as a Markdown link: "read
-`references/egl.md` only if the smoke test fails with libEGL.so.1". Checking
-only `[](...)` syntax made this gate pass vacuously -- one link checked across
-seventy-six files -- while protecting nothing it was written to protect.
-
-The hard part is that most backticked paths in these files are NOT claims about
-this repo. `docker/entrypoint.sh`, `scripts/run_eval.py`, `src/openpi/models/
-lora.py` and `~/repos/LIBERO/...` all name files in the *user's* repo or in a
-tree the skill is about to generate; asserting their existence here would be
-nonsense, and a gate that cries wolf gets deleted. So a backticked token is
-only treated as a pointer when its first segment is one of POINTER_ROOTS --
-directories that in this repo can only ever mean this repo. `scripts/` is
-deliberately absent from that list: every skill has a `scripts/` directory AND
-generates a `scripts/` directory in the target repo, so the token is genuinely
-ambiguous and is left to human review.
-
-A pointer is resolved against, in order: the containing file's own directory
-(how `references/foo.md` inside a SKILL.md is meant), the plugin root, and the
-repo root. It is reported broken only if it resolves against none of them.
-
-Exit status: 0 if links were found and every local one resolves, 1 otherwise.
+A pointer is resolved against the file's own directory, its skill root, the
+plugin root, then the repo root; it is broken only if none of them has it.
 """
 
 from __future__ import annotations
@@ -87,16 +67,6 @@ POINTER_ROOTS = {
     "plugins",
     "references",
     "skills",
-    # Omitted until 2026-07-28, while the resolver's own docstring said
-    # "Plugin root covers `lib/`, `templates/` and `mcp/`". Four live
-    # pointers -- three train-generator templates and one env-generator --
-    # were therefore never checked, and a rename would have left the
-    # instruction naming them intact and broken.
-    #
-    # Safe by this set's own admission criterion: no skill writes a
-    # `templates/` directory into a target repo, so the token can only mean
-    # this repo. Verified by grep over skills/ before adding.
-    "templates",
 }
 
 # A pointer names a file, so it ends in an extension we ship. This also filters
@@ -147,13 +117,8 @@ def skill_root(source: Path) -> Path | None:
 def resolve_pointer(token: str, source: Path) -> Path | None:
     """First location a backticked pointer resolves to, or None if it resolves nowhere.
 
-    The bases are the anchors a *model* would use, in the order it would try
-    them. `references/foo.md` written inside `skills/x/SKILL.md` means
-    `skills/x/references/foo.md` -- the source's own directory. The same token
-    written inside `skills/x/references/bar.md` still means the same file: a
-    reference doc addresses its siblings from the skill root, not from itself.
-    Plugin root covers `lib/`, `templates/` and `mcp/`; repo root covers
-    `plugins/` and `.github/`.
+    The bases are the anchors a model would try, in order: a reference doc
+    addresses its siblings from the skill root, not from itself.
     """
     bases = [source.parent, skill_root(source), PLUGIN_ROOT, REPO_ROOT]
     for base in bases:
@@ -220,11 +185,6 @@ def main(argv: list[str] | None = None) -> int:
         default=REPO_ROOT,
         help="base for absolute (/-rooted) Markdown links",
     )
-    ap.add_argument(
-        "--no-backticks",
-        action="store_true",
-        help="check only Markdown link syntax (diagnostic; not for CI)",
-    )
     args = ap.parse_args(argv)
 
     roots = [Path(r) for r in args.roots] or DEFAULT_ROOTS
@@ -243,8 +203,6 @@ def main(argv: list[str] | None = None) -> int:
             if not dest.exists():
                 broken.append((source, target, "markdown link"))
 
-        if args.no_backticks:
-            continue
         for token in backtick_pointers(text):
             pointers += 1
             if resolve_pointer(token, source) is None:

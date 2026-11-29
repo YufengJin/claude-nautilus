@@ -10,17 +10,6 @@ Two modes (selected by `format`):
 
   lerobot_hf — container-side probe of the official LeRobotDataset class.
     Requires python >= 3.12 + `lerobot` installed in the policy container.
-
-Public surface:
-    infer_batch_schema(record) -> dict
-    write_spec(spec, path, *, force=False) -> bool
-    probe_hdf5_schema(host_root, hdf5_glob, data_key, obs_keys, action_key) -> dict
-    instantiate_lerobot_in_container(container, repo_id) -> dict
-    assert_python_compatible_for_lerobot(container) -> None
-    ensure_lerobot_installed(container) -> None
-    lookup_benchmark_gripper_convention(name) -> dict | None
-    capture(...) -> Path
-    LoaderInstantiationError, IncompatiblePythonError
 """
 from __future__ import annotations
 
@@ -142,13 +131,12 @@ def probe_hdf5_schema(
     """
     import glob as _glob
     try:
-        import h5py  # noqa: F401  (deferred import — host needs it)
+        import h5py  # deferred: only the HDF5 formats need it, on the host
     except ImportError as e:
         raise LoaderInstantiationError(
             f"h5py not installed on host; install it (`pip install h5py`) before "
             f"running capture: {e}"
         )
-    import h5py
 
     root = _expand_host_root(host_root)
     files = sorted(_glob.glob(f"{root}/{hdf5_glob}"))
@@ -247,8 +235,8 @@ def assert_python_compatible_for_lerobot(container: str) -> None:
             f"container '{container}' has python {actual_str}; "
             f"lerobot requires python >= {min_str}. "
             f"Either rebuild the policy container on a python>=3.12 base "
-            f"(re-run env-generator with a newer base image), or use Mode A "
-            f"(benchmark-native dataset) instead."
+            f"(re-run dockerize-repo with a newer base image), or use a "
+            f"benchmark-native dataset instead."
         )
 
 
@@ -290,11 +278,8 @@ def ensure_lerobot_installed(container: str, *, timeout_s: int = 600) -> None:
     )
 
 
-# `lerobot.common.*` was flattened to `lerobot.*` in lerobot 0.5 -- which is the
-# very release the LEROBOT_MIN_PYTHON >= 3.12 gate above exists for, so pinning
-# the old path meant the probe could only succeed on a version this file already
-# refuses to run. Try both, newest first, and report every path tried when none
-# imports rather than the last exception alone.
+# lerobot 0.5 (the release the >= 3.12 gate is for) flattened `lerobot.common.*`
+# to `lerobot.*`. Try both, newest first, and report every path tried.
 _LEROBOT_PROBE = r"""
 import importlib, json, sys
 repo_id = sys.argv[1]
@@ -416,7 +401,7 @@ def capture(
             record_paths=list(loader_options.get("record_paths", [])),
         )
 
-    # Mode A bonus: copy gripper_convention from linked benchmark if available
+    # benchmark-native: copy gripper_convention from the linked benchmark
     gripper = None
     if source == "benchmark-native" and linked_benchmark:
         gripper = lookup_benchmark_gripper_convention(linked_benchmark)

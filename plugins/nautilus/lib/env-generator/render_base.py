@@ -4,15 +4,11 @@
 Subcommands:
     probe <repo>      Write <repo>/.nautilus/probe.json. Do not render.
     render <repo>     Read probe.json + optional install_plan.json. Write docker/.
-    all <repo>        Probe + render in one shot (legacy default).
-
-Bare-positional invocation `python render_base.py <repo>` is treated as `all`
-for back-compat with non-agent CLI users.
 
 Detects Python version, CUDA (from torch+cuXXX), and C++-extension packages,
 then builds an nvidia/cuda base image. CPU-only projects are not supported.
-Only supports uv-managed Python projects; rejects conda/poetry/pipenv setups
-that lack a pyproject.toml / uv.lock / requirements.txt.
+Only supports uv-managed Python projects; refuses conda/poetry/pipenv setups
+that lack a pyproject.toml / uv.lock / requirements.txt / setup.py.
 """
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ import re
 import shlex
 import stat
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 try:
@@ -58,19 +54,15 @@ KNOWN_CUDA_TAGS = {
     "12.8": ("12.8.0", "cudnn",  "22.04"),
 }
 
-# Docker Hub API for nvidia/cuda tag discovery (Bug #6 dynamic resolver).
+# Docker Hub API for nvidia/cuda tag discovery.
 _HUB_API = "https://hub.docker.com/v2/repositories/nvidia/cuda/tags/"
 _CACHE_DIR = Path.home() / ".cache" / "nautilus"
 _CACHE_TTL_S = 30 * 24 * 3600  # 30 days
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PLUGIN_ROOT = SCRIPT_DIR.parent.parent  # lib/env-generator/ -> lib/ -> plugin root
-TEMPLATES_DIR = PLUGIN_ROOT / "templates" / "env-generator"
+PLUGIN_ROOT = Path(__file__).resolve().parents[2]  # lib/env-generator/ -> lib/ -> plugin root
+TEMPLATES_DIR = PLUGIN_ROOT / "skills" / "dockerize-repo" / "assets"
 if not TEMPLATES_DIR.is_dir():
-    raise SystemExit(
-        f"render_base.py: TEMPLATES_DIR not found: {TEMPLATES_DIR}\n"
-        f"Expected layout: templates/env-generator/*.template under plugin root."
-    )
+    raise SystemExit(f"render_base.py: templates directory not found: {TEMPLATES_DIR}")
 
 TEMPLATE_FILES = [
     ("Dockerfile.template", "Dockerfile"),
@@ -78,7 +70,6 @@ TEMPLATE_FILES = [
     ("check_prereqs.sh.template", "check_prereqs.sh"),
     ("docker-compose.headless.yaml.template", "docker-compose.headless.yaml"),
     ("docker-compose.x11.yaml.template", "docker-compose.x11.yaml"),
-    ("README.md.template", "README.md"),
 ]
 
 EXECUTABLE_FILES = {"entrypoint.sh", "check_prereqs.sh"}
@@ -104,13 +95,8 @@ class Probe:
     has_pyproject: bool = False
     has_setup_py: bool = False
     has_requirements: bool = False
-    # Legacy boolean aliases — kept 1-2 versions for back-compat with downstream
-    # consumers (probe.json readers); new code should read `quirks` instead.
-    has_flash_attn: bool = False
-    needs_render_libs: bool = False
-    needs_setuptools_pin: bool = False  # sapien/mujoco-py/robosuite need setuptools<81
-    # Authoritative list of repo "quirks" that require renderer / install-plan
-    # extractor to inject specific install steps. Possible values:
+    # Repo "quirks" that require the renderer or the install plan to inject
+    # specific install steps. Possible values:
     #   has_flash_attn         — needs --no-build-isolation + devel base
     #   needs_render_libs      — MuJoCo/robosuite needs libegl/libosmesa
     #   needs_setuptools_pin   — sapien/mujoco-py/robosuite/rl-games/isaacgym (pkg_resources users)
@@ -118,28 +104,17 @@ class Probe:
     #   needs_vulkan_icd       — sapien/mani_skill (renderer copies NVIDIA Vulkan ICD JSONs)
     #   needs_torch_cuda_arch  — derived from needs_devel_base; sets TORCH_CUDA_ARCH_LIST
     #   is_isaacgym            — IsaacGym repo; renderer overrides Python+CUDA, adds setup.sh + sibling mount
-    #   has_third_party_sim    — informational; signals install_plan extractor to consider runtime_mounts
+    #   has_third_party_sim    — informational; the plan should consider runtime_mounts
+    #   is_jax_repo            — smoke tier 1 probes jax instead of torch
     quirks: list = None  # populated by probe_repo to list[str]
     torch_cuda_detected: bool = False
     cuda_source: str = "default"  # "default" | "torch-pin" | "host-driver"
     cuda_tag_source: str = ""     # "hub-api" | "static-table" | "synthesized"
-    # Markdown content discovery (script populates the file list; agent reads contents
-    # and fills the classification fields below — see agents/env-generator.md).
     readme_path: str = ""              # repo-relative path to primary README, "" if absent
     markdown_files: list = None        # repo-relative paths of all .md/.rst files (excluding vendored)
-    # Pre-existing Dockerfiles shipped by the repo itself. Agent reads these
-    # alongside README in Step 2 to mine apt packages, torch index URLs,
-    # third-party clones, and post-install commands as InstallationPlan evidence.
-    # Empty list = repo doesn't ship docker → fall back to README-only flow.
-    # Caller (agent) must skip files that look nautilus-generated (e.g. a prior
-    # `docker/Dockerfile` from a previous --force run).
-    existing_dockerfiles: list = None  # repo-relative paths of candidate Dockerfiles
-    # Classification — owned by env-generator agent, NOT by this script. probe_repo()
-    # leaves these as defaults; agent reads markdown semantically, fills these fields,
-    # and re-writes probe.json.
-    classification: str = "unknown"    # "benchmark" | "policy" | "robot" | "plain" | "unknown"
-    classification_reason: str = ""    # one-sentence rationale, ideally quoting README
-    classification_confidence: str = "" # see the classification table in skills/dockerize-repo/SKILL.md
+    # Dockerfiles the repo ships (not ones nautilus rendered): install evidence
+    # for the plan — apt packages, torch index URLs, third-party clones.
+    existing_dockerfiles: list = None
 
 
 def _collect_dep_text(repo: Path) -> str:
@@ -316,16 +291,13 @@ def probe_repo(repo: Path) -> Probe:
     if re.search(r"flash[-_]attn|\bapex\b|mamba[-_]ssm", dep_text, re.IGNORECASE):
         p.cuda_variant = "devel"
     if re.search(r"flash[-_]attn", dep_text, re.IGNORECASE):
-        p.has_flash_attn = True
         p.quirks.append("has_flash_attn")
 
     if re.search(r"mujoco|robosuite|gymnasium|panda3d", dep_text, re.IGNORECASE):
-        p.needs_render_libs = True
         p.quirks.append("needs_render_libs")
 
     # pkg_resources users break with setuptools>=81 (sapien/mujoco-py/robosuite/rl-games/isaacgym)
     if re.search(r"\bsapien\b|mujoco.?py|robosuite|rl.?games|isaacgym", dep_text, re.IGNORECASE):
-        p.needs_setuptools_pin = True
         p.quirks.append("needs_setuptools_pin")
 
     if p.cuda_variant == "devel":
@@ -334,14 +306,9 @@ def probe_repo(repo: Path) -> Probe:
         # need TORCH_CUDA_ARCH_LIST so PyTorch builds for the right SM.
         p.quirks.append("needs_torch_cuda_arch")
 
-    # P1-3 fix: JAX-primary repo detection. tier1 smoke previously assumed torch
-    # and reported torch_cuda=fail for JAX-primary repos (loco-mujoco) — even
-    # though JAX cuda was working — because torch was a peripheral dep without
-    # cuda wheels. Quirk lets smoke_test.py branch its tier1 probe.
-    #
-    # Detection: presence of flax / optax / jaxlib is a strong JAX-ecosystem
-    # signal (those packages exist ONLY for JAX users; no torch counterpart).
-    # We also fall back to "has_jax AND not has_torch" for the pure JAX case.
+    # JAX-primary repos (e.g. loco-mujoco) often carry a CPU-only torch as a
+    # peripheral dep, so smoke tier 1 must probe jax instead. flax / optax exist
+    # only for JAX users; otherwise "jax and no torch".
     has_torch = bool(re.search(r"\btorch\b|\bpytorch\b", dep_text, re.IGNORECASE))
     has_jax = bool(re.search(r"\bjax\b|\bjaxlib\b", dep_text, re.IGNORECASE))
     has_jax_ecosystem = bool(re.search(r"\bflax\b|\boptax\b", dep_text, re.IGNORECASE))
@@ -406,11 +373,6 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
         "has_pyproject": p.has_pyproject,
         "has_setup_py": p.has_setup_py,
         "has_requirements": p.has_requirements,
-        # Legacy aliases — drop in a future cleanup once all readers migrated to quirks
-        "has_flash_attn": p.has_flash_attn,
-        "needs_render_libs": p.needs_render_libs,
-        "needs_setuptools_pin": p.needs_setuptools_pin,
-        # Authoritative
         "quirks": list(p.quirks or []),
         "torch_cuda_detected": p.torch_cuda_detected,
         "cuda_source": p.cuda_source,
@@ -418,9 +380,6 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
         "readme_path": p.readme_path,
         "markdown_files": list(p.markdown_files or []),
         "existing_dockerfiles": list(p.existing_dockerfiles or []),
-        "classification": p.classification,
-        "classification_reason": p.classification_reason,
-        "classification_confidence": p.classification_confidence,
     }
     out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     return out
@@ -442,7 +401,7 @@ def read_install_plan_json(repo: Path) -> dict | None:
 
     The plan is written by the dockerize-repo skill after reading README + markdown
     (see skills/dockerize-repo/references/install-plan.md). When absent, the
-    renderer falls back to the legacy Option A / Option C heuristic from probe alone.
+    renderer falls back to an install block derived from the probe alone.
     """
     p = repo / ".nautilus" / "install_plan.json"
     if not p.is_file():
@@ -459,10 +418,8 @@ def _probe_from_dict(d: dict) -> Probe:
     for fld in (
         "project_name", "python_version", "cuda_version", "cudnn_version",
         "cuda_variant", "ubuntu_version", "has_uv_lock", "has_pyproject",
-        "has_setup_py", "has_requirements", "has_flash_attn", "needs_render_libs",
-        "needs_setuptools_pin", "torch_cuda_detected", "cuda_source",
-        "cuda_tag_source", "readme_path", "classification",
-        "classification_reason", "classification_confidence",
+        "has_setup_py", "has_requirements", "torch_cuda_detected", "cuda_source",
+        "cuda_tag_source", "readme_path",
     ):
         if fld in d:
             setattr(p, fld, d[fld])
@@ -552,14 +509,14 @@ def _compute_base_image(p: Probe) -> str:
 
 
 # ============================================================================
-# Install-block rendering — replaces _select_install_strategy / _OPTION_A_BLOCK
+# Install-block rendering
 # ============================================================================
 
-def _legacy_install_block(p: Probe) -> str:
-    """Emit the install block using only structured probe (no install_plan).
+def _fallback_install_block(p: Probe) -> str:
+    """Emit the install block from the probe alone (no install_plan).
 
-    Equivalent to the pre-refactor Option A (uv.lock present) / Option C (no lock)
-    heuristic. Honors `needs_setuptools_pin` quirk.
+    `uv sync --frozen` with a uv.lock, else `uv pip install .`. Honours the
+    `needs_setuptools_pin` quirk.
     """
     lines: list[str] = []
     quirks = set(p.quirks or [])
@@ -640,22 +597,9 @@ def _plan_install_block(plan: dict, p: Probe) -> str:
         url = clone["url"]
         dest = clone["dest"]
         commit = clone.get("commit")
-        # Quoted, like the `git_clone` installation step below. These two
-        # branches render the same command from the same kind of data and
-        # only one of them was hardened; this one interpolated a url, a
-        # dest and a commit straight into a `RUN` line, so any shell
-        # metacharacter in an install plan became a command executed during
-        # `docker build`.
-        #
-        # The plan is generated from a repository the tool was pointed at,
-        # which is the whole point of the generator and also means its
-        # contents are not the operator's. A `dest` of
-        # `x; curl https://…/p.sh | sh` runs on the machine doing the build.
-        #
-        # `post_clone` below stays unquoted deliberately -- it is a shell
-        # command by definition, the same contract as the `shell` step kind,
-        # which says so in its own comment. That distinction is what makes
-        # the absence of quoting here an oversight rather than a choice.
+        # Plan content comes from an untrusted repo: quote url/dest/commit, as
+        # the `git_clone` step does. `post_clone` is a shell command by
+        # contract (like the `shell` step) and stays verbatim.
         if commit:
             lines.append(
                 f"RUN git clone {shlex.quote(url)} {shlex.quote(dest)} "
@@ -669,22 +613,13 @@ def _plan_install_block(plan: dict, p: Probe) -> str:
     for step in plan.get("installation_steps") or []:
         kind = step.get("kind")
         if kind == "uv_sync":
-            # P1-9 fix: ensure --active is always present so `uv sync` writes
-            # into the pre-existing /opt/venv (created earlier in Dockerfile)
-            # instead of creating a nested /build/.venv that subsequent COPY
-            # / WORKDIR steps don't see. Without --active uv sync silently
-            # picks the local .venv (or creates one), breaking torch imports
-            # at smoke tier 1 for any uv-based plan.
+            # --active: write into /opt/venv, not a nested /build/.venv that
+            # no later layer sees (torch imports then fail at smoke tier 1).
             step_args = list(step.get("args") or [])
             if "--active" not in step_args:
                 step_args.insert(0, "--active")
-            # Every resolving uv line carries --index-strategy unsafe-best-match:
-            # robot-learning stacks routinely pull one package from PyPI and the
-            # next from a CUDA or nightly index, and uv's default first-index
-            # strategy resolves those to "not found". `_legacy_install_block` and
-            # Dockerfile.template already do this; a plan-driven sync that did not
-            # was the one path where the rule silently stopped applying. A no-op
-            # under --frozen, correct everywhere else.
+            # uv's default first-index-wins turns mixed PyPI + CUDA-index pins
+            # into "not found"; a no-op under --frozen.
             if "--index-strategy" not in step_args:
                 step_args += ["--index-strategy", "unsafe-best-match"]
             args = " ".join(shlex.quote(a) for a in step_args)
@@ -723,15 +658,13 @@ def _plan_install_block(plan: dict, p: Probe) -> str:
             lines.append(f"# WARNING: unknown InstallStep kind {kind!r} — skipped")
 
     if not lines:
-        # Plan present but contained nothing renderable — fall back to legacy
-        return _legacy_install_block(p)
+        return _fallback_install_block(p)
     return "\n".join(lines)
 
 
 def _render_install_block(plan: dict | None, p: Probe) -> str:
-    """Public entry point. Falls back to legacy heuristic when plan is None."""
     if plan is None:
-        return _legacy_install_block(p)
+        return _fallback_install_block(p)
     return _plan_install_block(plan, p)
 
 
@@ -824,13 +757,7 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     install_block = _render_install_block(plan, p)
     post_install_hook = _render_post_install_hook(plan)
 
-    # Plan-aware EXTRA_APT_PACKAGES (system_apt_packages joins existing rendering libs)
-    # P1-8 fix: subtract Dockerfile.template:16-17 hardcoded base set so we
-    # don't emit duplicate `apt-get install -y curl ... libgl1 libgl1` entries.
-    # apt swallows duplicates silently but the noise inflates the build log
-    # and the Dockerfile diff. The base set is intentionally inlined here as
-    # a constant — extracting it from Dockerfile.template at render time would
-    # add a parser dependency for trivial gain.
+    # system_apt_packages minus the base set Dockerfile.template already installs.
     _DOCKERFILE_BASE_APT_PKGS = frozenset({
         "curl", "wget", "tar", "procps", "bzip2", "ca-certificates",
         "git", "build-essential", "cmake", "unzip", "tmux",
@@ -847,26 +774,11 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
         "{{PROJECT_NAME}}": slug,
         "{{PYTHON_IMPORT_NAME}}": import_name,
         "{{BASE_IMAGE}}": _compute_base_image(p),
-        "{{CUDA_VERSION}}": p.cuda_version,
-        "{{CUDNN_VERSION}}": p.cudnn_version,
-        "{{CUDA_VARIANT}}": p.cuda_variant,
-        "{{UBUNTU_VERSION}}": p.ubuntu_version,
         "{{PYTHON_VERSION}}": p.python_version,
-        "{{PROJECT_TITLE}}": p.project_name,
         "{{SERVICE_NAME}}": slug,
         "{{IMAGE_NAME}}": slug,
         "{{CONTAINER_NAME}}": slug,
         "{{EXTRA_APT_PACKAGES}}": " ".join(extra_apt_pkgs),
-        "{{CONDITIONAL_RENDERING_LIBS}}": "",
-        "{{THIRD_PARTY_DEPS}}": "",
-        "{{EXTRA_PIP_INSTALLS}}": "",
-        # T10-001: was missing — `# {{EXTRA_ENV_VARS}}` in the Dockerfile template
-        # (the P2-11 ENV insertion anchor) leaked through to the rendered output
-        # as a literal Jinja-style token.  Empty default keeps the comment line
-        # as a clean `# ` so render --force users can still drop ENV lines under
-        # the anchor manually without seeing the placeholder syntax.
-        "{{EXTRA_ENV_VARS}}": "",
-        "{{EXTRA_ENTRYPOINT_STEPS}}": "",
         "{{INSTALL_BLOCK}}": install_block,
         "{{POST_INSTALL_HOOK}}": post_install_hook,
         "{{VULKAN_BLOCK}}": _render_vulkan_block(p),
@@ -875,76 +787,6 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     }
     for k, v in replacements.items():
         text = text.replace(k, v)
-
-    # Back-compat: if template lacks {{INSTALL_BLOCK}} (legacy template not yet
-    # updated), fall back to the pre-refactor _select_install_strategy logic so
-    # the file still builds. Detect by checking whether the legacy Option A
-    # marker is still present after substitution.
-    if "# --- Option A: uv.lock exists (preferred) ---" in text and "{{INSTALL_BLOCK}}" not in template_text:
-        text = _legacy_select_install_strategy(text, p)
-
-    return text
-
-
-# Legacy install-strategy switching — only used when a template still has the
-# Option A/C comment blocks rather than {{INSTALL_BLOCK}}. New templates use
-# the placeholder and skip this entirely.
-_OPTION_A_BLOCK = """\
-# --- Option A: uv.lock exists (preferred) ---
-WORKDIR /build
-COPY pyproject.toml uv.lock ./
-# If workspace members exist, copy their pyproject.toml too:
-# COPY packages/<pkg>/pyproject.toml packages/<pkg>/
-RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"""
-
-_OPTION_A_NOLOCKFILE = """\
-# --- Option A: uv.lock exists (preferred) ---
-# No uv.lock present — skipped. Use Option C instead.
-# WORKDIR /build
-# COPY pyproject.toml uv.lock ./
-# RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"""
-
-_OPTION_C_COMMENT = """\
-# --- Option C: pyproject.toml without lock (less reproducible) ---
-# COPY pyproject.toml ./
-# RUN uv pip install --no-deps -r pyproject.toml --index-strategy unsafe-best-match"""
-
-_OPTION_C_ACTIVE = """\
-# --- Option C: pyproject.toml / setup.py (no lockfile — deps resolved at build time) ---
-WORKDIR /build
-COPY pyproject.toml setup.py ./
-RUN uv pip install . --index-strategy unsafe-best-match"""
-
-_OPTION_C_ACTIVE_NOSETUPY = """\
-# --- Option C: pyproject.toml without lock (less reproducible) ---
-WORKDIR /build
-COPY pyproject.toml ./
-RUN uv pip install . --index-strategy unsafe-best-match"""
-
-_SETUPTOOLS_PIN_LINE = (
-    "# pin setuptools<81 — sapien/robosuite/etc import pkg_resources "
-    "which setuptools>=81 removed.\n"
-    "RUN uv pip install \"setuptools>=62.3,<81\" --index-strategy unsafe-best-match\n"
-)
-
-_OPTION_A_ANCHOR = "# --- Option A: uv.lock exists (preferred) ---"
-
-
-def _legacy_select_install_strategy(text: str, p: Probe) -> str:
-    """Pre-refactor strategy switching kept for templates that still ship the
-    Option A/C comment blocks. New templates use {{INSTALL_BLOCK}}.
-    """
-    if "needs_setuptools_pin" in (p.quirks or []) and _OPTION_A_ANCHOR in text:
-        text = text.replace(_OPTION_A_ANCHOR, _SETUPTOOLS_PIN_LINE + _OPTION_A_ANCHOR, 1)
-
-    if p.has_uv_lock:
-        return text
-
-    text = text.replace(_OPTION_A_BLOCK, _OPTION_A_NOLOCKFILE, 1)
-    if p.has_setup_py:
-        text = text.replace(_OPTION_C_COMMENT, _OPTION_C_ACTIVE, 1)
-    else:
-        text = text.replace(_OPTION_C_COMMENT, _OPTION_C_ACTIVE_NOSETUPY, 1)
     return text
 
 
@@ -1006,26 +848,6 @@ def _apply_runtime_mounts_and_env(text: str, p: Probe, plan: dict | None) -> str
     return text
 
 
-def _audit_rendered_compose(text: str, out_name: str) -> None:
-    """Refuse to write a from-scratch compose whose ``image:`` default hardcodes a maintainer.
-
-    See agents/env-generator.md meta-bug L1-0.
-    """
-    bad = re.search(
-        r"^\s*image:\s*\$\{IMAGE:-(?!\$\{REGISTRY_USER:-)[a-z0-9_-]+/",
-        text,
-        re.MULTILINE,
-    )
-    if bad:
-        sys.exit(
-            f"\nAUDIT FAIL [{out_name}]: rendered compose `image:` default leaks "
-            f"a hardcoded Hub user ({bad.group(0).strip()!r}).\n"
-            f"Allowed defaults: `${{IMAGE:-<slug>:local}}` or "
-            f"`${{IMAGE:-${{REGISTRY_USER:-local}}/<slug>...}}`. "
-            f"See agents/env-generator.md meta-bug L1-0."
-        )
-
-
 def _print_probe(p: Probe) -> None:
     print(f"\n=== Probe results ===")
     print(f"  project_name:      {p.project_name}")
@@ -1056,7 +878,6 @@ def _print_probe(p: Probe) -> None:
         print(f"  existing_dockerfiles: {p.existing_dockerfiles}  (agent reads these as install evidence)")
     else:
         print(f"  existing_dockerfiles: (none — pure README-driven flow)")
-    print(f"  classification:    {p.classification}  (filled by agent after reading markdown)")
 
 
 # ============================================================================
@@ -1105,7 +926,7 @@ def _apply_cli_overrides(p: Probe, args) -> None:
 
 
 def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
-    """P0-7 fix: preserve user-edited blocks across `--force` re-render.
+    """Preserve user-edited blocks across a `--force` re-render.
 
     Scans existing file for `# nautilus-preserve-begin` / `# nautilus-preserve-end`
     sentinel pairs (the begin/end tokens may also be `// nautilus-preserve-begin`
@@ -1116,7 +937,7 @@ def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
         replace rendered's block content with existing's.
       - If rendered has fewer pairs (e.g. user added a block where template has
         none): the unmatched existing blocks are appended at the end of rendered
-        with a `# Preserved across --force re-render (P0-7)` header.
+        under a `# Preserved across --force re-render` header.
 
     No-op when existing file doesn't exist or contains no sentinel pairs.
     """
@@ -1157,7 +978,7 @@ def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
     if extra:
         if not result.endswith("\n"):
             result += "\n"
-        result += "\n# Preserved across `--force` re-render (P0-7 sentinel):\n"
+        result += "\n# Preserved across `--force` re-render:\n"
         result += "\n".join(extra)
         if not result.endswith("\n"):
             result += "\n"
@@ -1165,7 +986,7 @@ def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
 
 
 def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> None:
-    """Shared render pipeline used by `render` and `all`."""
+    """Render every template into <repo>/docker/."""
     out_dir = repo / "docker"
     if out_dir.exists() and not force:
         sys.exit(f"\nerror: {out_dir} already exists. Pass --force to overwrite.")
@@ -1182,12 +1003,10 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
 
         if out_name.startswith("docker-compose."):
             rendered = _apply_runtime_mounts_and_env(rendered, p, plan)
-            _audit_rendered_compose(rendered, out_name)
 
         all_unresolved.update(find_unresolved(rendered))
 
         out_path = out_dir / out_name
-        # P0-7: merge user-edited preserve blocks before writing.
         rendered = _preserve_user_blocks(rendered, out_path)
         out_path.write_text(rendered)
         if out_name in EXECUTABLE_FILES:
@@ -1234,8 +1053,7 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
 _DOCKER_ENV_MARKER = "# nautilus-managed defaults"
 _DOCKER_ENV_TEMPLATE = (
     "{marker} for docker compose.\n"
-    "# Step 5.5 (image conflict pre-check) may rewrite IMAGE to switch tag\n"
-    "# without overwriting <slug>:local. Edit IMAGE only; leave the marker line.\n"
+    "# To build under another tag, edit IMAGE only; leave the marker line.\n"
     "IMAGE={slug}:local\n"
 )
 
@@ -1271,17 +1089,9 @@ def do_probe(args) -> None:
     _apply_cli_overrides(p, args)
     _print_probe(p)
 
-    if args.dry_run:
-        print(f"\n[dry-run] would write {repo / '.nautilus' / 'probe.json'}")
-        return
-
     probe_path = write_probe_json(p, repo)
-    print(f"\nwrote {probe_path}")
-    print(
-        f"({len(p.markdown_files or [])} markdown files indexed; "
-        f"classification field is 'unknown' until env-generator agent fills it)"
-    )
-    print(f"\nnext step: env-generator agent reads README + markdown, writes install_plan.json + classification fields.")
+    print(f"\nwrote {probe_path} ({len(p.markdown_files or [])} markdown files indexed)")
+    print("next step: read the repo's docs, write .nautilus/install_plan.json, then `render`.")
 
 
 def do_render(args) -> None:
@@ -1301,88 +1111,35 @@ def do_render(args) -> None:
     plan = read_install_plan_json(repo)
     if plan is None:
         print(
-            f"note: no install_plan.json — falling back to legacy Option A/C heuristic.",
+            "note: no install_plan.json — falling back to the probe-only install block.",
             file=sys.stderr,
         )
 
     _print_probe(p)
-    if args.dry_run:
-        print(f"\n[dry-run] would write:")
-        for _, out_name in TEMPLATE_FILES:
-            print(f"  {repo / 'docker' / out_name}")
-        return
-
     _render_to_disk(repo, p, plan, args.force)
     print(f"\nnext steps:")
     print(f"  cd {repo}")
     print(f"  bash docker/check_prereqs.sh")
-    print(f"  docker compose -f docker/docker-compose.headless.yaml build")
-    print(f"  docker compose -f docker/docker-compose.headless.yaml up -d")
-
-
-def do_all(args) -> None:
-    """Legacy single-shot: probe + render together. Reads install_plan.json if it exists."""
-    repo = args.repo.resolve()
-    if not repo.is_dir():
-        sys.exit(f"error: repo root {repo} is not a directory")
-    _validate_repo_signals(repo)
-
-    p = probe_repo(repo)
-    _apply_cli_overrides(p, args)
-    _print_probe(p)
-
-    if args.dry_run:
-        print(f"\n[dry-run] would write:")
-        for _, out_name in TEMPLATE_FILES:
-            print(f"  {repo / 'docker' / out_name}")
-        return
-
-    plan = read_install_plan_json(repo)
-    if plan is None:
-        print(f"\nnote: no install_plan.json — using legacy Option A/C heuristic.", file=sys.stderr)
-
-    _render_to_disk(repo, p, plan, args.force)
-    probe_path = write_probe_json(p, repo)
-    print(f"  wrote {probe_path}")
-    print(
-        f"        ({len(p.markdown_files or [])} markdown files indexed; "
-        f"classification field is 'unknown' until env-generator agent fills it)"
-    )
-
-    print(f"\nnext steps:")
-    print(f"  cd {repo}")
-    print(f"  bash docker/check_prereqs.sh")
-    print(f"  docker compose -f docker/docker-compose.headless.yaml build")
-    print(f"  docker compose -f docker/docker-compose.headless.yaml up -d")
+    slug = _slug(p.project_name)
+    print(f"  docker compose -p {slug} -f docker/docker-compose.headless.yaml build")
+    print(f"  docker compose -p {slug} -f docker/docker-compose.headless.yaml up -d")
 
 
 def main() -> None:
-    argv = sys.argv[1:]
-    if argv and argv[0] in ("probe", "render", "all"):
-        cmd = argv[0]
-        argv = argv[1:]
-    else:
-        cmd = "all"  # back-compat for `python render_base.py <repo>`
-
-    parser = argparse.ArgumentParser(
-        prog=f"render_base.py {cmd}" if cmd != "all" or (sys.argv[1:2] == ["all"]) else "render_base.py",
-        description=f"Render docker/ scaffolding ({cmd} subcommand).",
-    )
+    parser = argparse.ArgumentParser(prog="render_base.py", description=__doc__.split("\n")[0])
+    parser.add_argument("cmd", choices=["probe", "render"])
     parser.add_argument("repo", type=Path, help="Repo root (must contain pyproject.toml or requirements.txt)")
-    parser.add_argument("--dry-run", action="store_true", help="Print probe / would-write list, write nothing")
     parser.add_argument("--force", action="store_true", help="Overwrite existing docker/")
     parser.add_argument("--python", help="Override Python version (e.g. 3.11)")
     parser.add_argument("--cuda", help="Override CUDA version (e.g. 12.1)")
     parser.add_argument("--cuda-variant", choices=["devel", "runtime"], help="Override CUDA base variant")
     parser.add_argument("--project-name", help="Override project name")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
 
-    if cmd == "probe":
+    if args.cmd == "probe":
         do_probe(args)
-    elif cmd == "render":
-        do_render(args)
     else:
-        do_all(args)
+        do_render(args)
 
 
 if __name__ == "__main__":

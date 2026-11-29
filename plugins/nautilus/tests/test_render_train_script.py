@@ -45,7 +45,10 @@ def test_render_robomimic_inlines_h5py_reader(policy_spec, dataset_spec_maniskil
 # C.2 lerobot_hf reader inlined
 def test_render_lerobot_inlines_official_loader(policy_spec, dataset_spec_lerobot):
     out = rts.render(policy_spec, dataset_spec_lerobot, "/workspace/openpi")
-    assert "from lerobot.common.datasets.lerobot_dataset import LeRobotDataset" in out
+    # lerobot >= 0.5 (the only versions the python >= 3.12 gate admits) moved
+    # the class out of lerobot.common; the reader must try the new path first.
+    assert "lerobot.datasets.lerobot_dataset" in out
+    assert "LeRobotDataset(" in out
     assert "'lerobot/aloha_sim_insertion_human'" in out
 
 
@@ -180,6 +183,15 @@ def test_render_hydra_mode_uses_hydra_template(policy_spec, dataset_spec_maniski
     ast.parse(out)
 
 
+# C.19b every placeholder is substituted, in both modes and every format
+@pytest.mark.parametrize("hydra_mode", [False, True])
+def test_render_leaves_no_placeholder(policy_spec, dataset_spec_maniskill,
+                                      dataset_spec_lerobot, hydra_mode):
+    for spec in (dataset_spec_maniskill, dataset_spec_lerobot):
+        out = rts.render(policy_spec, spec, "/workspace/openpi", hydra_mode=hydra_mode)
+        assert "{{" not in out, [l for l in out.splitlines() if "{{" in l]
+
+
 # C.20 default mode does NOT include Hydra-mode markers
 def test_render_default_mode_no_hydra(policy_spec, dataset_spec_maniskill):
     out = rts.render(policy_spec, dataset_spec_maniskill, "/workspace/openpi", hydra_mode=False)
@@ -209,13 +221,7 @@ def test_render_adapter_target_dotted(policy_spec, dataset_spec_maniskill):
 # --- a dataset name is not automatically a Python module name ---------------
 #
 # Hydra instantiates the generated adapter by dotted path, so the script's own
-# filename becomes an import path. A dataset called `libero-spatial` produced
-# `scripts.train_libero-spatial.NautilusAdapterDataset` -- a syntax error at
-# the import, and the training script died at startup.
-#
-# Normalised where the FILENAME is built, not only where the import target is:
-# sanitising the target alone would leave it pointing at a file still named
-# with a hyphen, i.e. a second unimportable name instead of one.
+# filename becomes an import path (see render_train_script._module_safe).
 
 @pytest.mark.parametrize(
     "raw,expected",

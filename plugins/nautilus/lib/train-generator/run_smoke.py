@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """Run the rendered training script for ~8 steps inside the policy container,
 verify a checkpoint is saved and the loss line was emitted at least once.
-
-Public surface:
-    assemble_smoke_cmd(framework, entry_script_in_container, *, max_steps, output_dir) -> list[str]
-    parse_loss_lines(stdout) -> list[float]
-    assert_ckpt_saved(container, output_dir) -> str
-    run_smoke(...) -> SmokeResult
-    SmokeFailure
 """
 from __future__ import annotations
 
@@ -76,52 +69,30 @@ def stamp_marker(container: str, output_dir: str) -> str:
     return marker
 
 
-def assert_ckpt_saved(container: str, output_dir: str, *, marker: str | None = None) -> str:
+def assert_ckpt_saved(container: str, output_dir: str, *, marker: str) -> str:
     """Verify THIS RUN wrote a checkpoint under output_dir; return its path.
 
-    `marker` is a path inside the CONTAINER, created before the trainer ran;
-    only checkpoints newer than it count. Without it the
-    probe accepted any checkpoint-like file already lying under
-    `output_dir` -- so re-running smoke in a container where an earlier run
-    left `/tmp/nautilus-smoke/model.ckpt` made a trainer that crashed before
-    saving anything report success. A failure path that returns success is
-    the worst kind here, because the smoke test is what certifies the
-    generated training script.
-
-    `-newer <file>` and NOT `-newermt @<epoch>`. `-newermt` is a GNU
-    extension: BusyBox answers `find: unrecognized: -newermt`, and with
-    stderr swallowed by the `2>/dev/null` below that becomes an empty
-    result, i.e. EVERY smoke run failing for want of a checkpoint it did
-    write. Measured on alpine:3 -- the first version of this fix did exactly
-    that, and all 306 unit tests passed while it did. `-newer` is POSIX and
-    both implementations accept it.
-    
-    Comparing two files inside the container also removes the host/container
-    clock question rather than answering it.
-
-    Optional rather than required so an existing caller keeps working, but
-    every caller in this tree passes it.
-
-    Bug 4 fix: output_dir is shell-quoted to handle paths with spaces and to
-    block shell-injection by attacker-controlled callers."""
+    Only files newer than `marker` (a container-side file stamped before the
+    trainer started) count, so a checkpoint left by an earlier run cannot
+    certify a trainer that crashed before saving. `-newer <file>` is POSIX;
+    `-newermt` is GNU-only and BusyBox rejects it (silently, given the
+    `2>/dev/null`). Both paths are shell-quoted."""
     quoted = shlex.quote(output_dir)
-    newer = f"-newer {shlex.quote(marker)} " if marker else ""
     res = subprocess.run(
         ["docker", "exec", container, "sh", "-c",
          f'find {quoted} -maxdepth 3 -type f '
          '\\( -name "*.pt" -o -name "*.ckpt" -o -name "*.safetensors" -o -name "*.npz" '
-         f'-o -name "*.bin" \\) {newer}2>/dev/null | head -1'],
+         f'-o -name "*.bin" -o -name "*.distcp" \\) -newer {shlex.quote(marker)} '
+         '2>/dev/null | head -1'],
         capture_output=True, text=True, check=False,
     )
     found = (res.stdout or "").strip()
     if not found:
-        detail = f"no checkpoint file found under {output_dir} after smoke"
-        if marker:
-            detail += (
-                " (searched for files written by THIS run; an older checkpoint "
-                "left by a previous run does not count)"
-            )
-        raise SmokeFailure(stage="ckpt_save", detail=detail)
+        raise SmokeFailure(
+            stage="ckpt_save",
+            detail=f"no checkpoint file written by this run under {output_dir} "
+                   "(an older checkpoint left by a previous run does not count)",
+        )
     return found
 
 

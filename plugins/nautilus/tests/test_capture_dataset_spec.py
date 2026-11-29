@@ -1,7 +1,7 @@
 """Section D — capture_dataset_spec tests (schema_version 2 / bind-mount).
 
 Unit tier: no docker, no images. Tests the host-side h5py probe + the lerobot
-container-side helpers (mocked subprocess). Container tier marker reserved.
+container-side helpers (mocked subprocess).
 """
 from __future__ import annotations
 

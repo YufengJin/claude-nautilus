@@ -10,6 +10,8 @@ contract that is silently permissive:
     (`StateSpec.layout`, `ActionSpec.merge`, `unnorm_key`, bounds, the execution
     horizon). Fields the library already forces, such as a camera's layout and
     origin, are checked here too so the finding arrives before the model loads;
+  * a `StateSpec(required=False)`: a missing proprio key must be refused, not
+    zero-filled;
   * the repository's own websocket client leaking into the server.
 
 Usage:
@@ -127,6 +129,14 @@ def check(path: Path) -> tuple[list[str], list[str]]:
             errors.append(
                 f"{path}:{node.lineno}: {name} does not state {', '.join(missing)} — "
                 f"{FIX_HINT[name]}"
+            )
+        if name == "StateSpec" and any(
+            k.arg == "required" and isinstance(k.value, ast.Constant) and k.value.value is False
+            for k in node.keywords
+        ):
+            errors.append(
+                f"{path}:{node.lineno}: StateSpec(required=False) — a missing state key "
+                "must be refused (SCHEMA_MISMATCH), never zero-filled"
             )
 
     if not any(

@@ -36,12 +36,11 @@ Before building or running anything yourself:
 
 1. **Invoke the `package-benchmark` skill on the benchmark tree.** Give it the tree path
    and require that the client speak `policy-websocket`.
-2. **Invoke the `serve-policy` skill on the policy tree.** Give it the tree path, the
-   benchmark name and the benchmark spec path from step 1.
+2. **Invoke the `serve-policy` skill on the policy tree.** Give it the tree path only:
+   the server is benchmark-agnostic, and one adapted to this benchmark serves no other.
 
 Each reports back its side's spec path and entry point. Delegate each to a subagent where
-the host offers one, keeping its exploration out of this context. Keep that order — the
-policy side may read the benchmark's spec. Both assume their tree already has a working
+the host offers one, keeping its exploration out of this context. Both assume their tree already has a working
 container image; when one does not, invoke `dockerize-repo` on that tree first.
 
 **The one fast path.** Skip a side only when its artefacts are on disk, checked this
@@ -75,7 +74,7 @@ Derive both from the workspace; do not wait for an argument.
    `.nautilus/benchmark-spec.json`, `bddl/` or `tasks/` + `envs/` is the benchmark side.
 
 Two candidates: take the one whose markers are complete, naming both. None: stop, report which
-lookups you ran and what each returned, and what a caller must supply. Never clone.
+lookups you ran and what each returned, and what a caller must supply.
 
 ## Running it
 
@@ -121,8 +120,7 @@ support was claimed; report the failure instead.
 --failure-reason <text>`. A failed cross-eval with a result file is diagnosable.
 
 **Then the human summary.** Fill `assets/cross-eval-summary.md.template` into
-`<run dir>/cross-eval-summary.md` and print its path. Absolute paths in full, never `~`
-or `…` — the commands in it get pasted and run.
+`<run dir>/cross-eval-summary.md` and print its path.
 
 ## When it fails
 

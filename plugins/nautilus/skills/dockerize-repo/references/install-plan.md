@@ -77,7 +77,7 @@ and the real source never becomes importable.
 {"host": "../../isaacgym", "container": "/workspace/isaacgym", "ro": false,
  "evidence": "README: extract IsaacGym next to the repo"}
 
-{"key": "MUJOCO_GL", "value": "egl", "evidence": "auto: needs_render_libs quirk"}
+{"key": "MUJOCO_GL", "value": "egl", "evidence": "needs_render_libs quirk; headless profile renders with EGL"}
 ```
 
 `post_install_hooks` with `when: "first_run"` are wrapped in a `/tmp/.nautilus.first-run`
@@ -151,27 +151,10 @@ first start. Putting it in the plan is both redundant and fatal.
 
 If the editable install needs special flags (`--no-deps`, `--no-build-isolation`), add a
 `post_install_hooks` entry that re-runs it with those flags after first-run. If an install step
-needs a sibling-mounted dependency, it must be a post-install hook with an existence guard:
-
-```json
-{"kind": "shell", "when": "first_run",
- "cmd": "if [ -d /opt/third_party/isaacgym/python ]; then cd /opt/third_party/isaacgym/python && uv pip install -e .; else echo 'WARN: isaacgym not mounted'; fi"}
-```
+needs a sibling-mounted dependency, it must be a post-install hook with an existence guard;
+`isaacgym.md` has the exact step for the IsaacGym mount.
 
 ## Worked examples
-
-**A repo with a lockfile and nothing unusual.** No prose-derived steps, so no quotes. Output is
-identical to the no-plan fallback.
-
-```json
-{
-  "primary_install_strategy": "uv-sync-frozen",
-  "installation_steps": [
-    {"kind": "uv_sync", "args": ["--frozen", "--no-install-project", "--active"]}
-  ],
-  "evidence": {"readme_quotes": [], "dockerfile_quotes": [], "ambiguities": []}
-}
-```
 
 **flash-attn plus render libs plus a checkpoint download (an OpenVLA-shaped repo).**
 

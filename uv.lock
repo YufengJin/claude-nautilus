@@ -466,20 +466,8 @@ wheels = [
 
 [[package]]
 name = "nautilus-plugin"
-version = "2.0.0"
+version = "2.5.0"
 source = { virtual = "." }
-
-[package.optional-dependencies]
-dev = [
-    { name = "h5py" },
-    { name = "jsonschema" },
-    { name = "mcp", extra = ["cli"] },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pytest" },
-    { name = "pyyaml" },
-]
 
 [package.dev-dependencies]
 dev = [
@@ -494,15 +482,6 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "h5py", marker = "extra == 'dev'", specifier = ">=3.8" },
-    { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4" },
-    { name = "mcp", extras = ["cli"], marker = "extra == 'dev'", specifier = ">=1.2,<2" },
-    { name = "numpy", marker = "extra == 'dev'", specifier = ">=1.24" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
-    { name = "pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
-]
-provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
 dev = [

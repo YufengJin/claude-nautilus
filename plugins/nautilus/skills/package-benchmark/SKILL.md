@@ -85,27 +85,25 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/scripts/validate_spec.py
     <repo>/.nautilus/benchmark-spec.json
 ```
 
-It cross-checks shape against layout and color, slot widths against `dim`, units against
-slots, and rejects `<UNKNOWN>`.
-
 ## 4 — Render the eval entry point
 
-Copy `assets/run_eval.py.template` to `<repo>/scripts/run_eval.py` and fill the four slots
-marked `REQUIRED`. The rest — declarations, chunk queue, logging, results file — reads the
-spec at runtime; do not rewrite it. `--episodes` is per task; `--task-suite`/`--max-tasks`
-select from the spec's `tasks` list. Flags and printed lines are the graded
-interface: never rename, reword, or add a competing summary.
-RL: render `assets/rl/run_eval.py.rl.template` instead.
+Copy `assets/run_eval.py.template` (RL: `assets/rl/run_eval.py.rl.template`) to
+`<repo>/scripts/run_eval.py` and fill the slots marked `REQUIRED`. The rest — declarations,
+chunk queue, logging, results file — reads the spec at runtime; do not rewrite it.
+`--episodes` is per task; `--task-suite`/`--max-tasks` select from the spec's `tasks` list.
+Flags and printed lines are the graded interface: never rename, reword, or add a competing
+summary.
 
 Copy `assets/stub_policy_server.py` to `<repo>/tests/stub_policy_server.py` verbatim: it
 builds a random policy from the spec, which makes the spec a tested claim.
 
 ## 5 — Add dependencies
 
-Insert **at most two lines** above the `# {{EXTRA_PIP_INSTALLS}}` marker in
+Insert **at most two lines** above the `# <<<EXTENSION_INSERT_ABOVE>>>` marker in
 `<repo>/docker/Dockerfile`, then rebuild and bring the container up. Anything larger —
 apt, base image, mounts — belongs to `dockerize-repo`; surface the need, do not edit.
-IL needs `policy-websocket` (see Gotchas), RL `stable-baselines3[extra] hydra-core`.
+IL needs `policy-websocket` (see Gotchas); RL sb3 mode
+`stable-baselines3[extra] hydra-core tensorboardX wandb`.
 
 ## 6 — Smoke test
 
@@ -132,8 +130,9 @@ edits the benchmark repo and never pushes to it.
 
 ## Gotchas
 
-- **robosuite, LIBERO, RoboCasa and anything rendering through OpenGL emit bottom-up
-  frames.** Declare `origin: lower`; wrong silently costs success rate.
+- **robosuite, LIBERO and RoboCasa emit bottom-up frames** (`origin: lower`); the MuJoCo
+  (ACT, gym-aloha) and SAPIEN (ManiSkill, RoboTwin) captures are `upper`. Probe each camera;
+  a wrong origin silently costs success rate.
 - **The port is 8000**, the `policy-websocket` default; older material says 8765.
 - **Install `policy-websocket` from git at a pinned 40-char SHA** — PyPI serves an
   incompatible protocol under the same name; numpy-downgrade caveat in

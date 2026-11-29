@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
 """PostToolUse on Bash: fold a huge command output down to head / errors / tail.
 
-Why this file is the one that mattered. The previous version began with
-`command -v jq || { echo '{"continue": true}'; exit 0; }`, and `jq` is not
-installed in the eval images. So on every cell it allowed everything through
-*before it had even looked at the command*, and printed nothing anywhere to say
-it had done so. A nineteen-thousand-line build log went into the context window
-untouched, which is the opposite of the hook's entire purpose, and the only
-symptom was a session that ran out of room early.
-
-Two further things it got wrong, independent of `jq`:
-
-* It returned `decision: "block"` to replace output. `block` is the deny verb;
-  on PostToolUse the tool has already run, so blocking cannot un-print anything.
-  The field that actually replaces a tool result is
-  `hookSpecificOutput.updatedToolOutput`, and it is validated against the tool's
-  own output schema -- which is why the replacement below is built by copying
-  the incoming `tool_response` and swapping its text, rather than by inventing
-  a shape.
-* It discarded what it folded away. Here the full text is written to a file
-  first and the fold names that path, so a build failure fifty lines deep is
-  still reachable with `grep`.
+The replacement goes in `hookSpecificOutput.updatedToolOutput` (not `decision:
+"block"`, which cannot un-print anything after the tool ran). The host validates
+it against the tool's own output schema, so it is built by copying the incoming
+`tool_response` and swapping its text, never by inventing a shape. The full text
+is written to a file first and the fold names that path, so a failure fifty lines
+deep stays reachable with `grep`.
 
 Hooks exist on Claude Code and OpenCode only. On the other hosts the output
 simply arrives whole, so nothing may depend on this.
@@ -75,8 +61,7 @@ SLICE_CHARS = 2_400
 HEAD_LINES, TAIL_LINES, ERROR_LINES = 60, 60, 30
 
 # Lines worth surfacing out of the middle. Deliberately anchored: a bare
-# "error" matched every `--fail-fast` flag and every package named *fail*, which
-# made the old ERRORS slice mostly noise.
+# "error" would match every `--fail-fast` flag and every package named *fail*.
 INTERESTING = re.compile(
     r"(?:^|[\s:])(?:ERROR|FAILED|FAIL|Traceback|fatal|panic|Killed|"
     r"[A-Za-z_]*Error|No space left|CUDA out of memory|"
@@ -197,16 +182,9 @@ def main() -> int:
                                         "through unfolded."})
         return 0
 
-    # "Every degraded path emits a `systemMessage`" -- see the module
-    # docstring -- and this one did not. It is the ONE path a host-side
-    # payload change would take: drop `tool_response` from Bash PostToolUse
-    # and folding stops for every tool at once, silently, until a pytest log
-    # has already filled the context.
-    #
-    # ABSENT and NULL are told apart on purpose. A missing key means the
-    # payload is not the shape this hook was written against, which is worth
-    # saying every time. An explicit null means the tool produced nothing,
-    # which is ordinary and would be pure noise to announce.
+    # ABSENT and NULL are told apart on purpose: a missing key means the host's
+    # payload shape changed (folding is off for every call -- say so); an explicit
+    # null means the tool produced nothing, which is ordinary.
     if "tool_response" not in payload:
         emit({"systemMessage": PREFIX + "payload carries no `tool_response` key; "
                                         "output passed through unfolded. If this "

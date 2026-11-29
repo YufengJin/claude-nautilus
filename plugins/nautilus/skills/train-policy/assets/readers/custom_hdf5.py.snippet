@@ -1,0 +1,52 @@
+# reader: custom_hdf5
+# Fallback for HDF5 datasets whose schema does NOT match the robomimic
+# convention. Caller MUST provide loader.options.{file_glob,record_paths,
+# action_key,obs_keys}. Each record is one full HDF5 group whose leaves are
+# read as-is (uint8 → tensor; numeric → float32).
+
+import glob as _glob
+import h5py
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+
+class _CustomHDF5Dataset(Dataset):
+    def __init__(self, root: str, file_glob: str, record_paths: list[str],
+                 obs_keys: list[str], action_key: str):
+        self.records = []  # [(filename, group_path), ...]
+        for fn in sorted(_glob.glob(f"{root}/{file_glob}")):
+            with h5py.File(fn, "r") as f:
+                for rp in record_paths:
+                    if rp in f:
+                        self.records.append((fn, rp))
+        if not self.records:
+            raise RuntimeError(f"no records under {root}/{file_glob} matching {record_paths}")
+        self.obs_keys = obs_keys
+        self.action_key = action_key
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, idx):
+        fn, rp = self.records[idx]
+        with h5py.File(fn, "r") as f:
+            grp = f[rp]
+            out = {"actions": torch.from_numpy(np.asarray(grp[self.action_key], dtype=np.float32))}
+            for key in self.obs_keys:
+                arr = np.asarray(grp[key])
+                if arr.dtype == np.uint8:
+                    out[f"obs.{key}"] = torch.from_numpy(arr)
+                else:
+                    out[f"obs.{key}"] = torch.from_numpy(arr.astype(np.float32))
+            return out
+
+
+def _build_raw_loader():
+    return _CustomHDF5Dataset(
+        root={{MOUNT_POINT_REPR}},
+        file_glob={{LOADER_FILE_GLOB_REPR}},
+        record_paths={{LOADER_RECORD_PATHS_REPR}},
+        obs_keys={{LOADER_OBS_KEYS_REPR}},
+        action_key={{LOADER_ACTION_KEY_REPR}},
+    )

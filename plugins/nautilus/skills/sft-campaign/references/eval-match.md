@@ -20,16 +20,11 @@ normalized live tensor and the normalized training sample in units of the traini
 using the normalizer tensors the checkpoint saved, not the dataset's stats file (lerobot
 overrides image stats with ImageNet constants by default, and the file does not know that).
 A shift of a few sigma on an image key means the serving distribution is off even when the
-frames look identical and the open-loop probe passes. A passing probe on training frames
-proves the binding, not the closed-loop behaviour: a Diffusion Policy passed check 3 with a
-79× margin and scored 4% (2026-09-03); its normalizer was fine, so the cause lay elsewhere —
-which is exactly what the checks are for: they narrow the search, they do not end it.
+frames look identical and the open-loop probe passes.
 
 **2. One served action against the contract.** Request one chunk. Assert its dim equals the
 environment's, every value sits inside the spec's bounds, and the gripper column follows the
-spec's sign. Dims the training data never moves are padded server-side with zeros, and the
-padded layout is declared in the contract — eval clients truncate oversized chunks but never
-pad short ones.
+spec's sign (padding rule below).
 
 **3. Open-loop probe.** Send 20–40 training frames per task (image at t, state at t, the
 task's instruction) through the websocket contract and compare the returned chunk with the
@@ -40,16 +35,12 @@ weakness to score.
 
 ## What the gate proves, and what it does not
 
-Measured 2026-09-02, DM-0.5 LoRA on ManiSkill: row-0 MAE 0.030–0.062 against a zero
-predictor's 0.226–0.228, per-dim correlation 0.65–1.00, on all three tasks — and the same
-checkpoint then scored 72% and 60% on two of them. A transposed image, an inverted gripper,
-a mis-bound state or the wrong normalization quantiles could not have produced those
-numbers.
-
-The third task passed all three checks and scored 6%. Its goal was a hidden, per-reset
-random target whose position lived in a dropped key: the gate proves the policy sees *what
-it trained on*, not that what it trained on suffices — that is step 2's question, and it
-has to be asked before training, not diagnosed after.
+Measured on DM-0.5 LoRA / ManiSkill: row-0 MAE 0.030–0.062 against a zero predictor's
+0.226–0.228, per-dim correlation 0.65–1.00 — a transposed image, an inverted gripper, a
+mis-bound state or wrong normalization could not produce those numbers. The gate proves the
+binding, not closed-loop behaviour: it narrows the search, it does not end it (a Diffusion
+Policy passed check 3 with a 79× margin and scored 4%). Nor does it prove the training data
+suffices — that is step 2's question, asked before training.
 
 ## Serving-side reconstruction rules
 
@@ -71,10 +62,6 @@ and fail loudly (`INFER_FAILED`) on a miss instead of guessing.
 training config's transform with `is_train=False` and cross-check it against whatever
 sidecar the trainer wrote (`inference_config.json`); when the sidecar is partial, the
 training config is the authority.
-
-**Orientation by three-way PNG comparison.** Decode one frame from the training dataset,
-render the same scene's raw frame, apply rot180 and vflip variants, and eyeball which one
-matches — five minutes, more reliable than code comments.
 
 **Embedding caches don't transfer across GPU architectures.** The same bf16 text encoder
 produced cos≈0.985 embeddings on a different GPU generation vs the training cluster's cache;

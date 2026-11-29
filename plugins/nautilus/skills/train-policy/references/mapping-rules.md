@@ -35,11 +35,7 @@ dataset's loader options so the reader emits it, not to delete it from P.
 | `ImagePreprocessMismatch` | image kind, B `uint8` HWC, P float and CHW, same H and W | `/255`, then permute to channels-first |
 | `GripperInvertMismatch` | both sides declare `gripper_convention.open`/`.close` and they differ | `(b_open + b_close) - out[p][..., i]` |
 
-Two of these exist because they showed up twice each in real runs rather than
-because they were designed: `DimPadMismatch` (an ACT model hardcoding
-`action_dim=14` against LIBERO's 7) and `ImagePreprocessMismatch` (both Diffusion
-Policy and ACT needed the same uint8-HWC to float-CHW conversion). Treat a third
-recurrence of any unsolvable case the same way — add a rule, do not hand-patch a
+A recurring unsolvable case becomes a new rule here, never a hand patch of a
 rendered file.
 
 The gripper flip is arithmetic reflection, so it covers binary `0/1` grippers
@@ -64,11 +60,9 @@ The gripper flip is arithmetic reflection, so it covers binary `0/1` grippers
 Every one of these is fixed in a spec or in `loader.options`. None is fixed by
 editing the rendered script, which the next render overwrites.
 
-## Why this is not the inference mapper
+## Not the inference mapper
 
-`lib/policy-generator/render_policy_server.py` implements the same conceptual
-rules — key remap, quaternion conversion, gripper inversion — at a different
-point in the lifecycle: one observation per environment step, arriving over the
-wire, versus one batched record per `__getitem__` with a leading time dimension.
-The two are deliberately separate copies. Merge them when a third caller appears,
-not before.
+This mapper is training-only: one batched record per `__getitem__`, with a
+leading time dimension. At serve time conversions belong to the observation
+contract and `get_action` (`skills/serve-policy/references/obs-action-mapping.md`);
+do not route serving through this code.

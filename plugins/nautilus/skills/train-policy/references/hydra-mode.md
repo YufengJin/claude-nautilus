@@ -23,7 +23,7 @@ at it, by appending the override to `sys.argv` before calling the trainer's
 
 `render_train_script.detect_hydra_mode()` decides this by matching
 `^\s*@hydra\.main\b` against the entry script, and selects
-`templates/train-generator/train_script_hydra.py.template`. Force it either way
+`assets/train_script_hydra.py.template`. Force it either way
 with the `hydra_mode` argument if the detection is wrong.
 
 ## What is identical

@@ -1,30 +1,18 @@
 #!/usr/bin/env python3
 """Fail if two plugin components claim the same name, or a skill is misnamed.
 
-Two things go wrong when names collide:
+* Codex does not merge same-named skills: both are listed and the model picks
+  one. Claude Code resolves by load order, which differs between `--plugin-dir`
+  and a marketplace install, so the bug reproduces on one machine only.
+* OpenCode and `skills-ref` drop, rather than report, a skill whose frontmatter
+  `name` differs from its directory or breaks `^[a-z0-9]+(-[a-z0-9]+)*$` (<= 64).
 
-* Codex does not merge same-named skills -- both appear in the listing, and the
-  model picks one at random. Claude Code resolves the collision by load order,
-  which differs between a `--plugin-dir` run and a marketplace install, so the
-  bug reproduces on one machine and not the other.
-* OpenCode and `skills-ref` both require a skill's frontmatter `name` to equal
-  its directory name, and both require the spec's identifier grammar
-  (`^[a-z0-9]+(-[a-z0-9]+)*$`, <= 64 chars). A skill that violates either is
-  dropped silently rather than reported.
+Names come from `skills/*/SKILL.md`, `commands/*.md` and `agents/*.md`
+(frontmatter `name`, else the file stem). Commands and agents are separate
+namespaces on Claude Code, so a command and an agent may share a name.
 
-Component names are collected from `skills/*/SKILL.md` (frontmatter `name`),
-`commands/*.md` and `agents/*.md` (frontmatter `name`, else the file stem).
-Commands and agents live in different namespaces on Claude Code, so a command
-and an agent may share a name; two agents may not.
-
-Collecting zero components is a failure, not a pass. The default plugin root was
-once the relative path `.`, so running this from the repo root found no
-`skills/`, `commands/` or `agents/` at all, printed "0 components checked" and
-exited 0. The default is now derived from this file's own location and an empty
-collection exits 1.
-
-Exit status: 0 if components were found and all names are unique and
-well-formed, 1 otherwise.
+Collecting zero components is a failure, not a pass; the default plugin root
+resolves from this file, not the working directory.
 """
 
 from __future__ import annotations
@@ -103,16 +91,6 @@ def collect(plugin_root: Path) -> tuple[dict[str, list[tuple[str, Path]]], list[
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("plugin_root", nargs="?", default=DEFAULT_PLUGIN_ROOT, type=Path)
-    ap.add_argument(
-        "--fail-on-duplicates",
-        action="store_true",
-        default=True,
-        help="exit non-zero on a duplicate name (default)",
-    )
-    ap.add_argument(
-        "--warn-only", dest="fail_on_duplicates", action="store_false",
-        help="report duplicates but exit 0",
-    )
     args = ap.parse_args(argv)
 
     plugin_root = Path(args.plugin_root)
@@ -151,11 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     for duplicate in duplicates:
         print(f"FAIL  {duplicate}", file=sys.stderr)
 
-    if problems:
-        return 1
-    if duplicates and args.fail_on_duplicates:
-        return 1
-    return 0
+    return 1 if problems or duplicates else 0
 
 
 if __name__ == "__main__":

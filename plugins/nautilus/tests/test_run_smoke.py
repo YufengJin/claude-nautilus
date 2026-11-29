@@ -1,4 +1,4 @@
-"""Section F — run_smoke unit tests (no container; container e2e in test_e2e.py)."""
+"""Section F — run_smoke unit tests (no container)."""
 from __future__ import annotations
 
 import subprocess
@@ -63,7 +63,7 @@ def test_assert_ckpt_saved_yes():
     fake = subprocess.CompletedProcess(args=[], returncode=0,
                                        stdout="/tmp/nautilus-smoke/model.pt\n", stderr="")
     with patch.object(subprocess, "run", return_value=fake):
-        path = rs.assert_ckpt_saved("c", "/tmp/nautilus-smoke")
+        path = rs.assert_ckpt_saved("c", "/tmp/nautilus-smoke", marker="/m")
         assert path == "/tmp/nautilus-smoke/model.pt"
 
 
@@ -72,7 +72,7 @@ def test_assert_ckpt_saved_missing():
     fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     with patch.object(subprocess, "run", return_value=fake):
         with pytest.raises(rs.SmokeFailure) as exc_info:
-            rs.assert_ckpt_saved("c", "/tmp/nautilus-smoke")
+            rs.assert_ckpt_saved("c", "/tmp/nautilus-smoke", marker="/m")
         assert exc_info.value.stage == "ckpt_save"
 
 
@@ -89,8 +89,7 @@ def test_run_smoke_nonzero_exit():
 
 #: `run_smoke` writes a freshness marker inside the container BEFORE the
 #: trainer starts, so a checkpoint left by an earlier run cannot satisfy the
-#: probe. That is one more `subprocess.run` than these mocks used to expect,
-#: and it comes first.
+#: probe. That `subprocess.run` comes first.
 MARKER_PROC = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
 
@@ -129,13 +128,13 @@ def test_run_smoke_no_loss_raises():
         assert exc_info.value.stage == "loss_parse"
 
 
-# F.14 Bug 4 — output_dir is shell-quoted in assert_ckpt_saved
+# F.14 output_dir is shell-quoted in assert_ckpt_saved
 def test_assert_ckpt_saved_quotes_output_dir():
     """Ensure paths with spaces or shell metacharacters are safely quoted."""
     fake = subprocess.CompletedProcess(args=[], returncode=0,
                                        stdout="/path with space/m.pt\n", stderr="")
     with patch.object(subprocess, "run", return_value=fake) as mock_run:
-        rs.assert_ckpt_saved("c", "/tmp/path with space")
+        rs.assert_ckpt_saved("c", "/tmp/path with space", marker="/m")
     sent_cmd = mock_run.call_args[0][0]
     sh_c = sent_cmd[-1]
     # Must contain the literal quoted form, not the unquoted one
@@ -152,7 +151,7 @@ def test_assert_ckpt_saved_blocks_injection():
     fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
     with patch.object(subprocess, "run", return_value=fake) as mock_run:
         try:
-            rs.assert_ckpt_saved("c", "/tmp; rm -rf /")
+            rs.assert_ckpt_saved("c", "/tmp; rm -rf /", marker="/m")
         except rs.SmokeFailure:
             pass
     sh_c = mock_run.call_args[0][0][-1]

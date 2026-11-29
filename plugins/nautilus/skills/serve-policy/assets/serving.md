@@ -3,24 +3,11 @@
 What was generated, what contract it publishes, and the evidence that it works.
 Written by the nautilus `serve-policy` skill. English only.
 
-## Is anything talking to it
-
-`.nautilus/serving-session.json` is the server's own record: how many clients
-handshook, how many episodes they reset, how many actions it served, and the
-p50/p95/max latency of serving them. It is rewritten while the run proceeds,
-so it is readable during a long evaluation and survives a server killed
-without a clean shutdown.
-
-`serving.md` — this file — says what the server PROMISES. That one says what it
-did. An `inferences` count of zero on a server that has been up for an hour is
-a client that never arrived, which looks identical from the client side to a
-policy that answered badly.
-
 ## Run it
 
 ```bash
-docker compose -f docker/docker-compose.serve.yaml up -d --build
-docker compose -f docker/docker-compose.serve.yaml logs      # wait for "Policy server on ws://"
+docker compose -p <name>-serve -f docker/docker-compose.serve.yaml up -d --build
+docker compose -p <name>-serve -f docker/docker-compose.serve.yaml logs      # wait for "Policy server on ws://"
 ```
 
 Reach it at `ws://127.0.0.1:8000`. `GET /healthz` answers `OK`; `GET /readyz`
@@ -30,9 +17,9 @@ running, so a silent health endpoint means the process is wedged, not busy.
 | | |
 |---|---|
 | Server | `scripts/policy_server.py` (generated; re-run the skill rather than hand-editing) |
-| Serving record | `.nautilus/serving-session.json` — sessions, episodes, inferences and latency, rewritten as the run proceeds |
+| Serving record | `.nautilus/serving-session.json` — what the server actually did: sessions, episodes, inferences and latency, rewritten as the run proceeds. Zero inferences after an hour up is a client that never arrived |
 | Checkpoint | `<path or HF id, or "none released">` |
-| Wire library | `policy-websocket @ git+…@<40-char SHA>` |
+| Wire library | `<vendored wheel docker/wheels/policy_websocket-….whl, or git+…@<40-char SHA>>` |
 | Sessions | single-session: a second `hello` is refused `NOT_READY` until the first closes |
 
 ## The contract

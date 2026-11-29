@@ -119,9 +119,8 @@ Step 1 and the question in step 2 need the user. Everything after a recorded dec
 run in its own context as the `nautilus-sft-campaign` subagent: it reads `campaign.md`, stops
 and names any decision it finds missing, and returns scores with their receipts. Delegate
 when the main conversation must stay usable during the hours of training; it costs about
-4× the tokens of running the skill in one context (measured: $159 vs $37 on comparable
-campaigns — each nested worker re-reads the skills and hands findings back as text), so a
-headless or batch run should work the skill directly.
+4× the tokens of running the skill in one context, so a headless or batch run should work
+the skill directly.
 
 ## Verification
 

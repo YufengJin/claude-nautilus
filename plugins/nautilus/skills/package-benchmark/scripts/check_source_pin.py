@@ -9,9 +9,8 @@ Three outcomes, not two:
 
 The `absent` branch is the whole reason this is a script. An evaluation harness
 rsyncs the benchmark in and deletes `.git` on purpose, so `git rev-parse` fails
-on every run. A two-branch check reads that failure as "not a match", and the
-prose that used to live here then ordered a re-clone -- deterministically, on
-every cell, overriding the harness's own instruction not to. Nothing here
+on every run. A two-branch check reads that failure as "not a match" and invites
+a re-clone on every cell, overriding the harness's own instruction not to. Nothing here
 deletes, clones or fetches anything; on `differ` the answer is to report and let
 a human decide.
 

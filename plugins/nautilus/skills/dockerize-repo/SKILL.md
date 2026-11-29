@@ -26,9 +26,10 @@ tool; skip if it is not connected. A hit means a published image exists —
 report its tag and pull command and ask whether to use it, but default to building, since a
 fork or a modified tree is where a published image is wrong.
 
-**A source-pin check has three outcomes.** Commit differs: report, continue. `<repo>/.git`
-absent: report `source pin unverifiable: no .git`, continue. Never delete, re-clone or reset
-the repo — `rm -rf <repo>` appears in no step of this skill.
+**A source-pin check has three outcomes.** Commit differs: warn, record both commits in
+`install.md`, continue building from the tree. `<repo>/.git` absent: report
+`source pin unverifiable: no .git`, continue. Never delete, re-clone or reset the repo —
+`rm -rf <repo>` appears in no step of this skill.
 
 ## 1. Probe
 
@@ -44,7 +45,7 @@ via the table in `references/install-plan.md`, opened in step 2. Two change what
 
 - **`is_isaacgym`** overrides the Python, CUDA and Ubuntu versions and needs a sibling mount.
   Read `references/isaacgym.md` now; that path diverges from most of what follows.
-- **`cuda_tag_source == "host_driver"`** means the base image came from *this machine's*
+- **`cuda_source == "host-driver"`** means the base image came from *this machine's*
   driver, the repo having pinned no `torch+cuXXX`. Note it in the receipt; pass `--cuda <x.y>`
   when the target host is known.
 
@@ -72,8 +73,8 @@ Two rules account for most rework:
 python3 <lib>/render_base.py render <repo>
 ```
 
-Writes `docker/` — Dockerfile, entrypoint, prereq check, headless and X11 compose, README,
-`.env` — from `probe.json` plus `install_plan.json`. `--force` overwrites, but text between
+Writes `docker/` — Dockerfile, entrypoint, prereq check, headless and X11 compose, `.env` —
+from `probe.json` plus `install_plan.json`. `--force` overwrites, but text between
 `# nautilus-preserve-begin` and `-end` survives.
 
 Read `references/rendered-layout.md` before hand-editing anything under `docker/`: it names the
@@ -125,14 +126,14 @@ Choose exactly one, from what the repo *is*:
 - **`plain`** — a library, a training utility, a dataset tool.
 
 A repo shipping both a model and an eval suite is a `policy`; the benchmark side belongs to
-whichever repo defines the tasks. Record it twice, because later skills read both:
-`classification` plus a one-sentence `classification_reason` quoting the README in
-`.nautilus/probe.json`, and the bare word and a newline in `docker/.classification`. Then:
+whichever repo defines the tasks. Record the bare word and a newline in
+`docker/.classification` (later skills read it), and the one-sentence reason, quoting the
+README, in `install.md`. Then:
 
 `benchmark` → **use the `package-benchmark` skill next**; `policy` → **use the `serve-policy`
 skill next**; both take `<repo>`. `robot` or `plain` → the chain ends here.
 
-Finally render `<repo>/install.md` from `templates/env-generator/install.md.template`: what was
+Finally write `<repo>/install.md` in the shape of `assets/install.md.template`: what was
 installed, on what evidence, the smoke results verbatim. English only, overwritten.
 
 ## Gotchas
@@ -145,13 +146,12 @@ installed, on what evidence, the smoke results verbatim. English only, overwritt
   container, mounting `..` or `${HOME}/.cache/...` gets the host's copy, or silently creates an
   empty directory at the host root. Mount by volume name, or `docker cp`.
 - **Import success is not render success.** MuJoCo, SAPIEN and OpenCV fail at the first frame.
-- **Never exec into, stop or remove a container this run did not create**, and never assume a
-  container with the expected name is the expected one. On a collision, pick a new name.
-- **A failed smoke run is the result.** Re-running for a better number, editing the JSON, or
-  reporting the better of two attempts is fabrication.
+- **Never assume a container with the expected name is yours, and never exec into, stop or
+  remove one this run did not create**; on a collision, pick a new name. **A failed smoke run is the result** — re-running for a better
+  number, editing the JSON, or reporting the better of two attempts is fabrication.
 
 ## Done when
 
 - [ ] `check_rendered.py` exits 0 and every prose-derived install step carries a quote
 - [ ] `smoke_test.py` reported `pass`, or a `partial` with named failed imports
-- [ ] `probe.json:classification` and `docker/.classification` agree, `install.md` written
+- [ ] `docker/.classification` holds one word, `install.md` written with no raw `{{...}}`

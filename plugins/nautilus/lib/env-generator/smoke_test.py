@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Two-tier smoke probe for env-generator's rendered docker/.
+"""Two-tier smoke probe for the docker/ that render_base.py wrote.
 
 Tier 1 — basic env (repo-agnostic):
     nvidia-smi + torch.cuda.is_available() + torch.cuda.device_count()
+    (jax's GPU backend instead, when probe.json:quirks has is_jax_repo)
 
 Tier 2 — project imports (repo-specific):
     AST-scan the repo's top-level "important" Python files
@@ -17,7 +18,7 @@ succeeds AND was found in a top-level scan, the editable install is working.
 Usage:
     python smoke_test.py <repo_path> [--container <name>] [--build] [--up]
 
-Output: structured JSON verdict to stdout (the env-generator agent reads it).
+Output: structured JSON verdict to stdout.
 Exit code: 0 if overall == "pass", 1 if "partial", 2 if "fail".
 """
 from __future__ import annotations
@@ -32,9 +33,9 @@ import textwrap
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-# Python stdlib top-level module names (3.10/3.11/3.12). Used to filter
-# stdlib imports out of tier 2 — they're noise (always "pass") and would
-# inflate imports_total. Comprehensive enough for smoke purposes.
+# Stdlib top-level names, filtered out of tier 2 (always "pass", they only inflate
+# imports_total). A literal, not sys.stdlib_module_names: this runs on the host's
+# python3, which may predate 3.10.
 STDLIB_MODULES = {
     "abc", "argparse", "ast", "asyncio", "atexit", "base64", "binascii",
     "bisect", "builtins", "bz2", "cmath", "code", "codecs", "collections",
@@ -75,8 +76,8 @@ class Tier1Result:
     verdict: str = "skipped"           # pass | fail | skipped
     nvidia_smi: str = "skipped"        # pass | fail
     torch_cuda: str = "skipped"        # pass | fail | skipped (skipped on JAX-only)
-    jax_cuda: str = "skipped"          # pass | fail | skipped (skipped on torch repos) — P1-3
-    gpu_runtime: str = "torch"         # torch | jax — which probe ran. P1-3
+    jax_cuda: str = "skipped"          # pass | fail | skipped (skipped on torch repos)
+    gpu_runtime: str = "torch"         # torch | jax — which probe ran
     device_count: int = 0
     error: str = ""
 
@@ -94,7 +95,7 @@ class Tier2Result:
     imports_total: int = 0
     imports_passed: int = 0
     imports_failed: list = field(default_factory=list)  # list[FailedImport]
-    unlocked_sim_deps: list = field(default_factory=list)  # P1-4
+    unlocked_sim_deps: list = field(default_factory=list)  # imported in source, absent from deps
     error: str = ""
 
 
@@ -131,7 +132,7 @@ def _read_pyproject_main_pkg(repo: Path) -> str | None:
     # Try setuptools / hatchling packages config
     for tool in ("setuptools", "hatch", "poetry"):
         cfg = (data.get("tool") or {}).get(tool) or {}
-        pkgs = (cfg.get("packages") or cfg.get("packages") or [])
+        pkgs = cfg.get("packages") or []
         if isinstance(pkgs, list) and pkgs:
             return str(pkgs[0]).replace("-", "_")
     return None
@@ -309,17 +310,14 @@ def _container_running(container: str) -> bool:
 # Tier execution
 # ---------------------------------------------------------------------------
 
-# P1-4: known sim deps that are commonly imported but rarely declared in lockfile.
-# These pull large CUDA wheels and have a history of being installed ad-hoc by
-# users into a venv that doesn't track them. When source code references them
-# but lockfile doesn't, the import will fail at runtime — and several upstream
-# repos (RoboTwin, IsaacLab benchmarks) silently swallow that ImportError in
-# retry loops, masking the root cause.
+# Heavy CUDA sim deps often imported but never declared. Several upstream repos
+# (RoboTwin, IsaacLab benchmarks) swallow the ImportError in retry loops, so a
+# guarded import that tier 2 skips can still sink a run.
 SIM_DEPS_TO_CHECK = ("pytorch3d", "kaolin", "nvdiffrast", "warp", "curobo", "cuRobo")
 
 
 def _read_locked_packages(repo: Path) -> set[str]:
-    """P1-4: return lowercase set of declared package names from any lockfile present."""
+    """Lowercase set of declared package names from any lockfile present."""
     locked: set[str] = set()
     uv_lock = repo / "uv.lock"
     if uv_lock.is_file():
@@ -361,7 +359,7 @@ def _read_locked_packages(repo: Path) -> set[str]:
 
 
 def _scan_unlocked_sim_deps(repo: Path) -> list[dict]:
-    """P1-4: scan repo .py files for `import <SIM_DEP>` lines and cross-check
+    """Scan repo .py files for `import <SIM_DEP>` lines and cross-check
     against lockfile/pyproject. Returns dicts {module, in_lockfile,
     occurrences:[{file,line}], occurrence_count} for any SIM_DEPS_TO_CHECK
     that appear in source. Caller filters on in_lockfile=False to surface
@@ -399,7 +397,7 @@ def _scan_unlocked_sim_deps(repo: Path) -> list[dict]:
 
 
 def _read_quirks(repo: Path) -> list[str]:
-    """P1-3 helper: load quirks from <repo>/.nautilus/probe.json if present."""
+    """Load quirks from <repo>/.nautilus/probe.json if present."""
     probe_path = repo / ".nautilus" / "probe.json"
     if not probe_path.is_file():
         return []
@@ -427,7 +425,7 @@ def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
     r.nvidia_smi = "pass" if rc == 0 else "fail"
 
     if is_jax:
-        # P1-3: JAX-only repo — skip torch probe, run jax cuda check
+        # JAX-primary repo: skip the torch probe, check jax's GPU backend
         r.gpu_runtime = "jax"
         code = (
             "import jax, sys; "
@@ -476,8 +474,7 @@ def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
 
 def run_tier2(container: str, repo: Path) -> Tier2Result:
     r = Tier2Result()
-    # P1-4: scan for sim deps that are imported but missing from lockfile.
-    # Independent of container state — works even if container is down.
+    # Independent of container state — works even if the container is down.
     r.unlocked_sim_deps = [
         d for d in _scan_unlocked_sim_deps(repo) if not d["in_lockfile"]
     ]
@@ -533,17 +530,9 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
 def run_host_prereq(repo: Path) -> str:
     """`pass` / `fail` / `missing`.
 
-    `missing` rather than `skipped`, and `main` treats it as fatal. The
-    caller asked for this check by passing `--check-prereqs`; a rendered
-    repo is supposed to carry `docker/check_prereqs.sh` -- both install.md
-    templates tell the user to run it -- so its absence means the render
-    did not finish, not that there was nothing to verify.
-
-    Returning `skipped` here made `--check-prereqs --build --up` report
-    success on a repo where no host check ran at all. `lib/ci/
-    check_skill_size.py` already carries this lesson in its own docstring:
-    "Finding nothing to check is a failure, not a pass. A gate that reports
-    success because it looked in the wrong place is worse than no gate."
+    `missing`, not `skipped`, and `main` treats it as fatal: the caller asked
+    for the check, and a rendered repo always carries docker/check_prereqs.sh,
+    so its absence means the render did not finish.
     """
     script = repo / "docker" / "check_prereqs.sh"
     if not script.is_file():
@@ -552,9 +541,20 @@ def run_host_prereq(repo: Path) -> str:
     return "pass" if rc == 0 else "fail"
 
 
+def compose_project(repo: Path, compose_file: Path) -> str:
+    """The `-p` project for this repo: the slug render_base.py prints in its next steps.
+
+    Without `-p`, compose names the project after the compose file's directory
+    (`docker`), so every checkout shares one project and a container brought up
+    with `-p <slug>` collides with ours on container_name.
+    """
+    return re.sub(r"-(headless|gui)$", "", derive_container_name(repo, compose_file))
+
+
 def run_build(repo: Path, compose_file: Path) -> tuple[str, str]:
     """Returns (verdict, build_log_tail). Tail is last 50 lines on failure."""
-    cmd = ["docker", "compose", "-f", str(compose_file), "build"]
+    cmd = ["docker", "compose", "-p", compose_project(repo, compose_file),
+           "-f", str(compose_file), "build"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=repo)
     if r.returncode == 0:
         return "pass", ""
@@ -563,7 +563,8 @@ def run_build(repo: Path, compose_file: Path) -> tuple[str, str]:
 
 
 def run_up(repo: Path, compose_file: Path) -> str:
-    cmd = ["docker", "compose", "-f", str(compose_file), "up", "-d"]
+    cmd = ["docker", "compose", "-p", compose_project(repo, compose_file),
+           "-f", str(compose_file), "up", "-d"]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=180, cwd=repo)
     return "pass" if r.returncode == 0 else "fail"
 
@@ -575,12 +576,8 @@ def run_up(repo: Path, compose_file: Path) -> str:
 def derive_container_name(repo: Path, compose: Path | None = None) -> str:
     """The name of the container this repo's compose file actually creates.
 
-    Read it out of the rendered compose rather than recomputing it. The old
-    version mirrored `render_base._slug()` applied to the *directory* name, but
-    `render_base.probe_repo()` prefers `pyproject.toml`'s `[project] name` when
-    there is one, so any repo whose directory name differs from its package name
-    got a container name that does not exist -- and the probe then reported
-    `container_up: fail` on a container that was running fine.
+    Read from the rendered compose, not recomputed: the name follows
+    pyproject's `[project] name`, which may differ from the directory name.
 
     Falls back to `.nautilus/probe.json`'s captured `project_name`, then to the
     directory name, so a repo that has not been rendered yet still gets an
@@ -674,7 +671,7 @@ def main() -> int:
         s.container_up = "pass" if _container_running(container) else "fail"
         if s.container_up == "fail":
             s.overall = "fail"
-            s.tier1_basic_env.error = f"container {container!r} not running; pass --up or `docker compose up -d` first"
+            s.tier1_basic_env.error = f"container {container!r} not running; pass --up or `docker compose -p <slug> up -d` first"
             print(json.dumps({"smoke": _to_dict(s)}, indent=2))
             return 2
 

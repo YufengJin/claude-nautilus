@@ -1,17 +1,6 @@
-# This file runs Makefile targets and contains no logic of its own.
-#
-# The previous version carried three assertions that existed ONLY here — an
-# inline heredoc importing the MCP server through a private FastMCP attribute,
-# an inline bash symlink check that covered two of the ten links, and a
-# skills-ref loop that exited 0 when its glob was empty. None could be run from
-# a checkout, so CONTRIBUTING.md's "run them locally exactly as CI does" block
-# was missing a third of what CI ran. All three now live in
-# plugins/nautilus/lib/ci/ and are reachable as `make` targets.
-#
-# Dependencies are pinned. Every one of the three that were not is a way this
-# workflow went red without anybody changing the repo: `mcp[cli]>=1.2.0`
-# resolved past FastMCP leaving the SDK, `skills-ref` tracked a moving branch,
-# and `@anthropic-ai/claude-code` always installed latest.
+# Runs Makefile targets only, so every assertion reproduces with `make check`.
+# Every dependency is pinned (uv.lock, the claude CLI, skills-ref, actions by SHA)
+# so this goes red only when the repo changes.
 name: validate
 
 on:

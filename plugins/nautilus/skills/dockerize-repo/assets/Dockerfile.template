@@ -1,0 +1,62 @@
+# =============================================================================
+# {{PROJECT_NAME}} Docker image (uv-managed Python environment)
+# Build from repo root:  docker build -f docker/Dockerfile .
+# =============================================================================
+
+FROM {{BASE_IMAGE}}
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV LC_ALL=C.UTF-8
+ENV LANG=C.UTF-8
+
+# -----------------------------------------------------------------------------
+# 1. System dependencies
+# -----------------------------------------------------------------------------
+RUN apt-get update && apt-get install -y \
+    curl wget tar procps bzip2 ca-certificates git build-essential cmake unzip tmux \
+    ffmpeg libgl1-mesa-glx libglib2.0-0 \
+    {{EXTRA_APT_PACKAGES}} \
+    && rm -rf /var/lib/apt/lists/*
+
+{{VULKAN_BLOCK}}
+
+# -----------------------------------------------------------------------------
+# 2. uv (fast Python package manager)
+# -----------------------------------------------------------------------------
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:$PATH"
+
+# -----------------------------------------------------------------------------
+# 3. Python venv via uv
+# -----------------------------------------------------------------------------
+RUN uv venv --python {{PYTHON_VERSION}} /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+ENV VIRTUAL_ENV="/opt/venv"
+
+{{TORCH_CUDA_ARCH_BLOCK}}
+
+# Extra ENV lines (e.g. LD_LIBRARY_PATH for JAX nvidia libs) go here, between
+# `# nautilus-preserve-begin` / `# nautilus-preserve-end` so `render --force` keeps them.
+
+# -----------------------------------------------------------------------------
+# 4. Install block — from <repo>/.nautilus/install_plan.json, or from the probe
+#    alone when there is no plan. Every uv line carries
+#    `--index-strategy unsafe-best-match` (uv's default first-index-wins breaks
+#    ordinary pins once a CUDA wheel index is configured).
+# -----------------------------------------------------------------------------
+{{INSTALL_BLOCK}}
+
+# -----------------------------------------------------------------------------
+# 5. Extension point: later skills (e.g. package-benchmark) insert RUN
+#    lines ABOVE this marker. Do NOT remove or reword it.
+# -----------------------------------------------------------------------------
+# <<<EXTENSION_INSERT_ABOVE>>>
+
+# -----------------------------------------------------------------------------
+# 6. Workspace (project source mounted at runtime, not copied)
+# -----------------------------------------------------------------------------
+WORKDIR /workspace/{{PROJECT_NAME}}
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["/bin/bash"]

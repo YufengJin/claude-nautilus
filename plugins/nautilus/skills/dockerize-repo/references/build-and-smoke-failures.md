@@ -8,13 +8,12 @@ reports `fail` or `partial`. Graphics and rendering symptoms are in `headless-gp
 - [Container start failures](#container-start-failures)
 - [Smoke tier 1: GPU not visible](#smoke-tier-1-gpu-not-visible)
 - [Smoke tier 2: imports](#smoke-tier-2-imports)
-- [Why the renderer's flags are load-bearing](#why-the-renderers-flags-are-load-bearing)
 
 ## Diagnosing rather than guessing
 
 Read the failing output, name the mechanism, then change one thing. `smoke_test.py` gives you
 `build_log_tail`, `tier1_basic_env.error` and `tier2_project_imports.imports_failed[].error`;
-`docker compose -f docker/docker-compose.headless.yaml logs` gives you the entrypoint's output.
+`docker compose -p <slug> -f docker/docker-compose.headless.yaml logs` gives you the entrypoint's output.
 Two attempts per tier, then record the failure and move on.
 
 Changing the base image, the Python version and three apt packages in one pass tells you
@@ -24,7 +23,7 @@ nothing about which of them mattered, and each retry costs a full build.
 
 | Symptom in the build log | Mechanism | Fix |
 |---|---|---|
-| `manifest for nvidia/cuda:<tag> not found` | The tag was synthesised, not confirmed. `probe.json:cuda_tag_source` says `synthesized`. | Pass `--cuda <x.y>` with a version that exists, or set the tag by hand. CUDA 11.x uses `cudnn8`; CUDA 12.x uses `cudnn9`. `12.x-cudnn8` has never existed. |
+| `manifest for nvidia/cuda:<tag> not found` | The tag was synthesised, not confirmed. `probe.json:cuda_tag_source` says `synthesized`. | Pass `--cuda <x.y>` with a version that exists, or set the tag by hand. The cuDNN token varies by release (`cudnn8` through 12.1, `cudnn` from 12.4); only the `hub-api` source has checked that the tag exists. |
 | `No such file or directory: pyproject.toml` at a `COPY` | The plan names a file the probe did not find. | The renderer only copies files that exist. Check the path is repo-relative and really present. |
 | `cd /workspace/<project>: No such file or directory` | An install step reaches for the mounted source at build time. | Move it to `post_install_hooks`. See `install-plan.md`. |
 | `error: Failed to download ... 404` from uv, for a package that exists on PyPI | uv's default first-index-wins: once an extra index mentions a package, uv treats that index as its only source. | Keep `--index-strategy unsafe-best-match` on the line. |
@@ -80,23 +79,3 @@ dependency and something else went wrong:
 
 If `import <the repo's own package>` fails, the editable install did not take. Check that the
 mount is not empty and that `entrypoint.sh` ran to completion.
-
-## Why the renderer's flags are load-bearing
-
-Three defaults exist because their absence produced failures that were hard to attribute.
-
-**`--index-strategy unsafe-best-match` on every uv install line.** uv's default is
-first-index-wins: as soon as any configured extra index — the PyTorch CUDA wheel index, for
-example — lists a package name at all, uv treats that index as the sole source for it and will
-not consult PyPI for a better version. Partial mirrors then break ordinary pins like
-`packaging==23.0` with a 404. The flag tells uv to consider all indexes and pick the best
-match, which is what everyone assumes it does. It is harmless when no extra index is
-configured, and irrelevant on a `uv sync --frozen`, which resolves nothing.
-
-**`--active` on every `uv sync`.** The Dockerfile creates `/opt/venv` and puts it on `PATH`
-before the install block runs. `uv sync` without `--active` ignores that and materialises
-`/build/.venv`, which no later layer references. The build succeeds; every import fails.
-
-**cuDNN suffix matched to the CUDA major.** `nvidia/cuda` publishes `11.x-cudnn8` and
-`12.x-cudnn9`. The mismatched combinations are not tags, so the failure is a manifest 404 at
-the very first build layer rather than anything informative.

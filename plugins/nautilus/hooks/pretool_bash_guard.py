@@ -1,25 +1,12 @@
 #!/usr/bin/env python3
 """PreToolUse on Bash: refuse a short list of unrecoverable commands.
 
-Two things about the previous version were wrong and are worth stating, because
-both look like they work.
-
-* It emitted its reason as JSON *and* exited 2. Exit 2 makes Claude Code ignore
-  stdout and read stderr, so the reason was discarded on every block, whether or
-  not `jq` was installed. The documented way to deny with a reason the model can
-  act on is to exit 0 and return `permissionDecision: "deny"`.
-* It built that JSON with `jq`, which is not installed in the eval images, so the
-  fallback branch replaced the matched pattern with the words "jq unavailable".
-  The model was told it had been blocked but not what to change.
-
-It also warns about a *background* wait (a poll loop, `docker wait`, a blocking
-`flock` ... with `run_in_background`): waiting is one foreground command that
-blocks until the completion marker exists. It no longer registers turn holds:
-until 2.5.0 it did, from keywords (`nohup`, `flock`, `sbatch`, ...) and from any
-background command, into a `<cwd>/.nautilus/hold-turn` shared by every session in
-that directory -- which held unrelated sessions and fired on read-only commands
-that merely mentioned the words. Holds are now explicit (`hold.py add`) and
-per-session; see `hold_state.py`.
+A refusal exits 0 with `permissionDecision: "deny"` and a reason the model can act
+on (exit 2 would make the host discard stdout and with it the reason). It also warns
+about a *background* wait (a poll loop, `docker wait`, a blocking `flock` ... with
+`run_in_background`): waiting is one foreground command that blocks until the
+completion marker exists. It registers no turn holds; those are explicit
+(`hold.py add`), see `hold_state.py`.
 
 This is a guard against accidents, not a sandbox. It exists on Claude Code and
 OpenCode and nowhere else, so nothing may depend on it.
@@ -36,9 +23,8 @@ import sys
 
 # Each entry is (compiled pattern, what was matched in plain words, what to do
 # instead). The advice matters more than the refusal -- a block with no
-# alternative just gets retried -- and the label is there because quoting the
-# regex back at the model, as the previous version did, says nothing it can act
-# on.
+# alternative just gets retried -- and a regex quoted back says nothing the model
+# can act on.
 RULES: list[tuple[re.Pattern[str], str, str]] = [
     (
         re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+/(\s|$|\*)"),
@@ -48,11 +34,7 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
     ),
     (
         # `~`, `$HOME`, `${HOME}`, quoted or not, bare or with a trailing
-        # `/` or `/*`. The old pattern was `~(\s|$|/\s*$)`, which let
-        # `rm -rf ~/*` through -- the `/` had to be the END of the argument,
-        # and a glob is not. `"$HOME"/*` was never matched at all. Both
-        # expand to exactly what the rule exists to stop.
-        #
+        # `/` or `/*` (a glob expands to exactly what the rule exists to stop).
         # A NAMED subdirectory still passes: `rm -rf ~/scratch` is not this
         # rule's business, and a guard that blocks ordinary cleanup gets
         # worked around, which costs more than it saves.
@@ -115,10 +97,7 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
         "volumes this session created, by name.",
     ),
     (
-        # `/*` too. Its sibling rule for `rm` already reads `/(\s|$|\*)`;
-        # this one stopped at `/(\s|$)`, so `chmod -R 777 /*` -- which the
-        # shell expands to every top-level directory -- was allowed by the
-        # guard that exists to stop exactly that.
+        # `/*` too: the shell expands it to every top-level directory.
         re.compile(r"\bchmod\s+-R\s+0?777\s+/(\s|$|\*)"),
         "a recursive world-writable chmod of the filesystem root",
         "That makes the whole filesystem world-writable. Scope it to the path "
@@ -129,8 +108,8 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
 PREFIX = "nautilus safety hook: "
 
 # A command whose whole purpose is to wait. Backgrounding one of these delegates
-# the session's liveness to a task with its own lifetime -- the mechanism behind
-# every "ended while training runs" campaign on record.
+# the session's liveness to a task with its own lifetime, so the session can end
+# while training runs.
 WAIT_SHAPED = re.compile(
     r"\buntil\s|\bwhile\s[^\n]*\bsleep\b|(?:^|[;&|(]\s*)sleep\s+\d|"
     r"\bdocker\s+wait\b|\bflock\b(?![^\n]*\s-n\b)|\btail\s+-[a-zA-Z]*[fF]\b|"
@@ -139,8 +118,7 @@ WAIT_SHAPED = re.compile(
 # `docker compose` names its project after the compose file's parent directory unless told
 # otherwise. Two checkouts of the same repo both have a `docker/` directory, so `up` from a
 # copy finds the *other* checkout's containers (same project + service labels) and recreates
-# or removes them -- measured: a campaign's `compose up` from its own LIBERO copy replaced
-# the user's `libero-headless`. A lifecycle verb without an explicit project name is refused.
+# or removes them. A lifecycle verb without an explicit project name is refused.
 # Anchored at a command position (start of text or after a separator, optionally behind
 # VAR=value assignments): prose that mentions the command is not the command.
 COMPOSE_LIFECYCLE = re.compile(
@@ -185,12 +163,8 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(?:.*?\n)*?\s*\2\s*(?=\n|$)
 
 
 def executable_text(command: str) -> str:
-    """The command with heredoc bodies removed.
-
-    A `cat > problems.md <<'EOF' ... EOF` that *describes* a compose command or a
-    `flock` is documentation, not an action; matching it refused the write-up of the very
-    incident the rule exists for.
-    """
+    """The command with heredoc bodies removed: a heredoc that *describes* a compose
+    command or a `flock` is documentation, not an action."""
     return HEREDOC.sub("<<HEREDOC", command)
 
 

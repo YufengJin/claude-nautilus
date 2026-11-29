@@ -1,0 +1,71 @@
+# {{PROJECT_NAME}} — Install Recipe
+
+Minimum commands to reproduce this container from a fresh clone. Written by the `dockerize-repo` skill.
+
+## Host prerequisites
+
+- Docker (>= 24) and the Compose v2 plugin
+- An NVIDIA driver and the NVIDIA Container Toolkit
+- A GPU visible to `nvidia-smi`
+
+Run the bundled check before building:
+
+```bash
+bash docker/check_prereqs.sh
+```
+
+## Build the image
+
+```bash
+docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.headless.yaml build
+```
+
+Base image: `{{BASE_IMAGE}}`
+Python: `{{PYTHON_VERSION}}` (managed by `uv` in `/opt/venv`)
+Install strategy: `{{PRIMARY_INSTALL_STRATEGY}}` (from `.nautilus/install_plan.json`)
+
+## Bring the container up
+
+```bash
+docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.headless.yaml up -d
+docker exec -it {{CONTAINER_NAME}}-headless bash
+```
+
+For an X11-enabled session (GUI apps, visualisers):
+
+```bash
+xhost +local:docker
+docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.x11.yaml up -d
+```
+
+Run only one of the two profiles at a time.
+
+## First-run sanity checks (inside the container)
+
+```bash
+nvidia-smi
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+python -c "import {{PYTHON_IMPORT_NAME}}; print({{PYTHON_IMPORT_NAME}}.__file__)"
+```
+
+The last line must resolve under `/workspace/{{PROJECT_NAME}}/` — this proves that the mounted source is the one the interpreter imports (editable install succeeded).
+
+## Stop / clean up
+
+```bash
+docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.headless.yaml down
+```
+
+## What was installed, and on what evidence
+
+{{INSTALL_EVIDENCE}}
+
+## Classification
+
+{{CLASSIFICATION}} — {{CLASSIFICATION_REASON}}
+
+## Smoke results
+
+```json
+{{SMOKE_JSON}}
+```

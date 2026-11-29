@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Read the nautilus benchmark registry. No MCP, no network, no writes.
 
-`server.py` is a thin MCP wrapper over this module. The split exists because the
-registry has to be readable in three situations where an MCP client is not
-available: the CI gate (`lib/ci/validate_registry.py`), a host that cannot be
-given an MCP server at all, and a maintainer at a shell. Anything that has to
-agree about what the registry says imports this file rather than parsing YAML on
-its own -- one parser means one answer.
+`server.py` is a thin MCP wrapper over this module; the CI gate
+(`lib/ci/validate_registry.py`), hosts without MCP and maintainers at a shell
+import or run it directly. Anything that has to agree about what the registry
+says goes through this file rather than parsing YAML on its own -- one parser
+means one answer.
 
 As a command line:
 
     registry.py list [--status verified|unverified|any] [--category il|rl|mixed]
     registry.py lookup <name-or-github-url>
     registry.py spec <name>
-    registry.py paths
 
 Exit status 0 when the query succeeded, 1 when nothing matched, 2 on a broken
 registry. `--json` prints the same structure the MCP tools return.
@@ -35,29 +33,8 @@ SPECS_DIR = ROOT / "specs"
 BENCH_YAML = DATA_DIR / "benchmarks.yaml"
 BENCH_SPECS = SPECS_DIR / "benchmarks"
 
-#: Vocabularies the data file is held to. `validate_registry.py` imports these
-#: rather than restating them.
 STATUSES = ("verified", "unverified")
 CATEGORIES = ("il", "rl", "mixed")
-REQUIRED_FIELDS = (
-    "name",
-    "status",
-    "category",
-    "github",
-    "branch",
-    "commit",
-    "user_id",
-    "spec",
-)
-#: Fields an entry must carry once it claims `status: verified`. An unverified
-#: entry has no image yet, which is the whole meaning of the word.
-VERIFIED_FIELDS = ("image", "image_id", "image_digest", "size", "verified_at")
-#: Optional, but the difference between a usable entry and a dead end on a fresh
-#: host: `image_pullable` (anonymous `docker manifest inspect` succeeds),
-#: `pullability_checked_at`, and for an unpullable image a `build` block
-#: {context, dockerfile, command, verified_at, notes} recording how it was
-#: rebuilt from this entry's own branch/commit pin.
-OPTIONAL_DISTRIBUTION_FIELDS = ("image_pullable", "pullability_checked_at", "build")
 
 TABLE_HEADERS = (
     "name",
@@ -81,10 +58,8 @@ class RegistryError(RuntimeError):
 def _yaml_load(text: str) -> Any:
     """Parse YAML, or explain precisely what is missing.
 
-    There is deliberately no hand-rolled fallback parser. The previous one
-    returned dates as strings while PyYAML returned `datetime.date`, so the
-    registry answered differently depending on which packages happened to be
-    installed -- a difference nothing in the test suite could see.
+    No hand-rolled fallback parser: one that returns dates differently from
+    PyYAML makes the answer depend on which packages are installed.
     """
     try:
         import yaml
@@ -103,11 +78,8 @@ def _yaml_load(text: str) -> Any:
 def _jsonable(value: Any) -> Any:
     """Coerce a parsed YAML value into something json.dumps accepts.
 
-    Unquoted `2026-05-03` is a `datetime.date` to PyYAML, and a bare
-    `json.dumps` of an entry containing one raises `TypeError`. The data file
-    quotes its dates so this never fires there; the coercion stays because the
-    next person to hand-edit the file will not know that, and a registry that
-    breaks the caller's serializer is worse than one that returns a string.
+    The data file quotes its dates; this catches an unquoted one (a
+    `datetime.date` to PyYAML) from the next hand edit.
     """
     if isinstance(value, (_dt.date, _dt.datetime)):
         return value.isoformat()
@@ -266,10 +238,8 @@ def lookup_benchmark(name_or_url: str) -> dict:
 def get_benchmark_spec(name: str) -> dict:
     """The observation/action spec for a registered benchmark.
 
-    Every negative answer says why. A bare `{"found": false}` is indistinguishable
-    from a broken tool, and an agent that receives one has no way to tell "this
-    benchmark is unknown" from "this benchmark is known and deliberately ships no
-    spec" -- the second is a fact worth acting on.
+    Every negative answer says why, and `registered: true` separates "known but
+    ships no spec on purpose" from "unknown".
     """
     safe = Path(name).name
     if safe != name or not safe or safe.startswith("."):
@@ -328,8 +298,6 @@ def _main(argv: list[str] | None = None) -> int:
     p_spec = sub.add_parser("spec", help="print a benchmark's observation/action spec")
     p_spec.add_argument("name")
 
-    sub.add_parser("paths", help="print the resolved data and spec locations")
-
     args = parser.parse_args(argv)
 
     try:
@@ -358,10 +326,6 @@ def _main(argv: list[str] | None = None) -> int:
                 return 0
             print(json.dumps(result, indent=2) if args.json else result["reason"], file=sys.stderr)
             return 1
-        if args.cmd == "paths":
-            for label, path in (("data", BENCH_YAML), ("specs", BENCH_SPECS)):
-                print(f"{label}: {path}{'' if path.exists() else '   (MISSING)'}")
-            return 0
     except RegistryError as exc:
         print(f"registry error: {exc}", file=sys.stderr)
         return 2

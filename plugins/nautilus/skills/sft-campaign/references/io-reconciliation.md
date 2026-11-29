@@ -1,42 +1,33 @@
 # Steps 2 and 3 — measure the dataset, then diff it against the model's batch
 
 Read this before writing any dataset converter or policy data config. Every rule below broke
-a real run first; the evidence lines name the campaign that produced them.
+a real run first.
 
-## Step 2 — six measurements and one question, per task
+## Step 2 — how to take the six measurements
 
-Write a script, not a note. It walks every episode of the candidate subset and prints, per
-task, numbers with the file they came from:
+Write a script, not a note: it walks every episode of the candidate subset and prints, per
+task, numbers with the file they came from.
 
-1. **Episodes and subset.** Count per file; list every subset the download ships
-   (`motionplanning/`, `rl/`, `teleop/` on ManiSkill; clean vs randomized on RoboTwin).
-2. **Episode lengths** — min / median / p95 / max — next to the benchmark's registered
-   step cap (`max_episode_steps` in the spec's task inventory).
-3. **Step to first success**: replay or read the per-step success flag and record the first
-   index where the predicate holds; a demo can idle after success, so length is not it.
-   Report the share of episodes whose first success is at or under the cap.
-4. **Action range per dimension** — min / max and the share of |a| beyond the spec bounds.
-5. **Images**: keys, shape, dtype, count; decode one frame from the *dataset* to PNG and put
-   it beside a raw render from the live env, with rot180 and vflip variants.
-6. **Observation keys present**, against the spec's `dropped_keys` and `hidden` objects.
+- **Subsets**: list every subset the download ships (`motionplanning/`, `rl/`, `teleop/` on
+  ManiSkill; clean vs randomized on RoboTwin).
+- **Lengths**: min / median / p95 / max beside the registered step cap
+  (`max_episode_steps` in the spec's task inventory).
+- **First success**: replay or read the per-step success flag, record the first index where
+  the predicate holds, and report the share of episodes at or under the cap.
+- **Actions**: per-dim min / max and the share of |a| beyond the spec bounds.
+- **Images**: decode one *dataset* frame to PNG beside a raw live-env render, with rot180
+  and vflip variants.
+- **Keys**: against the spec's `dropped_keys` and `hidden` objects.
 
-Then the question the numbers answer: can a policy that sees only these observations, at
-this pace, satisfy the success predicate inside the cap? Read the predicate in the
-benchmark's source (`evaluate()`, `_check_success()`) and check that every quantity it
-tests is either observable in a kept key or fixed across resets. A goal randomized per reset
-and reachable only through a dropped key is "unscoreable through this interface"; a demo set
-whose first-success step exceeds the cap is "cannot be imitated into the graded window".
-Both are findings; neither is a reason to convert and train anyway.
+For the predicate question, read the benchmark's source (`evaluate()`, `_check_success()`)
+and check that every quantity it tests is observable in a kept key or fixed across resets.
 
-## Step 3 — diff two real samples, then change only what the diff names
+## Step 3 — the diff
 
-Take one real batch from the policy's **own** training loader — `train-policy`'s
-`write_training_block.py` probes it in the container and writes the schema into the policy
-spec — and one sample of your converted dataset read back through the same reader. Print
-them side by side: key, shape, dtype, min / max, and for images the orientation PNG from
-step 2. Every mismatch becomes a row of the table below, and the fix is whatever that row
-names: a converter, a data config, an adapter. A row you can fill only from memory or
-convention is a blank row.
+The real batch comes from `train-policy`'s `write_training_block.py`, which probes the
+policy's own loader in the container and writes the schema into the policy spec; read your
+converted sample back through the same reader. Print them side by side — key, shape, dtype,
+min / max, and the step-2 orientation PNG — and make every mismatch a row of the table below.
 
 ## The table to write, per (policy, benchmark) pair
 
@@ -88,10 +79,9 @@ Resolve every pair by reading the checkpoint's eval preprocessing, then PNG-chec
 axis-angle in one policy (via robosuite `quat2axisangle`) and euler rpy in another dataset's
 `names`. Read the eval code; verify a converted value against scipy independently.
 
-**Store several state variants at conversion time.** Scalars cost nothing next to video.
-The campaign stored `observation.state` (pos+quat+gripper, 9-D), `observation.state_axangle`
-(8-D), `observation.joint_pos` (7-D) in one pass; both policies then bound to the dataset
-without a second conversion. Retrofitting a variant means re-walking every episode.
+**Store several state variants at conversion time** — e.g. `observation.state`
+(pos+quat+gripper, 9-D), `observation.state_axangle` (8-D), `observation.joint_pos` (7-D) in
+one pass; retrofitting a variant means re-walking every episode.
 
 **LeRobot v2.1 ↔ v3.0 are mutually unreadable.** A v2.1-pinned embedded reader hard-codes
 `CODEBASE_VERSION` and the episodes.jsonl layout; lerobot ≥0.4 raises
@@ -109,19 +99,21 @@ protocol steps at 16.67 Hz (save_freq 15 @ 250 Hz sim). Derive the serving rate 
 benchmark contract.
 
 **Language multiplicity explodes downstream tables.** ~80 paraphrases per episode → a
-921k-row tasks table → tokenizer/embedding caches sized in TB if taken at face value. Count
-unique strings before precomputing anything (see cluster-training.md).
+921k-row tasks table. Count unique strings before precomputing anything (cluster-training.md,
+Precompute caches).
 
-**Mixed subsets without metadata flags.** When clean and domain-randomized episodes share a
-dataset with no field distinguishing them, per-frame encoded size is reliable side evidence
-(clean scenes compress far smaller; the campaign saw a clean bimodal split, 0 violations
-across 50 task blocks) — but always decode and eyeball a frame from each mode before
-trusting it.
+**Subsets.** Prefer the subset matching the eval protocol (e.g. clean-only vs
+domain-randomized) over "all the data": it matches the score you will measure and divides
+cost. When no metadata field marks the split, per-frame encoded size is usable evidence
+(clean scenes compress smaller; verify the block structure across all tasks, zero tolerance
+for violations) — then decode and look at one frame from each mode. Build the subset as a
+derived dataset (rewritten meta + symlinked media) and re-read it with the consumer's reader.
 
 ### A file named for the control mode is still not in that mode's units
 
-The `action space` and `action norm` rows are separate for a reason, and a dataset filename
-collapses them. Measured on ManiSkill's official demos, 2026-09-02, 200 episodes per file:
+The `action space` and `action norm` rows are separate because a filename collapses them.
+ManiSkill's official demos, 200 episodes per file, against a spec of `pd_joint_delta_pos`,
+dim 8, bounds [-1, 1]:
 
 | source | min / max | share of \|a\| > 1 |
 |---|---|---|
@@ -129,54 +121,25 @@ collapses them. Measured on ManiSkill's official demos, 2026-09-02, 200 episodes
 | `motionplanning/trajectory.h5` (stores `pd_joint_pos`) | −2.65 / +3.01 | 26–29% |
 | the same demos after `replay_trajectory -c pd_joint_delta_pos` | −1.000 / +1.000 | 0.00% |
 
-The spec declares the action space `pd_joint_delta_pos`, dim 8, bounds [-1, 1]. The file whose
-name matches that control mode holds values up to 3.7 — recorded from an env whose controller
-was not normalising — so the stored numbers are deltas in joint units, not the normalised
-action the eval contract accepts. Feeding them to a policy trains it to emit targets the
-environment silently clips.
+Never take stored actions as contract-conformant because the filename or a `control_mode`
+field says so — measure the range against the spec's bounds, and when it does not fit, read
+the controller's own code before touching a number:
 
-Replaying through the *target* controller is what converts them; the 0.00% row is that same
-data after replay. So: never take stored actions as contract-conformant because the filename
-or a `control_mode` field says so — measure the range against the spec's bounds, and when it
-does not fit, go to the controller's own code before touching a number. Two outcomes are
-legitimate there and one is not:
+- the controller **clips** (ManiSkill's: `torch.clip(action, -1, 1)`, then maps to the
+  joint's physical range) — the clipped value is what the environment executed, so training
+  on it is faithful;
+- **replay** through the target controller regenerates conformant actions — the general
+  answer when the stored space differs rather than merely overflowing;
+- **rescaling by hand** (dividing by the observed max, min-maxing to [-1, 1]) is not
+  legitimate: it invents a normalisation the demonstrator never used.
 
-- the controller **clips** (ManiSkill's does: `torch.clip(action, -1, 1)`, then maps to the
-  joint's physical range) — then the clipped value is what the environment actually executed,
-  and training on it is faithful to the demonstration;
-- **replay** through the target controller regenerates conformant actions, which is the
-  general answer when the stored space differs rather than merely overflowing;
-- **rescaling by hand** — dividing by the observed max, min-maxing to [-1, 1] — is not. It
-  invents a normalisation the demonstrator never used and the environment does not expect.
+### The dataset must be able to succeed inside the step cap
 
-### The dataset must be able to succeed inside the benchmark's step cap
-
-A demonstration set can match every other row of this table — right action space, right
-cameras, right rate — and still be untrainable toward the score, because its episodes run
-longer than the horizon the benchmark grades within. Measure two numbers per task before
-converting anything: the registration's `max_episode_steps`, and the **step at which the
-demonstration first satisfies the success predicate** (not the episode length — a demo may
-idle after success).
-
-Worked case, ManiSkill 2026-09-02. Both `motionplanning/` and `rl/` demos ship for
-PickCube / PushCube / StackCube, whose caps are 50 steps. The motion-planning demos median
-78 steps and reach success by step 50 in **6 / 0 / 0** episodes out of a thousand; the RL
-subsets fit the cap (997 / 1023 / 932 usable). Two agents converted the same download: the
-one that measured switched subsets; the one that checked only the control mode replayed
-1,000 motion-planning episodes per task and trained on data whose pace cannot finish inside
-the graded window — a clean loss curve over demonstrations the evaluator would truncate.
-
-The cost was then measured end to end on the same checkpoint, same server, same contract,
-50 episodes per cell: **PushCube-v1 scored 72.0% at a 100-step cap and 4.0% at the
-registered 50-step cap** — an 18x collapse produced by nothing but the horizon, on demos
-averaging 69.4 steps. A policy can imitate its demonstrations faithfully and still score
-near zero because the demonstrations do not fit the window they are graded in.
-
-The name is not evidence: "motionplanning" reads like the canonical IL source and is what
-the repo's own scripts replay for imitation baselines, but which subset fits the protocol is
-a measurement, not a convention. When no subset fits, that is a finding to report — say the
-horizon does not admit the demonstrations rather than training anyway and reporting whatever
-score comes out.
+Which subset fits the protocol is a measurement, not a convention. ManiSkill PickCube /
+PushCube / StackCube cap at 50 steps: the motion-planning demos (median 78 steps, what the
+repo's own IL baselines replay) reach success by step 50 in 6 / 0 / 0 of a thousand; the RL
+subsets fit (997 / 1023 / 932 usable). When no subset fits, report that the horizon does not
+admit the demonstrations rather than training anyway.
 
 ## Conversion validation
 
@@ -190,23 +153,17 @@ evidence that frames decode.
 
 **Never take a generated stats file on trust — and never reason from it about what the model
 saw.** Recompute the normalization statistics from the source in float64 and diff them
-against the writer's `stats.json` before the first training step. Measured 2026-09-03:
-lerobot 0.4.4's `RunningQuantileStats.update` squares the **uint8** image batch before the
-`/255` rescale, so the squares wrap modulo 256 and `mean_of_squares - mean**2` collapses to
-~0 — per-channel image std came out 50–100× too small (`0.0028` where `0.22` is right) while
-every mean and every float feature matched to 1e-5. An image std that is not O(0.1–0.3) in
-[0, 1] units is wrong whatever produced it; a ratio that differs per channel is the signature
-of overflow.
+against the writer's `stats.json` before the first training step (lerobot 0.4.4's
+`RunningQuantileStats.update` squares the **uint8** image batch before the `/255` rescale,
+so image std came out 50–100× too small while every mean matched). An image std that is not
+O(0.1–0.3) in [0, 1] units is wrong whatever produced it; a ratio that differs per channel
+is the signature of overflow.
 
-But what the model *saw* is a property of the checkpoint, not of the file. The same day, a
-campaign inferred from that file that its ACT backbone had trained on tensors in
-[-274, +393], and a second inferred that a 4% Diffusion Policy score came from the same
-cause — both wrong: lerobot's `make_dataset()` replaces every camera key's mean/std with
-ImageNet constants when `use_imagenet_stats` is true, which is the default, so neither run
-ever applied the overflowed std to a pixel. The proof was in the checkpoints all along:
-`policy_preprocessor_*_normalizer_processor.safetensors` held `[0.485, 0.456, 0.406]` /
-`[0.229, 0.224, 0.225]`. Before attributing any result to normalization, read the
-normalizer the checkpoint saved; the stats file is upstream of overrides you have not read.
+What the model *saw* is a property of the checkpoint, not of the file: lerobot's
+`make_dataset()` replaces every camera key's mean/std with ImageNet constants when
+`use_imagenet_stats` is true (the default), so two campaigns that blamed results on that
+overflowed std were wrong. Before attributing any result to normalization, read the
+normalizer the checkpoint saved (`policy_preprocessor_*_normalizer_processor.safetensors`).
 
 **A pretrained config carries its own embodiment.** Print the base checkpoint's declared
 input features and diff them against the dataset's before submitting anything: one loader

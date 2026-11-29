@@ -8,19 +8,9 @@
 # ///
 """nautilus registry -- a read-only MCP server over the verified benchmark index.
 
-Three tools, all read-only. Adding an entry is a maintainer flow that edits
-`data/benchmarks.yaml` and `specs/benchmarks/` in this repository and goes
-through review; nothing at runtime can write here, which is what makes "the
-registry says X" a single answer rather than a per-session one.
-
-The dependency list above is PEP 723 inline metadata: `uv run server.py`
-installs exactly these and nothing else, so the launch command in every host's
-config is the same string and there is no second copy of the dependency list to
-drift. Under a plain interpreter that already has `mcp` and `pyyaml`,
-`python3 server.py` works too.
-
-All registry reading lives in `registry.py`, which has no MCP dependency. Run
-that file directly to query the registry from a shell or from CI.
+Nothing at runtime writes the registry; adding an entry is a reviewed repo
+change (see ../README.md). All reading lives in `registry.py`, which has no MCP
+dependency, so the server, the CI gate and the shell CLI give one answer.
 """
 
 from __future__ import annotations

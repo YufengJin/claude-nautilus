@@ -2,10 +2,8 @@
 """Fill in a policy spec's `training` block: entry script, dataloader factory,
 framework, and a batch schema probed from one real batch inside the container.
 
-`lib/train-generator/capture_policy_training.py` exposes all four steps as
-functions but its own command line only prints the static discovery result, so
-the remaining three steps used to be improvised as an inline `python3 -c`. They
-are deterministic, so they belong in a script.
+The steps are functions in `lib/train-generator/capture_policy_training.py`;
+this is their command line.
 
 Ambiguity is never resolved by guessing. When more than one function in the
 entry script looks like a dataloader factory, this exits 3 and prints the

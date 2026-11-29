@@ -6,11 +6,10 @@ registry are read off the image rather than typed. Line replacement inside the
 one entry's range, never a YAML round-trip, so the rest of the file is untouched
 byte for byte.
 
-    registry_verify.py --name <name>
-        [--no-docker --image-id <id> --size <human-size>]
-        [--repo-path <dir>] [--verified-at YYYY-MM-DD] [--dry-run]
+    registry_verify.py --name <name> [--verified-at YYYY-MM-DD] [--dry-run]
 
-Exit codes: 0 ok, 1 bad args, 2 entry not found / docker failure.
+Exit codes: 0 ok, 1 bad args or missing registry file, 2 entry not found /
+docker failure.
 """
 from __future__ import annotations
 
@@ -81,106 +80,37 @@ def _find_entry_range(text: str, name: str) -> tuple[int, int] | None:
     return start, end
 
 
-def _replace_in_range(lines: list[str], start: int, end: int,
-                      key: str, new_value: str) -> bool:
-    """In lines[start:end], replace the first `  <key>: ...` line's value with new_value.
-
-    Returns True if a replacement happened. Preserves leading two-space indent.
-    """
-    pat = re.compile(rf"^(  {re.escape(key)}: ).*$")
-    for i in range(start, end):
-        m = pat.match(lines[i].rstrip("\n"))
-        if m:
-            lines[i] = f"{m.group(1)}{new_value}\n"
-            return True
-    return False
+def _field_index(lines: list[str], start: int, end: int, key: str) -> int | None:
+    """Index of the entry's `  <key>: ...` line within lines[start:end], or None."""
+    pat = re.compile(rf"^  {re.escape(key)}: ")
+    return next((i for i in range(start, end) if pat.match(lines[i])), None)
 
 
-def _read_image_field(lines: list[str], start: int, end: int) -> str | None:
-    pat = re.compile(r"^  image: (.+)$")
-    for i in range(start, end):
-        m = pat.match(lines[i].rstrip("\n"))
-        if m:
-            return m.group(1).strip()
-    return None
+def _read_field(lines: list[str], start: int, end: int, key: str) -> str | None:
+    i = _field_index(lines, start, end, key)
+    return None if i is None else lines[i].split(":", 1)[1].strip()
 
 
-def _read_status(lines: list[str], start: int, end: int) -> str | None:
-    pat = re.compile(r"^  status: (.+)$")
-    for i in range(start, end):
-        m = pat.match(lines[i].rstrip("\n"))
-        if m:
-            return m.group(1).strip()
-    return None
-
-
-def _set_or_insert_field(lines: list[str], start: int, end: int,
-                         key: str, value: str, before_key: str = "notes") -> tuple[bool, int]:
-    """Set `<key>: <value>` in the entry, inserting it before `before_key` when the
-    field is absent. Returns (True, new_end); new_end grows by one on an insert.
-
-    Existing lines list is mutated in place; new_end is end + 1 if a line was
-    inserted, else unchanged.
-    """
-    pat = re.compile(rf"^(  {re.escape(key)}: ).*$")
-    for i in range(start, end):
-        m = pat.match(lines[i].rstrip("\n"))
-        if m:
-            lines[i] = f"{m.group(1)}{value}\n"
-            return True, end
-    before_pat = re.compile(rf"^  {re.escape(before_key)}: .*$")
-    for i in range(start, end):
-        if before_pat.match(lines[i].rstrip("\n")):
-            lines.insert(i, f"  {key}: {value}\n")
-            return True, end + 1
-    lines.insert(end, f"  {key}: {value}\n")
-    return True, end + 1
-
-
-def _capture_git_state(repo_path: Path) -> tuple[str | None, str | None]:
-    """Return (commit_short, branch) from a local git repo, or
-    (None, None) if the path isn't a git repo / git is missing. Silent (no warn)
-    on the no-op case so the script remains usable without --repo-path.
-    """
-    if not repo_path.is_dir() or not (repo_path / ".git").exists():
-        return None, None
-    try:
-        commit = subprocess.run(
-            ["git", "-C", str(repo_path), "rev-parse", "--short=7", "HEAD"],
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        commit = None
-    try:
-        branch = subprocess.run(
-            ["git", "-C", str(repo_path), "symbolic-ref", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        branch = None
-    return commit, branch
+def _set_or_insert_field(lines: list[str], start: int, end: int, key: str, value: str) -> int:
+    """Set `<key>: <value>` in the entry, inserting it before `notes:` (or at the
+    entry's end) when absent. Mutates lines; returns the entry's new end."""
+    line = f"  {key}: {value}\n"
+    i = _field_index(lines, start, end, key)
+    if i is not None:
+        lines[i] = line
+        return end
+    notes = _field_index(lines, start, end, "notes")
+    lines.insert(end if notes is None else notes, line)
+    return end + 1
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
-    p.add_argument("--image-id", dest="image_id",
-                   help="Override image_id (12-char). Required with --no-docker.")
-    p.add_argument("--size", help="Override size string (e.g. 14.8GB). Required with --no-docker.")
-    p.add_argument("--no-docker", dest="no_docker", action="store_true",
-                   help="Skip `docker image inspect`; use --image-id/--size as-is.")
-    p.add_argument("--repo-path", dest="repo_path", default=None,
-                   help="If given, capture `git rev-parse HEAD` + branch from "
-                        "this path and write them to the entry, pinning the "
-                        "verified image to the tree it was built from. Silent "
-                        "no-op when the path is not a git repo.")
     p.add_argument("--verified-at", dest="verified_at",
                    default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
-
-    if args.no_docker and not (args.image_id and args.size):
-        p.error("--no-docker requires both --image-id and --size")
 
     yaml_path = BENCH_YAML
     if not yaml_path.exists():
@@ -197,59 +127,38 @@ def main(argv: list[str] | None = None) -> int:
     start, end = rng
 
     lines = text.splitlines(keepends=True)
-    current_status = _read_status(lines, start, end)
-    if current_status == "verified":
+    if _read_field(lines, start, end, "status") == "verified":
         print(f"[warn] '{args.name}' is already verified. Refreshing image_id, "
               f"size, and verified_at.", file=sys.stderr)
 
-    image_tag = _read_image_field(lines, start, end)
+    image_tag = _read_field(lines, start, end, "image")
     if image_tag is None:
         print(f"[error] entry '{args.name}' has no `image:` field.", file=sys.stderr)
         return 2
 
-    if args.no_docker:
-        image_id = args.image_id
-        size = args.size
-    else:
-        try:
-            image_id, size = _docker_inspect(image_tag)
-        except FileNotFoundError:
-            print("[error] `docker` CLI not found on PATH. re-run with --no-docker "
-                  "and pass --image-id/--size manually.", file=sys.stderr)
-            return 2
-        except subprocess.CalledProcessError as e:
-            print(f"[error] `docker image inspect {image_tag}` failed:\n"
-                  f"{e.stderr.strip() if e.stderr else ''}\n"
-                  f"        run `docker pull {image_tag}` first, or pass --no-docker "
-                  f"with --image-id/--size.", file=sys.stderr)
-            return 2
-        if args.image_id:
-            image_id = args.image_id
-        if args.size:
-            size = args.size
+    try:
+        image_id, size = _docker_inspect(image_tag)
+    except FileNotFoundError:
+        print("[error] `docker` CLI not found on PATH; verify on a host that has the image.",
+              file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as e:
+        print(f"[error] `docker image inspect {image_tag}` failed:\n"
+              f"{e.stderr.strip() if e.stderr else ''}\n"
+              f"        run `docker pull {image_tag}` first.", file=sys.stderr)
+        return 2
 
-    # A freshly submitted entry carries no image_id, size or verified_at at all,
-    # so these are set-or-insert rather than replace. verified_at is written
-    # quoted: unquoted, PyYAML resolves it to a datetime.date and a plain
-    # json.dumps of the entry raises.
-    if not _replace_in_range(lines, start, end, "status", "verified"):
+    status_i = _field_index(lines, start, end, "status")
+    if status_i is None:
         print(f"[error] entry '{args.name}' has no `status:` field.", file=sys.stderr)
         return 2
-    _, end = _set_or_insert_field(lines, start, end, "image_id", image_id)
-    _, end = _set_or_insert_field(lines, start, end, "size", size)
-    _, end = _set_or_insert_field(lines, start, end, "verified_at", f"'{args.verified_at}'")
-
-    # Re-pin the source when --repo-path is given. Silent when the path is not
-    # a git repo -- the registry entry stays as submitted rather than half-set.
-    if args.repo_path:
-        commit, branch = _capture_git_state(Path(args.repo_path))
-        if commit:
-            _, end = _set_or_insert_field(lines, start, end, "commit", commit)
-        if branch:
-            _, end = _set_or_insert_field(lines, start, end, "branch", branch)
-        if commit or branch:
-            print(f"[info] pinned to {args.repo_path}: commit={commit or '?'} "
-                  f"branch={branch or '?'}", file=sys.stderr)
+    lines[status_i] = "  status: verified\n"
+    # A freshly submitted entry carries no image_id, size or verified_at at all,
+    # so these are set-or-insert. verified_at is quoted so PyYAML does not
+    # resolve it to a datetime.date.
+    end = _set_or_insert_field(lines, start, end, "image_id", image_id)
+    end = _set_or_insert_field(lines, start, end, "size", size)
+    end = _set_or_insert_field(lines, start, end, "verified_at", f"'{args.verified_at}'")
 
     new_text = "".join(lines)
 

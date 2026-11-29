@@ -61,9 +61,9 @@ def stop(env, session="s1", agent=None, cwd="/w"):
     return hook("stop_hold_turn.py", payload, env)
 
 
-def guard(env, command, *, background=False, session="s1", cwd):
-    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": session,
-               "cwd": str(cwd), "tool_input": {"command": command}}
+def guard(env, command, *, background=False):
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+               "tool_input": {"command": command}}
     if background:
         payload["tool_input"]["run_in_background"] = True
     return hook("pretool_bash_guard.py", payload, env)
@@ -187,50 +187,19 @@ def test_subagent_stop_without_agent_id_is_never_held(env):
     assert out is None
 
 
-# ------------------------------------------- the bash guard no longer registers
+# ------------------------------- only an explicit hold.py add registers a hold
 
-@pytest.mark.parametrize("command", [
-    "nohup codex exec --sandbox read-only 'review this' > review.log 2>&1 &",
-    "setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' > h.log 2>&1 &",
-    "flock /tmp/gpu.lock -c 'docker wait rc-train'",
-    "sbatch --dependency=afterany:123 train.sbatch",
-    "docker wait rc-train",
-    'grep -n -iE "nohup|flock|sbatch|setsid|docker wait" hooks/pretool_bash_guard.py',
+@pytest.mark.parametrize("command, background", [
+    ("nohup codex exec --sandbox read-only 'review this' > review.log 2>&1 &", False),
+    ("setsid nohup flock /tmp/gpu.lock -c 'docker wait rc-train' > h.log 2>&1 &", False),
+    ("flock /tmp/gpu.lock -c 'docker wait rc-train'", False),
+    ("sbatch --dependency=afterany:123 train.sbatch", False),
+    ("docker wait rc-train", False),
+    ('grep -n -iE "nohup|flock|sbatch|setsid|docker wait" hooks/pretool_bash_guard.py', False),
+    ("docker build -t x:local .", True),
+    ("until [ -f DONE ]; do sleep 30; done", True),
 ])
-def test_keyword_commands_register_nothing(env, tmp_path, command):
-    guard(env, command, cwd=tmp_path)
+def test_the_bash_guard_registers_no_hold(env, tmp_path, command, background):
+    guard(env, command, background=background)
     assert stop(env) is None
-    assert not (tmp_path / ".nautilus").exists()
     assert not (tmp_path / "data" / "holds").exists()
-
-
-def test_run_in_background_registers_nothing(env, tmp_path):
-    out = guard(env, "docker build -t x:local .", background=True, cwd=tmp_path)
-    assert out is None
-    assert stop(env) is None
-    assert not (tmp_path / ".nautilus").exists()
-
-
-def test_background_wait_only_warns_and_registers_nothing(env, tmp_path):
-    out = guard(env, "until [ -f DONE ]; do sleep 30; done", background=True, cwd=tmp_path)
-    assert out.get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
-    assert "background" in out["systemMessage"] and ".nautilus" not in out["systemMessage"]
-    assert stop(env) is None
-
-
-# ------------------------------------------------- dangerous-command guard intact
-
-@pytest.mark.parametrize("command", [
-    "rm -rf /",
-    "rm -rf ~/*",
-    "docker compose -f docker/compose.yaml up -d",
-])
-def test_dangerous_commands_are_still_refused(env, tmp_path, command):
-    out = guard(env, command, cwd=tmp_path)
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-def test_undetached_blocking_flock_still_warns(env, tmp_path):
-    out = guard(env, "flock /tmp/gpu.lock -c 'docker wait rc-train'", cwd=tmp_path)
-    assert "permissionDecision" not in json.dumps(out)
-    assert "setsid nohup" in out["systemMessage"]

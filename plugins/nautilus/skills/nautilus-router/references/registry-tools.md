@@ -1,7 +1,7 @@
 # The nautilus registry, in full
 
 The registry is a small, curated, **read-only** MCP server (`plugins/nautilus/mcp/nautilus/`)
-listing benchmark and policy container images that a maintainer has built and verified. It is
+listing benchmark container images that a maintainer has built and verified. It is
 a convenience, never a gate: a repo that is absent from it is a repo nobody has registered
 yet, not a repo nautilus cannot handle.
 
@@ -14,10 +14,8 @@ yet, not a repo nautilus cannot handle.
 | `get_benchmark_spec` | `name` | `{found: true, spec}` or `{found: false, reason}` |
 
 **There is no policy registry**, and no `list_policies` / `lookup_policy` /
-`get_policy_spec`. There used to be, over a data file that held the literal text
-`policies: []` for its entire life, so the three could only ever answer "not found". A policy's
-compatibility with a benchmark is now decided per connection by the policy-websocket
-handshake, which is a better answer than a stored list could be. Do not go looking for them.
+`get_policy_spec`. A policy's compatibility with a benchmark is decided per connection by the
+policy-websocket handshake. Do not go looking for them.
 
 `formatted_table` is a pre-rendered fixed-width table, and the literal string `(empty)` when
 there are no rows. Prefer it when showing a listing to a person; read the structured list when
@@ -38,8 +36,7 @@ four strategies in order and takes the first hit, reporting which one fired in `
    `ManiSkill3` and `mani-skill` both find `maniskill`.
 
 This is deliberately fork-tolerant: the registry pins images built from *forks* of the
-upstream benchmarks, so a user pointing at their own fork still resolves. Report the
-`match_type` when it is fuzzy — a fuzzy hit on someone else's fork is worth a sentence.
+upstream benchmarks, so a user pointing at their own fork still resolves.
 
 ## Reading the answers
 
@@ -61,15 +58,10 @@ upstream benchmarks, so a user pointing at their own fork still resolves. Report
 
 ## Writing to the registry
 
-There is no write tool, on purpose. Submission and verification go through
-`plugins/nautilus/lib/registry/registry_submit.py` and `registry_verify.py`, which edit the
-YAML so the change shows up as a reviewable git diff, then
-`plugins/nautilus/lib/ci/validate_registry.py` checks that every claim in it is backed. Never
-edit `plugins/nautilus/mcp/nautilus/data/benchmarks.yaml` by hand and never read it instead of
-calling a tool — the tool boundary is what keeps "what the registry says" a single answer.
-
-An entry submitted without a spec must give a `--spec-absent-reason`, and the reason is what
-`get_benchmark_spec` returns to the next reader. Write it for them.
+There is no write tool, on purpose: submission goes through the `package-benchmark` skill
+(`skills/package-benchmark/references/registry.md`) and produces a reviewable git diff.
+Never edit the registry YAML by hand and never read it instead of calling a tool — the tool
+boundary is what keeps "what the registry says" a single answer.
 
 ## Tool names differ per host
 

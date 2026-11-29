@@ -13,13 +13,10 @@ CUDA pins, the released-checkpoint inventory with the benchmark each was trained
 the finetuning recipe the repo ships (most academic VLA repos ship full-parameter only; a
 `use_lora` flag is worth a grep before assuming otherwise).
 
-Evidence, 2026-08-31: "4D-WAM" was not a policy but a model-agnostic alignment method whose
-official implementation sits on two backbones (FastWAM, Lingbot-VA) with mutually
-incompatible torch/CUDA pins — two containers, not one — and a same-month autonomous-driving
-paper shared its name. "GigaBrain-0.7" is a version number, not a parameter count; the
-usable release is its System-1 3.5B model with one base checkpoint and no benchmark
-finetunes, and its own issue tracker records the RTX 5090 + torch.compile failure the
-campaign would otherwise have rediscovered.
+Evidence: "4D-WAM" was a model-agnostic alignment method on two backbones with mutually
+incompatible torch/CUDA pins (two containers), and another field's paper shared its name;
+"GigaBrain-0.7" is a version number, not a parameter count, and its issue tracker already
+recorded the RTX 5090 + torch.compile failure the campaign would otherwise have rediscovered.
 
 ## The coverage tier, per (policy, benchmark) pair
 
@@ -37,15 +34,17 @@ same pair must beat.
 
 - **Auxiliary train-time models** the method needs (alignment or distillation heads) whose
   checkpoints are not in the release, or ship in an incompatible variant, or hard-code
-  batch=1.
+  batch=1 — patch a *copy* of the package on the Python path, verify numerically against
+  batch=1, and leave the repo untouched.
 - **Gated tokenizers**: a same-base `onnx-community/` or `mlx-community/` derivative usually
   ships them ungated — only weights are truly gated.
-- **Base checkpoints that embed a step counter**: a weight-only resume from one exits
-  "already trained"; strip the counter into a `_step0` copy.
+- **Base checkpoints that embed a step counter**: a weight-only resume restores
+  `global_step` ≈ max and exits "already trained"; strip the counter into a `*_step0.pt` copy.
 - **Optional extras**: a policy inside a multi-policy repo installs as
   `pip install repo[thatpolicy]`; the bare package imports and fails deeper in.
 - **Second downloads at load time**: the config names a backbone repo id fetched by
-  `from_pretrained`; pre-fetch it and prove the load under `HF_HUB_OFFLINE=1`.
+  `from_pretrained`; pre-fetch it (on the login node) and prove the load under
+  `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1` — files existing is not loading offline.
 - **Architecture pins against the host**: an sm_120 card fails old CUDA pins at kernel
   launch, not at import — `torch.cuda.is_available()` still says True.
 

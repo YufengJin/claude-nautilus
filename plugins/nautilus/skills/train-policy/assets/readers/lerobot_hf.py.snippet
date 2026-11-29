@@ -1,0 +1,15 @@
+# reader: lerobot_hf
+# Wraps the official LeRobotDataset. Requires `lerobot` in the policy container
+# (A5 installs it there if missing). MOUNT_POINT is the dataset root inside it.
+
+try:  # lerobot >= 0.5
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+except ImportError:  # older layout
+    from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
+
+
+def _build_raw_loader():
+    return LeRobotDataset(
+        repo_id={{LOADER_REPO_ID_REPR}},
+        root={{MOUNT_POINT_REPR}},
+    )

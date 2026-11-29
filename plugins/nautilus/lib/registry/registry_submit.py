@@ -5,21 +5,17 @@ Text append, never a YAML round-trip: the rest of the file keeps its comments,
 its blank lines and its byte order, so the diff in review is the new entry and
 nothing else.
 
-There is one registry and it holds benchmarks. A policy's compatibility is
-decided per connection by the policy-websocket handshake rather than by a list
-somebody maintained by hand, so there is nothing left for a policy registry to
-be right about.
-
     registry_submit.py --name <name> --user-id <gh-user> --github <url>
         --branch <branch> --commit <sha> --category {il|rl|mixed}
         (--image <tag> | --docker-user <user>) --image-digest sha256:<...>
         (--spec <name> | --spec-absent-reason <text>)
-        [--tag-from-local <tag>] [--push] [--notes <text>] [--dry-run]
+        [--notes <text>] [--dry-run]
 
-The entry lands as `status: unverified`. `registry_verify.py` promotes it once
-the image is somewhere anyone can pull from.
+Tag and push the image first: the digest comes from `docker manifest inspect`
+of the pushed image, and the registry must never name an image nobody can
+pull. The entry lands as `status: unverified`; `registry_verify.py` promotes it.
 
-Exit codes: 0 ok, 1 bad args, 2 duplicate name, 3 docker step failed.
+Exit codes: 0 ok, 1 bad args or missing registry file, 2 duplicate name.
 """
 
 from __future__ import annotations
@@ -28,7 +24,6 @@ import argparse
 import datetime as _dt
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -87,14 +82,6 @@ def _next_steps(name: str) -> str:
     )
 
 
-def _run(cmd: list[str], why: str, hint: str) -> int:
-    print(f"[step] {' '.join(cmd)}", file=sys.stderr)
-    rc = subprocess.run(cmd, check=False).returncode
-    if rc != 0:
-        print(f"[error] {why} failed (rc={rc}); nothing written. {hint}", file=sys.stderr)
-    return rc
-
-
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
@@ -120,8 +107,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Why this entry ships no observation/action spec. get_benchmark_spec returns it "
         "verbatim, so write it for the reader who just asked and got nothing.",
     )
-    p.add_argument("--tag-from-local", dest="tag_from_local", default=None, help="e.g. <name>:local")
-    p.add_argument("--push", action="store_true")
     p.add_argument("--notes", default="")
     p.add_argument("--submitted-at", dest="submitted_at", default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true", help="Print the entry and exit.")
@@ -140,9 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         args.image = f"{args.docker_user}/{args.name}:latest"
         print(f"[info] image tag: {args.image}", file=sys.stderr)
 
-    # An entry with neither a spec nor a reason is the failure this registry was
-    # rebuilt to remove: the caller gets a silent negative and cannot tell it
-    # from a broken tool.
+    # An entry with neither a spec nor a reason gives the caller a silent
+    # negative it cannot tell from a broken tool.
     if args.spec and args.spec_absent_reason:
         p.error("give --spec or --spec-absent-reason, not both")
     if args.spec:
@@ -171,19 +155,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(block, end="")
         return 0
-
-    # Tag and push before writing. If the push fails, the registry must not
-    # already be naming an image nobody can pull.
-    if args.tag_from_local and _run(
-        ["docker", "tag", args.tag_from_local, args.image],
-        "docker tag",
-        f"Confirm {args.tag_from_local} exists locally.",
-    ):
-        return 3
-    if args.push and _run(
-        ["docker", "push", args.image], "docker push", "Run `docker login`, or check repository permissions."
-    ):
-        return 3
 
     if not text.endswith("\n"):
         text += "\n"

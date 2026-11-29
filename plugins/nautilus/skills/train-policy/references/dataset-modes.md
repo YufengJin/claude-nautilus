@@ -6,13 +6,9 @@ surfaces much later as an unreadable dataset or an unsolvable mapper diff.
 
 ## The architecture the spec describes
 
-The dataset stays on the host at `host_root` and is bind-mounted to `mount_point`
-when the policy container starts. The benchmark's Python package is never
-installed in the policy container; the rendered training script reads the files
-directly with one of three generic readers. That is what keeps the benchmark's
-torch / numpy / pytorch3d pins out of the policy's environment.
-
-Consequence worth stating plainly: `download_cmd` runs **on the host**, not in the
+The dataset stays on the host at `host_root` and is bind-mounted to `mount_point`;
+the rendered script reads it with one of three generic readers, never the
+benchmark's package. So `download_cmd` runs **on the host**, not in the
 container, and it is the user who runs it.
 
 ## Two sources
@@ -27,16 +23,13 @@ convention yourself or accept that both sides are assumed identical.
 `lerobot/aloha_sim_insertion_human`. Requires `--container`, because the schema is
 probed by instantiating `LeRobotDataset` inside the policy container.
 
-**LeRobot needs Python ≥ 3.12** there. Capture calls
-`assert_python_compatible_for_lerobot()` first and raises `IncompatiblePythonError`
-on an older interpreter. The fixes are to rebuild the policy image on a newer base
-or to use a benchmark-native dataset. Pinning an older lerobot is not a fix — the
-loader API moved.
+On an interpreter older than 3.12 capture raises `IncompatiblePythonError`
+before probing; the SKILL's LeRobot gotcha has the two fixes.
 
 ## Three formats, and what each reader consumes
 
 `--format` selects the reader snippet that gets inlined into the rendered script
-(`templates/train-generator/readers/*.py.snippet`). `--loader-options` is a JSON
+(`assets/readers/*.py.snippet`). `--loader-options` is a JSON
 object whose keys differ per format:
 
 | `--format` | Reader | `--loader-options` keys | Probes on |

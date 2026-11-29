@@ -1,8 +1,6 @@
-"""Unit tests for the two env-generator defects that only showed up at run time.
-
-Neither needs Docker: one is a name derivation, the other is a string of
-Dockerfile lines, and both were wrong for months because nothing looked at them
-outside a live build.
+"""Unit tests that need no Docker: lib/env-generator (container name, install
+block, a full render checked by check_rendered.py) and template slices of
+package-benchmark and serve-policy.
 """
 
 from __future__ import annotations
@@ -81,6 +79,31 @@ def test_container_name_strips_quotes(tmp_path):
     assert st.derive_container_name(repo) == "quoted-headless"
 
 
+def test_smoke_compose_calls_use_the_rendered_slug_as_project(tmp_path, monkeypatch):
+    """build/up must join the project render_base.py's next steps name (`-p <slug>`);
+    compose's default project (`docker`) collides with it on container_name."""
+    repo = make_repo(tmp_path, dir_name="demo-repo",
+                     compose_name="demo-pkg-headless", probe_project=None)
+    compose = repo / "docker" / "docker-compose.headless.yaml"
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(st.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or Done())
+    st.run_build(repo, compose)
+    st.run_up(repo, compose)
+    assert [c[2:4] for c in calls] == [["-p", "demo-pkg"], ["-p", "demo-pkg"]]
+
+
+def test_tier2_import_scan_runs_without_sys_stdlib_module_names(tmp_path, monkeypatch):
+    """smoke_test.py runs on the host's python3, which may predate 3.10."""
+    monkeypatch.delattr(sys, "stdlib_module_names", raising=False)
+    (tmp_path / "run.py").write_text("import os\nimport numpy\n")
+    _, imports = st._collect_imports_for_repo(tmp_path)
+    assert "numpy" in imports and "os" not in imports
+
+
 # ------------------------------------------------------------- install block
 
 @pytest.fixture
@@ -97,10 +120,8 @@ def plan_lines(plan, probe):
 
 
 def test_every_uv_sync_carries_the_index_strategy(probe):
-    """Dockerfile.template promises that every resolving uv line carries
-    `--index-strategy unsafe-best-match`, and `_legacy_install_block` keeps that
-    promise. The plan-driven path did not, so a repo with an install plan --
-    which is every repo the skill produces -- silently lost it."""
+    """Every resolving uv line carries `--index-strategy unsafe-best-match`,
+    on the plan-driven path too -- which is every repo the skill produces."""
     lines = plan_lines(
         {"installation_steps": [
             {"kind": "uv_sync", "args": ["--frozen", "--no-install-project"]},
@@ -192,45 +213,29 @@ def test_the_two_clone_renderers_agree_on_quoting():
     assert norm(a)[0].split("git clone", 1)[1] == norm(b)[0].split("git clone", 1)[1]
 
 
-def _rps():
-    import importlib.util
-    root = Path(__file__).resolve().parents[1] / "lib" / "policy-generator"
-    spec = importlib.util.spec_from_file_location("rps", root / "render_policy_server.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
+def test_a_full_render_passes_check_rendered(tmp_path, monkeypatch):
+    """The templates live in the skill's assets/: a render must find them all,
+    leave no raw placeholder, and pass the skill's own pre-build lint."""
+    import subprocess as _sp
+    repo = tmp_path / "demo-repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text('[project]\nname = "demo_pkg"\nrequires-python = ">=3.10"\n')
+    (repo / "uv.lock").write_text("")
+    monkeypatch.setattr(rb, "_query_docker_hub_tags", lambda *a, **k: [])
+    monkeypatch.setattr(rb, "_detect_host_driver_cuda_max", lambda: None)
+    p = rb.probe_repo(repo)
+    p.quirks += ["needs_vulkan_icd", "is_isaacgym"]  # exercise the conditional files
+    rb._render_to_disk(repo, p, None, force=False)
 
-
-def test_an_unknown_gripper_convention_refuses_instead_of_no_opping():
-    """A gripper convention that is WRONG rather than absent inverts
-    open/close: the robot closes where it should open, every episode fails
-    on contact, and the server, the run and the success rate all report
-    normally. The rollout is invalidated in the one way nothing downstream
-    can detect.
-
-    The old rendering emitted the same no-op body for "nothing to do" and
-    "we do not know what to do", under the comment `# Conventions already
-    match`, directly below a docstring saying the convention was unknown --
-    two contradictory statements in one generated function, and the
-    confident one is the one a reader acts on.
-    """
-    rps = _rps()
-    body = rps._gen_postprocess_one(
-        "libero",
-        {"open": "<UNKNOWN>", "close": 0.0, "binary": True},
-        {"open": 1.0, "close": -1.0, "index": 6, "binary": True},
-    )
-    assert "raise RuntimeError" in body, body
-    assert "Conventions already match" not in body, body
-
-    # And a genuinely matching pair still renders a clean no-op.
-    ok = rps._gen_postprocess_one(
-        "libero",
-        {"open": 1.0, "close": -1.0, "binary": True},
-        {"open": 1.0, "close": -1.0, "index": 6, "binary": True},
-    )
-    assert "raise RuntimeError" not in ok
-    assert "Conventions already match" in ok
+    for f in (repo / "docker").iterdir():
+        assert not rb.find_unresolved(f.read_text()), f
+    assert (repo / "docker" / "setup.sh").is_file()
+    assert (repo / "docker" / "nvidia_layers.json").is_file()
+    out = _sp.run([sys.executable, str(PLUGIN_ROOT / "skills" / "dockerize-repo" / "scripts"
+                                       / "check_rendered.py"), str(repo)],
+                  capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "container_name: demo-pkg-headless" in out.stdout
 
 
 def _resolve_tasks_fn():
@@ -301,7 +306,8 @@ def test_validate_spec_rejects_a_task_list_missing_the_captured_task():
     import tempfile
 
     root = Path(__file__).resolve().parents[1] / "skills" / "package-benchmark"
-    good = _json.loads((root / "assets" / "example-spec.libero.json").read_text())
+    good = _json.loads((PLUGIN_ROOT / "mcp" / "nautilus" / "specs" / "benchmarks"
+                        / "libero.json").read_text())
     good["tasks"] = ["libero_spatial/task_9", "libero_spatial/task_9"]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         _json.dump(good, fh)

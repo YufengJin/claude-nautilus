@@ -1,34 +1,16 @@
 #!/usr/bin/env python3
 """Fail if the registry MCP server stops exposing exactly its three tools.
 
-The registry is reachable only through this server -- reading its YAML directly
-is forbidden, because a registry you can `cat` gets copy-pasted into a second
-one. That makes the tool surface an interface: a renamed or dropped tool breaks
-every skill that queries it, and it breaks them at model-call time, where the
-failure looks like the model being unable to find a benchmark.
+The registry is reachable only through this server, so its tool surface is an
+interface: a renamed or dropped tool breaks every skill that queries it, at
+model-call time, where it looks like the model failing to find a benchmark.
 
-Three assertions, and each one has a distinct failure it catches:
+* the tool names are exactly the expected set;
+* every tool has a description (the model selects on it);
+* `list_benchmarks()` is non-empty (an empty registry answers every query).
 
-* the tool NAMES are exactly the expected set -- a rename is invisible to
-  everything else in this repo;
-* `list_benchmarks()` returns a non-zero count -- an empty registry answers
-  every query successfully and unhelpfully;
-* every tool has a non-empty description -- the description is what the model
-  selects on, so a blank one is a tool that exists and is never chosen.
-
-This lived as a heredoc inside `.github/workflows/validate.yml`, where it could
-not be run locally at all, and it reached into `mcp._tool_manager` -- a private
-FastMCP attribute -- because the public `list_tools()` is async. It now awaits
-the public API, so an SDK refactor of that private attribute cannot turn this
-gate into an AttributeError that reads like a drift failure.
-
-Requires `mcp[cli]`, which is pinned `>=1.2,<2` in pyproject and in uv.lock.
-The bound is load-bearing: FastMCP moved out of the SDK into its own
-distribution at 2.0, so `mcp.server.fastmcp` does not exist there. CI used to
-install an unpinned `mcp[cli]>=1.2.0` and, the day 2.0 shipped, resolved past
-the move and failed with `No module named 'mcp.server.fastmcp'`.
-
-Exit status: 0 when the surface matches, 1 otherwise.
+Uses the public async `list_tools()`, not FastMCP internals. Needs `mcp[cli]`
+pinned `<2` (see pyproject.toml): FastMCP left the SDK at 2.0.
 """
 
 from __future__ import annotations

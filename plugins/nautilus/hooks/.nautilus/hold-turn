@@ -1,1 +1,0 @@
-started cd /home/yjin/repos/claude-nautilus/plugins/nautilus/skills/sft-campaign && python3 - <<'PY' p="SKILL.md"; s=open(p).read() old_start = s.index("**The campaign never yields during a wait.**") old_end  -- remove this line when its result exists

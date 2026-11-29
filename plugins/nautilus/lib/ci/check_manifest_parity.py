@@ -1,31 +1,16 @@
 #!/usr/bin/env python3
 """Fail if the four host manifests disagree about the same plugin.
 
-One skills tree is registered with four hosts through four manifests:
-
-    .claude-plugin/marketplace.json            Claude Code marketplace
-    .agents/plugins/marketplace.json           Codex / OpenHands registration
+    .claude-plugin/marketplace.json                Claude Code marketplace
+    .agents/plugins/marketplace.json               Codex / OpenHands registration
     plugins/nautilus/.claude-plugin/plugin.json    Claude Code
     plugins/nautilus/.codex-plugin/plugin.json     Codex
 
-They describe one thing, so the fields they share must agree. Nothing checked
-that. `validate_manifests.sh` runs `claude plugin validate --strict`, which
-knows only about the two Claude files and validates each in isolation -- it
-cannot see that the Codex manifest says something different, because it never
-opens it.
-
-The failure this catches is a one-sided edit: someone improves the description
-in `plugin.json`, the marketplace keeps the old one, and from then on the same
-plugin introduces itself differently depending on which CLI loaded it. Nothing
-errors. The only symptom is a model that behaves differently across hosts for a
-reason nobody can see, which is the hardest class of bug this repo has.
-
-Parity is declared here as an explicit table rather than inferred from whatever
-happens to match today, so a field that is *supposed* to differ (Codex's
-`interface` block, the marketplace's `source`) is silent by construction, and a
-field that stops appearing anywhere fails loudly instead of quietly passing.
-
-Exit status: 0 when every shared field agrees, 1 otherwise.
+`claude plugin validate` never opens the Codex files, so a one-sided edit (a
+better description in one manifest only) makes the plugin introduce itself
+differently per host, with no error anywhere. Parity is an explicit table, so a
+field meant to differ (Codex's `interface`, the marketplace's `source`) is
+silent by construction and a shared field that vanishes fails loudly.
 """
 
 from __future__ import annotations
@@ -59,20 +44,16 @@ MUST_BE_SHARED = ("name", "description")
 
 
 def record_of(doc: Any, container: str | None) -> dict[str, Any]:
-    """The plugin's own record, with a marketplace's outer wrapper merged in.
+    """The plugin's own record, with an `interface` block folded in.
 
-    `displayName` sits on the marketplace entry in one file and on the outer
-    `interface` block in another; both describe the same plugin, so both are
-    folded in before comparison. The inner record wins on a conflict.
+    `displayName` sits on the record in one manifest and in `interface` in
+    another; both describe the same plugin. The record wins on a conflict.
     """
     outer: dict[str, Any] = {}
     if isinstance(doc.get("interface"), dict):
         outer.update(doc["interface"])
     if container is None:
-        merged = {**outer, **doc}
-        if isinstance(doc.get("interface"), dict):
-            merged.update({k: v for k, v in doc["interface"].items() if k not in doc})
-        return merged
+        return {**outer, **doc}
     entries = doc.get(container) or []
     if not entries:
         raise ValueError(f"`{container}` is empty — the manifest registers no plugin")

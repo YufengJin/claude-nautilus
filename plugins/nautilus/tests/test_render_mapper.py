@@ -12,9 +12,6 @@ sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
 
 import render_mapper as rm  # noqa: E402
 
-sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "policy-generator"))
-from render_policy_server import _gen_prepare_block  # noqa: E402
-
 
 # ---------- compute_diff ----------
 
@@ -60,7 +57,7 @@ def test_compute_diff_quat_to_axisangle():
 
 
 def test_compute_diff_quat_chunked_action():
-    """Bug 1: chunked actions (P=[T,chunk,6] vs B=[T,chunk,7] with quat notes)
+    """Chunked actions (P=[T,chunk,6] vs B=[T,chunk,7] with quat notes)
     must emit Quat, not DimSlice."""
     p = {"actions": {"dtype": "float32", "shape": [None, 50, 6], "kind": "action",
                      "notes": "xyz_axisangle"}}
@@ -94,7 +91,7 @@ def test_compute_diff_gripper_invert():
 
 
 def test_compute_diff_gripper_index_mismatch_unsolvable():
-    """Bug 5: if gripper convention flip needed BUT index differs between P and B,
+    """If a gripper convention flip is needed BUT the index differs between P and B,
     the mapper must abort instead of silently flipping at the wrong column."""
     p = {"actions": {"dtype": "float32", "shape": [None, 7], "kind": "action"}}
     b = {"actions": {"dtype": "float32", "shape": [None, 7], "kind": "action"}}
@@ -126,11 +123,6 @@ def test_compute_diff_proprio_state_matches_proprio_joint():
 
 
 # ---------- per-mismatch rendering ----------
-
-def test_render_key_remap_codegen():
-    s = rm.render_key_remap(rm.KeyRemapMismatch(b_key="obs.state", p_key="obs/state"))
-    assert 'out["obs/state"] = record["obs.state"]' in s
-
 
 def test_render_dim_slice_codegen():
     s = rm.render_dim_slice(rm.DimSliceMismatch(p_key="actions", b_key="actions",
@@ -223,10 +215,10 @@ def test_render_full_unsolvable_no_kind_match():
         rm.render_full(p, b)
 
 
-# ---------- v2 NEW: DimPad ----------
+# ---------- DimPad ----------
 
 def test_compute_diff_dim_pad_action():
-    """Bug ACT-5/6: P expects 14-dim action, B yields 7-dim → DimPad."""
+    """P expects 14-dim action, B yields 7-dim → DimPad."""
     p = {"actions": {"dtype": "float32", "shape": [None, 14], "kind": "action"}}
     b = {"actions": {"dtype": "float32", "shape": [None, 7],  "kind": "action"}}
     diffs = rm.compute_diff(p, b)
@@ -271,18 +263,15 @@ def test_render_full_dim_pad_imports_torch():
     assert "torch.cat" in code
 
 
-# ---------- v2 NEW: ImagePreprocess ----------
+# ---------- ImagePreprocess ----------
 
 def test_compute_diff_image_preprocess():
-    """Bug DP-5 / ACT image preprocess: B uint8 channels-last vs P float32 channels-first."""
+    """B uint8 channels-last vs P float32 channels-first."""
     p = {"obs.image": {"dtype": "float32", "shape": [None, 1, 3, 128, 128], "kind": "image_primary"}}
     b = {"obs.image": {"dtype": "uint8",   "shape": [None, 1, 128, 128, 3], "kind": "image_primary"}}
     diffs = rm.compute_diff(p, b)
     assert len(diffs) == 1
     assert isinstance(diffs[0], rm.ImagePreprocessMismatch)
-    assert diffs[0].normalize == "div255"
-    assert diffs[0].from_layout == "HWC"
-    assert diffs[0].to_layout == "CHW"
 
 
 def test_compute_diff_image_preprocess_no_chunk():
@@ -295,9 +284,7 @@ def test_compute_diff_image_preprocess_no_chunk():
 
 def test_render_image_preprocess_codegen():
     code = rm.render_image_preprocess(rm.ImagePreprocessMismatch(
-        p_key="obs.image", b_key="obs.image",
-        normalize="div255", from_layout="HWC", to_layout="CHW",
-    ))
+        p_key="obs.image", b_key="obs.image"))
     assert ".float() / 255.0" in code
     assert ".permute(" in code
     assert ".contiguous()" in code
@@ -312,7 +299,7 @@ def test_render_full_image_preprocess_torch():
     assert ".float() / 255.0" in code
 
 
-# ---------- v2 NEW: combined DimPad + ImagePreprocess (ACT × libero stress) ----------
+# ---------- combined DimPad + ImagePreprocess (ACT × libero) ----------
 
 def test_render_full_act_libero_combined():
     """ACT × libero from real run: both DimPad (action 14<-7, qpos 14<-7) and
@@ -340,62 +327,3 @@ def test_render_full_act_libero_combined():
     assert "torch.cat" in code  # DimPad
     assert "_t.float() / 255.0" in code  # ImagePreprocess
 
-
-# --- proprio state must never be silently zeroed ----------------------------
-#
-# The adapter had two paths that substituted `np.zeros(8)` for the robot's
-# state: one at render time when the benchmark declares no state components,
-# one at runtime when a declared key is absent from an observation. Neither
-# said anything. The policy still runs, the episode still scores, and the
-# rate that comes out measures the model on a blank state vector -- a
-# confident number with nothing behind it.
-#
-# `_validate_keys` was already policing the IMAGE keys at runtime; the state
-# keys were simply never added to `required`.
-
-def _bench_spec(with_state=True):
-    obs = {
-        "agentview_image": {"kind": "image_primary", "notes": ""},
-        "robot0_eye_in_hand_image": {"kind": "image_wrist", "notes": ""},
-    }
-    if with_state:
-        obs.update({
-            "robot0_eef_pos": {"kind": "proprio_pos"},
-            "robot0_eef_quat": {"kind": "proprio_quat"},
-            "robot0_gripper_qpos": {"kind": "proprio_gripper"},
-        })
-    return {"benchmark_name": "libero", "obs_spec": obs}
-
-
-_MODEL_SPEC = {
-    "expected_obs": {
-        "observation/image": {"kind": "image_primary"},
-        "observation/wrist_image": {"kind": "image_wrist"},
-        "observation/state": {"kind": "proprio_state"},
-        "prompt": {"kind": "task_text"},
-    }
-}
-
-
-def test_state_keys_are_validated_at_runtime():
-    """A missing proprio key must raise, not become zeros.
-
-    Shape taken from a real archived benchmark-spec.json
-    (`libero_state` dim 8, layout eef_pos:3 / eef_axangle:3 / gripper:2).
-    """
-    _src, required, _ = _gen_prepare_block(_bench_spec(True), _MODEL_SPEC)
-    for key in ("robot0_eef_pos", "robot0_eef_quat", "robot0_gripper_qpos"):
-        assert key in required, required
-
-
-def test_a_spec_with_no_state_is_refused_not_zero_filled():
-    """Rendering would emit an adapter that sends zeros on EVERY step."""
-    with pytest.raises(RuntimeError, match="proprioceptive state"):
-        _gen_prepare_block(_bench_spec(False), _MODEL_SPEC)
-
-
-def test_a_real_shaped_spec_still_renders():
-    """The other direction: the refusal must not fire on a good spec."""
-    src, required, _ = _gen_prepare_block(_bench_spec(True), _MODEL_SPEC)
-    assert "observation/state" in src
-    assert "agentview_image" in required

@@ -1,4 +1,4 @@
-"""Section E — capture_policy_training tests (unit only; container probe tested in e2e)."""
+"""Section E — capture_policy_training tests (unit only; the container probe needs Docker)."""
 from __future__ import annotations
 
 import json
@@ -27,30 +27,14 @@ def test_find_entry_script_none_found(tmp_path):
         cpt.find_entry_script(tmp_path)
 
 
-# E.3 dataloader factory grep — single canonical name
-def test_find_dataloader_factory_grep(fixtures_dir):
-    entry = fixtures_dir / "fake_repo" / "src/fakepi/training/train.py"
-    cands = cpt.find_dataloader_factory_candidates(entry)
-    assert cands == ["make_dataloader"]
-
-
-# E.4 dataloader factory grep — ambiguous (multiple candidates)
-def test_find_dataloader_factory_ambiguous(fixtures_dir):
-    entry = fixtures_dir / "fake_repo" / "scripts/train.py"
-    cands = cpt.find_dataloader_factory_candidates(entry)
-    # All three names should be detected
-    for expected in ("make_loader", "build_dataloader", "get_data_iterator"):
-        assert expected in cands
-
-
 # E.5 dataloader factory grep — no candidate
 def test_find_dataloader_factory_none(fixtures_dir):
-    entry = fixtures_dir / "fake_repo" / "train.py"
-    cands = cpt.find_dataloader_factory_candidates(entry)
+    repo = fixtures_dir / "fake_repo"
+    cands = cpt.find_dataloader_factory_candidates(repo / "train.py", repo_root=repo)
     assert cands == []
 
 
-# E.5b Bug 7: when repo_root is provided, candidates come back fully dotted
+# E.5b candidates come back fully dotted
 def test_find_dataloader_factory_dotted(fixtures_dir):
     repo = fixtures_dir / "fake_repo"
     entry = repo / "src/fakepi/training/train.py"
@@ -58,6 +42,7 @@ def test_find_dataloader_factory_dotted(fixtures_dir):
     assert cands == ["fakepi.training.train.make_dataloader"]
 
 
+# E.5c several candidates are all reported (the caller asks which one)
 def test_find_dataloader_factory_dotted_for_scripts(fixtures_dir):
     repo = fixtures_dir / "fake_repo"
     entry = repo / "scripts/train.py"

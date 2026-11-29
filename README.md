@@ -7,22 +7,10 @@ reporting whatever the run actually produced.
 
 It is an [Agent Skills](https://agentskills.io/specification) plugin. The same `skills/` tree
 runs on **Claude Code**, **Codex CLI**, **OpenCode** and **OpenHands** with no build step and
-no per-host fork.
-
-## What it does
-
-| Skill | Use it when |
-|---|---|
-| `nautilus-router` | The task spans more than one skill, or it is unclear which applies. |
-| `dockerize-repo` | A repo has to become a working, GPU-capable container image. |
-| `package-benchmark` | A simulation benchmark needs a runnable evaluation entry point and a declared observation/action spec. |
-| `serve-policy` | A policy must answer `get_action` over the `policy-websocket` protocol. |
-| `cross-eval` | A policy must be evaluated against a benchmark it was not trained on. |
-| `train-policy` | A policy must be trained or finetuned on a benchmark-native or LeRobot dataset. |
-
-Plus an MCP server holding the curated registry of verified benchmark and policy images, and
-a set of deterministic Python CLIs under `plugins/nautilus/lib/` that the skills call for
-anything that must be reproducible rather than reasoned about.
+no per-host fork. It ships seven skills (the skill map is in `AGENTS.md`), an MCP server
+holding the curated registry of verified benchmark images, and deterministic Python CLIs
+under `plugins/nautilus/lib/` for anything that must be reproducible rather than reasoned
+about.
 
 ## Thirty-second demo
 
@@ -48,10 +36,10 @@ success it cannot support.
 | Docker + Compose v2 | Runs benchmark and policy containers. | yes |
 | NVIDIA Container Toolkit | Passes the host GPU into containers; the driver alone is not enough. | yes |
 
-`nvidia-smi` must already print your GPU. On Ubuntu/Debian,
-`sudo ./plugins/nautilus/lib/install/install_prerequisites.sh` installs the three in order,
-skipping whatever is already present; log out and back in afterwards so the `docker` group
-takes effect.
+`nvidia-smi` must already print your GPU. Install the rest from upstream:
+[uv](https://docs.astral.sh/uv/getting-started/installation/),
+[Docker Engine](https://docs.docker.com/engine/install/),
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
 ## Install
 
@@ -80,13 +68,14 @@ codex "Dockerize this repo and run the smoke test."
 ```
 
 Invoke a skill explicitly with `$skill-name`, e.g. `codex '$dockerize-repo containerize this'`.
-To register the MCP registry server, add to `~/.codex/config.toml`:
+To register the MCP registry server, add to `~/.codex/config.toml` (the server pins its own
+dependencies in its PEP 723 header):
 
 ```toml
 [mcp_servers.nautilus]
 command = "uv"
-args = ["run", "--no-project", "--with", "mcp[cli]>=1.0.0", "--with", "pyyaml",
-        "python", "/path/to/claude-nautilus/plugins/nautilus/mcp/nautilus/server.py"]
+args = ["run", "--no-project",
+        "/path/to/claude-nautilus/plugins/nautilus/mcp/nautilus/server.py"]
 ```
 
 ### OpenCode
@@ -113,37 +102,10 @@ ln -s /path/to/claude-nautilus/plugins/nautilus/skills .agents/skills
 openhands "Evaluate this policy on LIBERO and report the success rate."
 ```
 
-## Layout
-
-```
-.claude-plugin/marketplace.json     the repo root IS the marketplace
-.agents/plugins/marketplace.json    cross-CLI registration
-AGENTS.md                           canonical repo context (CLAUDE.md symlinks to it)
-README.md  ARCHITECTURE.md  CONTRIBUTING.md
-plugins/nautilus/
-  .claude-plugin/plugin.json        "version": required by `plugin validate --strict`
-  .codex-plugin/plugin.json
-  skills/                           THE SOURCE OF TRUTH
-  .agents/skills -> ../skills       Codex, OpenCode, OpenHands
-  .claude/skills -> ../skills       Claude Code project scope, OpenCode
-  commands/ agents/                 Claude Code wrappers
-  hooks/                            Claude Code + OpenCode only, never load-bearing
-  lib/                              deterministic Python CLIs, incl. lib/ci/ gates
-  mcp/nautilus/  .mcp.json          registry MCP server
-  templates/ references/ tests/     carry-over, being folded into skills/
-evals/cases/                        per-skill trigger and behaviour cases
-tests/{claude-code,codex,opencode,openhands}/
-.github/workflows/validate.yml
-```
-
-`ARCHITECTURE.md` explains why one tree plus two symlinks plus three manifests, and what each
-host actually reads.
-
 ## Contributing
 
-Read `CONTRIBUTING.md` before writing a skill. The two rules that get broken most: a
-`description` says *what and when*, never the workflow; and a `SKILL.md` body over 8 KB is
-silently truncated by Codex. Both are enforced in CI.
+`AGENTS.md` maps the repo, `ARCHITECTURE.md` explains why it is shaped that way, and
+`CONTRIBUTING.md` holds the authoring rules. Read the last one before writing a skill.
 
 ## License
 

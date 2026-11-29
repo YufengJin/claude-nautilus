@@ -1,4 +1,4 @@
-"""Section H — receipt + install template structural tests (no container)."""
+"""Section H — train.md receipt template structural tests (no container)."""
 from __future__ import annotations
 
 import re
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
-TEMPLATES = PLUGIN_ROOT / "templates" / "train-generator"
+TEMPLATES = PLUGIN_ROOT / "skills" / "train-policy" / "assets"
 
 REQUIRED_SECTIONS = [
     "## Mode", "## Dataset", "## Policy", "## Smoke result",
@@ -35,7 +35,7 @@ def base_ctx():
         "MAX_STEPS": "8",
         "DATASET_URL": "https://huggingface.co/datasets/haosulab/ManiSkill-Demos",
         "DATASET_ROOT_IN_CONTAINER": "/data/maniskill/PickCube-v1",
-        "LOADER_IMPORT_PATH": "mani_skill.trajectory.dataset.ManiSkillTrajectoryDataset",
+        "FORMAT": "robomimic_hdf5",
         "P_TRAINER_ENTRY_DOTTED": "openpi.training.train",
         "P_DATALOADER_FACTORY": "openpi.training.config.create_loader",
         "P_REPO_ROOT": "/workspace/openpi",
@@ -47,7 +47,6 @@ def base_ctx():
         "STDERR_TAIL": "(no errors)",
         "CKPT_PATH": "/tmp/nautilus-smoke/model.pt",
         "RENDERED_FILENAME": "train_maniskill.py",
-        "DATASET_DOWNLOAD_CMD": "python -m mani_skill.utils.download_demo PickCube-v1",
     }
 
 
@@ -82,37 +81,3 @@ def test_train_md_includes_detach_cmd(base_ctx):
     assert "docker exec -d" in rendered
     assert "--max-steps 100000" in rendered
 
-
-# H.5 install.md is English-only
-def test_install_md_english_only(base_ctx):
-    text = (TEMPLATES / "install.md.template").read_text()
-    rendered = _substitute(text, base_ctx)
-    cjk = re.findall(r"[一-鿿]", rendered)
-    assert cjk == []
-
-
-# H.6 install.md has prerequisites + smoke + full training sections
-def test_install_md_has_required_blocks(base_ctx):
-    text = (TEMPLATES / "install.md.template").read_text()
-    rendered = _substitute(text, base_ctx)
-    for marker in ("## Prerequisites", "## 1-epoch smoke", "## Full training"):
-        assert marker in rendered
-
-
-# H.7 install.md substitutes all placeholders
-def test_install_md_no_unsubstituted_placeholders(base_ctx):
-    text = (TEMPLATES / "install.md.template").read_text()
-    rendered = _substitute(text, base_ctx)
-    leftover = re.findall(r"\{\{[A-Z_]+\}\}", rendered)
-    assert leftover == []
-
-
-# H.8 each fenced bash block in install.md parses as a single-line command
-def test_install_md_bash_blocks_runnable_shape(base_ctx):
-    text = (TEMPLATES / "install.md.template").read_text()
-    rendered = _substitute(text, base_ctx)
-    bash_blocks = re.findall(r"```\n(.+?)\n```", rendered, flags=re.DOTALL)
-    assert bash_blocks, "install.md has no fenced code blocks"
-    # Each block should at minimum have non-empty content
-    for block in bash_blocks:
-        assert block.strip(), "empty bash block in install.md"

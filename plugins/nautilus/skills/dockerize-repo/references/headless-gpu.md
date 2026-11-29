@@ -4,10 +4,8 @@ Read this when the error names `libEGL.so.1`, `libGL.so.1`, `libglib2.0`, `MUJOC
 `vulkan`, `EGL_BAD_*` or `GLIBCXX`, when `import cv2` fails, or when a render comes out blank
 or black.
 
-This is the single most common failure class in this workspace: across archived transcripts,
-`libEGL` appears 5,513 times, `libgl1` 1,180, `libglib2.0-0` 620 and `libGL.so.1` 110. It is
-also the failure class that most often looks like something else, because the import succeeds
-and only the first frame fails.
+This is the most common failure class, and the one that most often looks like something else:
+the import succeeds and only the first frame fails.
 
 - [Pick the right backend first](#pick-the-right-backend-first)
 - [Symptom table](#symptom-table)
@@ -63,8 +61,8 @@ Vulkan:                     libvulkan1 libvulkan-dev vulkan-tools
 video encode/decode:        ffmpeg libsm6 libxext6
 ```
 
-The `needs_render_libs` quirk auto-injects the first group. The rest are yours to add when the
-repo's docs or its own Dockerfile call for them.
+The `needs_render_libs` quirk only flags the first group; nothing is installed until you add
+it. The rest are yours to add when the repo's docs or its own Dockerfile call for them.
 
 ## MuJoCo and robosuite
 
@@ -86,8 +84,8 @@ process — check it is in the compose `environment:` block and not only in the 
 
 SAPIEN renders through Vulkan, not OpenGL, so the EGL fixes above do nothing for it. The
 `needs_vulkan_icd` quirk handles the whole setup: it installs `libvulkan1` and friends and
-copies two ICD/layer JSON files from the plugin's templates into `docker/`, where the Dockerfile
-`COPY`s them to `/usr/share/vulkan/icd.d/` and `/usr/share/vulkan/implicit_layer.d/`.
+copies two ICD/layer JSON files from this skill's `assets/vulkan/` into `docker/`, where the
+Dockerfile `COPY`s them to `/usr/share/vulkan/icd.d/` and `/etc/vulkan/implicit_layer.d/`.
 
 Both files point `library_path` at `libGLX_nvidia.so.0`, which only exists inside the container
 when `NVIDIA_DRIVER_CAPABILITIES` includes `graphics` — `all` covers it. If Vulkan still finds
@@ -109,9 +107,9 @@ Dockerfile frequently omits `libgl1` while its dependency tree contains opencv.
 
 ## X11 and the GUI compose file
 
-`docker-compose.x11.yaml` adds `DISPLAY`, `/tmp/.X11-unix` and `${HOME}/.Xauthority`. It shares
-the container name stem with the headless file, so **only one of the two profiles may run at a
-time**. On the host, `xhost +local:docker` before bringing it up.
+`docker-compose.x11.yaml` adds `DISPLAY`, `/tmp/.X11-unix` and `${HOME}/.Xauthority`. **Run
+only one of the two profiles at a time.** On the host, `xhost +local:docker` before bringing it
+up.
 
 Do not reach for X11 to fix a headless rendering failure. It replaces a missing-library problem
 with a display-authorisation problem, and it cannot work in a CI or eval cell at all.

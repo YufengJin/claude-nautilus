@@ -1,29 +1,16 @@
 #!/usr/bin/env python3
-"""Fail if any committed symlink is absolute, escapes the repo, or dangles.
+"""Fail if any committed symlink is absolute, escapes its root, or dangles.
 
 The plugin ships one skills tree and reaches it from several places by link, so
-a link is load-bearing packaging rather than a convenience. Three ways they go
-wrong, all silent:
+every link is packaging. Each failure is silent at install time:
 
-* **absolute** -- resolves on the author's machine and nowhere else. A user who
-  installs the plugin gets a link into a path that does not exist for them.
-* **escaping the repo** -- `../../..` walks out and picks up whatever happens to
-  sit beside the checkout, which is a different file for every user.
-* **dangling** -- the target was renamed and the link was not. Reading through it
-  raises, and the caller usually reports "skill not found" rather than
-  "broken link".
+* **absolute** -- resolves only on the machine that made it.
+* **escaping** -- a link outside the repo picks up whatever sits beside the
+  checkout; a link under `plugins/nautilus/` must also resolve inside it,
+  because Claude Code's install cache keeps only the plugin directory.
+* **dangling** -- the target was renamed and the link was not.
 
-This check used to be nine lines of inline bash inside
-`.github/workflows/validate.yml`, and it covered exactly two of the links --
-`.agents/skills` and `.claude/skills`. The six per-skill `.mcp.json` links and
-the registry `_schema.json` link were unchecked, and none of it could be run
-locally, so `CONTRIBUTING.md`'s "run them locally exactly as CI does" block was
-missing this check entirely. It walks the whole tree now.
-
-Finding nothing to check is a failure, not a pass: this repo has links by
-design, so zero links means the walk is looking in the wrong place.
-
-Exit status: 0 if at least one link was found and all are well-formed, 1 else.
+Finding no links is a failure, not a pass: this repo has links by design.
 """
 
 from __future__ import annotations
@@ -60,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("root", nargs="?", default=REPO_ROOT, type=Path)
     args = ap.parse_args(argv)
     root = Path(args.root).resolve()
+    plugin = root / "plugins" / "nautilus"
 
     links = walk_symlinks(root)
     if not links:
@@ -85,6 +73,12 @@ def main(argv: list[str] | None = None) -> int:
             resolved.relative_to(root)
         except ValueError:
             problems.append(f"target escapes the repo: {resolved}")
+        else:
+            if link.is_relative_to(plugin) and not resolved.is_relative_to(plugin):
+                problems.append(
+                    f"target leaves plugins/nautilus/: {resolved} -- the install cache "
+                    "keeps only the plugin directory; point at a file inside it"
+                )
 
         if not resolved.exists():
             problems.append(f"dangling: {target!r} does not exist")

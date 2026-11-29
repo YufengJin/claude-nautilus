@@ -1,27 +1,6 @@
-# The nautilus benchmark registry.
-#
-# Maintainer-curated and read-only at runtime: the MCP server never writes here,
-# so "what the registry says" is one answer for everybody rather than a
-# per-session one. Adding an entry means editing this file and going through
-# review -- see ../../README.md.
-#
-# Every scalar date is quoted. Unquoted `2026-05-03` is a `datetime.date` to
-# PyYAML, which a plain `json.dumps` of the entry then refuses to serialise.
-#
-# Per-entry contract, checked by lib/ci/validate_registry.py:
-#   status: verified    the image exists and the digest below was read from it;
-#                       image, image_id, image_digest, size and verified_at are
-#                       all required and non-empty.
-#   status: unverified  no image yet. The source pin and, where present, the
-#                       spec are still usable -- that is most of what packaging
-#                       one needs.
-#   spec: <name>        specs/benchmarks/<name>.json exists and validates.
-#   spec: null          the entry deliberately ships no observation/action spec,
-#                       and spec_absent_reason says why. An entry may not be
-#                       silent about this: a bare "not found" with no reason is
-#                       what made the old registry unusable.
-#
-# Entries are alphabetical so a new one lands in a predictable place.
+# The nautilus benchmark registry. Read-only at runtime; agents reach it only
+# through the MCP tools. Entry contract and how to add an entry: ../../README.md.
+# Checked by lib/ci/validate_registry.py. Quote every date.
 
 schema_version: 2
 
@@ -44,13 +23,9 @@ benchmarks:
   spec: act
   notes: >-
     ACT's bundled bimanual ALOHA simulation, not the ACT policy. Shares its
-    MuJoCo model with gym-aloha; the two specs agree, which is what let this one
-    be migrated when three others could not.
+    MuJoCo model with gym-aloha; the two specs agree. The spec carries the two
+    scripted task ids and the 400-step SIM_TASK_CONFIGS cap.
 
-    Repackaged 2026-07-29 on ventusff/act's `nautilus` branch under the unified
-    run_eval contract, replacing YufengJin/act@579ccb3 (legacy dialect, mixed
-    dash/underscore flags, a GUI flag in an eval client, no results file). The
-    spec gains the two scripted task ids and the 400-step SIM_TASK_CONFIGS cap.
     The image is a dependencies-only LOCAL build on proteus-u (Python 3.10,
     torch 2.0+cu118 lock, policy_websocket 1.0 wheel @ b15d5b64 with a
     PROTOCOL_VERSION==1 build assert); rebuild with `docker build -f
@@ -83,12 +58,10 @@ benchmarks:
     spec has nothing to describe. The entry stands for the image and the source
     pin: train in it, do not try to cross-evaluate against it.
   notes: >-
-    IsaacGym, Python 3.8, sibling mount for the IsaacGym distribution.
-    Rebased 2026-07-29 onto ventusff/DexterousHands@nautilus: a hygiene round
-    (session files out of git, receipts regenerated); runtime behaviour and the
-    image are unchanged, and the IsaacGym short-circuit smoke was NOT re-run on
-    proteus-u (the licence-gated distribution is absent there) -- last recorded
-    pass 2026-05-03.
+    IsaacGym, Python 3.8, sibling mount for the IsaacGym distribution. The
+    IsaacGym short-circuit smoke last passed 2026-05-03; the current pin changes
+    no runtime behaviour but was not re-smoked on proteus-u, where the
+    licence-gated distribution is absent.
 
 - name: gym-aloha
   status: verified
@@ -114,13 +87,9 @@ benchmarks:
     added lives on `nautilus` -- docker/, scripts/run_eval.py, tests/,
     receipts -- the same split as ventusff/LIBERO's packaged tree. Upstream is
     https://github.com/huggingface/gym-aloha, and either URL finds this entry.
-
-    Repackaged 2026-07-29 under the unified run_eval contract:
-    scripts/run_eval.py is the package-benchmark template render (kebab-case
-    flags, spec-driven declarations, results.json, the shared log lines), the
-    spec carries the task inventory and the 300-step registration cap, and the
-    vendored policy_websocket wheel moved to b15d5b64. L1/L2/L3 re-run in this
-    image; history.md in the repo has the tails.
+    scripts/run_eval.py is the package-benchmark template render; the spec
+    carries the task inventory and the 300-step registration cap. L1/L2/L3 pass
+    in this image; history.md in the repo has the tails.
 
     The image is a dependencies-only base, like ventusff/libero:latest: the
     benchmark tree is bind-mounted at /workspace/gym-aloha and installed
@@ -159,15 +128,12 @@ benchmarks:
   verified_at: '2026-07-29'
   spec: libero
   notes: >-
-    Repackaged 2026-07-29 on ventusff/LIBERO's `nautilus` branch under the
-    unified run_eval contract, replacing YufengJin/LIBERO@49ffb15 (legacy
-    0.1.0 dialect, snake_case flags, port 8765, no results file, schema-v1
-    spec, an 8-D joint_vel path no LIBERO checkpoint produces). `master` on
-    the same fork stays the untouched upstream mirror -- the branch split
-    gym-aloha established. scripts/run_eval.py is the package-benchmark
-    template render; the spec (schema v2) was re-captured in this image at
-    256x256 -- the resolution the published checkpoints trained against --
-    with the full 130-task inventory and per-suite step caps. L1/L2/L3 pass;
+    Packaged on ventusff/LIBERO's `nautilus` branch; `master` on the same fork
+    stays the untouched upstream mirror, the same split as gym-aloha.
+    scripts/run_eval.py is the package-benchmark template render; the spec was
+    captured in this image at 256x256 -- the resolution the published
+    checkpoints trained against -- with the full 130-task inventory and
+    per-suite step caps. L1/L2/L3 pass;
     history.md in the repo records every decision (Python 3.10, numpy 1.23.5,
     policy_websocket 1.0 wheel @ b15d5b64, 7-D osc_pose_delta only) with its
     evidence.
@@ -202,13 +168,11 @@ benchmarks:
     entry stands for the image, the source pin, and the unified checkpoint-eval
     client, which carries the embodiment list itself.
   notes: >-
-    Repackaged 2026-07-29 under the unified contract: scripts/run_eval.py is
-    the RL template's spec-less variant -- the env is rebuilt from the
-    CHECKPOINT's embedded config (obs filters change the observation width) and
-    --task must name it; per-step inference reproduces play_policy's own
-    sample_actions closure, so the client finally reports real per-episode
-    returns (the old one wrapped a visualisation call that returns nothing).
-    Verified with a dispatcher-trained PPOJax checkpoint rolled out in the
+    scripts/run_eval.py is the RL template's spec-less variant -- the env is
+    rebuilt from the CHECKPOINT's embedded config (obs filters change the
+    observation width) and --task must name it; per-step inference reproduces
+    play_policy's own sample_actions closure, so the client reports real
+    per-episode returns. Verified with a dispatcher-trained PPOJax checkpoint rolled out in the
     pulled image; history.md in the repo has the tails.
 
 - name: maniskill
@@ -239,22 +203,16 @@ benchmarks:
   verified_at: '2026-07-29'
   spec: maniskill
   notes: >-
-    Repackaged 2026-07-29 under the unified contract, with the category
-    CORRECTED il -> rl per the skill's case-studies (dense staged rewards,
-    registered horizons, in-tree baselines): the old websocket eval client
-    evaluated nothing any checkpoint produces and is gone. scripts/run_eval.py
-    is the RL template render (sb3 checkpoint rollouts, unified CLI/reporter/
-    results.json). First usable spec, captured through CPUGymWrapper -- the raw
-    batched-torch API is what broke the 2026-04-26 capture -- with
-    origin=upper PNG-verified (SAPIEN renders upright; the robosuite family
-    rule must not be copied) and the 25 panda-supporting registrations with
-    their own max_episode_steps as per-task caps. Image is a py3.10 LOCAL
-    rebuild with the policy_websocket 1.0 wheel (b15d5b64, build assert) and
-    sb3 baked; the old Dockerfile installed the wire protocol with `|| true`
-    and carried a dead cu128-torch step its own `--upgrade mani_skill` line
-    replaced every build (both fixed). Verified with a trainer smoke plus a
-    real checkpoint rollout; history.md in the repo has the tails. The
-    unmigrated 2026-04-26 capture stays at specs/benchmarks/unmigrated/.
+    Category rl per the skill's case-studies (dense staged rewards, registered
+    horizons, in-tree baselines). scripts/run_eval.py is the RL template render
+    (sb3 checkpoint rollouts). The spec is captured through CPUGymWrapper --
+    the raw batched-torch API breaks capture -- with origin=upper PNG-verified
+    (SAPIEN renders upright; the robosuite family rule must not be copied) and
+    the 25 panda-supporting registrations with their own max_episode_steps as
+    per-task caps. Image is a py3.10 LOCAL rebuild with the policy_websocket
+    1.0 wheel (b15d5b64, build assert) and sb3 baked. Verified with a trainer
+    smoke plus a real checkpoint rollout; history.md in the repo has the tails.
+    The 2026-04-26 v1 capture is kept at specs/benchmarks/unmigrated/.
 
 - name: peract
   status: unverified
@@ -266,19 +224,16 @@ benchmarks:
   submitted_at: '2026-07-29'
   spec: null
   spec_absent_reason: >-
-    The packaging is deliberately incomplete: the previous (never-registered)
-    client evaluated PerAct -- a vision policy -- with every camera off, and
-    under the current contract the eval client is rendered from a spec
-    CAPTURED off a live RLBench environment, which first needs the py3.10
-    image rebuild this branch's Dockerfile describes (the published
-    yufengjin/peract image is Python 3.8, below policy-websocket 1.0's
-    floor). Declaring the camera fields from memory instead was rejected on
-    principle. history.md in the repo lists the exact finishing steps.
+    The packaging is deliberately incomplete: the eval client is rendered from
+    a spec CAPTURED off a live RLBench environment, which first needs the
+    py3.10 image rebuild this branch's Dockerfile describes (the published
+    yufengjin/peract image is Python 3.8, below policy-websocket 1.0's floor).
+    Declaring the camera fields from memory instead was rejected on principle.
+    history.md in the repo lists the exact finishing steps.
   notes: >-
-    RLBench/CoppeliaSim bimanual-free single-arm manipulation (PerAct's task
-    suite). docker/ is prepped (py3.10 venv, vendored policy_websocket 1.0
-    wheel with build assert, standard markers); the legacy blind client is
-    removed rather than carried.
+    RLBench/CoppeliaSim single-arm manipulation (PerAct's task suite). docker/
+    is prepped (py3.10 venv, vendored policy_websocket 1.0 wheel with build
+    assert, standard markers); there is no eval client yet.
 
 - name: robocasa
   status: verified
@@ -297,15 +252,11 @@ benchmarks:
   verified_at: '2026-07-29'
   spec: robocasa
   notes: >-
-    Repackaged 2026-07-29 under the unified run_eval contract, replacing
-    YufengJin/robocasa@36907b9 (legacy dialect, --num_trials/--save_video-on/
-    seed-195 flag set, no results file, a v1 spec the registry itself refused
-    as unusable). First usable spec, captured in-image: 30 tasks with their
-    dataset-registry horizons as per-task caps, three 224x224 cameras
-    (origin=lower, robosuite family), the 68-wide proprio-state with a 15-slot
-    layout derived by slice-matching, and the 11-D mobile_osc_pose_delta
-    action measured off the composite controller -- the 7-into-11 placement
-    the old client's padding helper hid in code is now the layout field's job.
+    Spec captured in-image: 30 tasks with their dataset-registry horizons as
+    per-task caps, three 224x224 cameras (origin=lower, robosuite family), the
+    68-wide proprio-state with a 15-slot layout derived by slice-matching, and
+    the 11-D mobile_osc_pose_delta action measured off the composite
+    controller -- the 7-into-11 placement is the layout field's job.
     Language is per-episode (get_ep_meta()['lang']); the client fetches it at
     reset. L1/L2/L3 pass.
 
@@ -313,8 +264,7 @@ benchmarks:
     overrides the baked entrypoint with the repo's, which installs the
     vendored policy_websocket 1.0 wheel (b15d5b64) and restores mujoco==3.2.6
     -- the image ships 3.8.0 from a build-order bug (its robosuite step
-    resolved over the lock) that the old boot-time dependency resolution used
-    to silently mask. A rebuild from this branch's Dockerfile
+    resolved over the lock). A rebuild from this branch's Dockerfile
     (`-t ventusff/robocasa:latest`) makes both entrypoint steps no-ops.
     Kitchen assets (~5GB) download into the mounted tree on first start.
 
@@ -335,11 +285,7 @@ benchmarks:
   verified_at: '2026-07-29'
   spec: robotwin
   notes: >-
-    Repackaged 2026-07-29 under the unified run_eval contract, replacing
-    YufengJin/RoboTwin@5721793 (a client that registered --n-episodes AND
-    --n_episodes in one parser, shelled out to upstream scripts, wrote no
-    results file, and shipped a spec this registry judged unusable). First
-    usable spec: four 240x320 cameras (origin=upper, PNG-verified -- SAPIEN
+    Spec: four 240x320 cameras (origin=upper, PNG-verified -- SAPIEN
     renders upright), the dual-arm 14-D joint_position_abs vector, metric
     gripper range from the embodiment config, per-task caps from
     _eval_step_limit.yml, control_hz derived from the demo save_freq with the

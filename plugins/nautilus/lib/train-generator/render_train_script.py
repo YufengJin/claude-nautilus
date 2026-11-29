@@ -4,14 +4,9 @@
 Inputs: dataset spec dict (v2: format + host_root + mount_point + loader.options),
 policy spec dict (with `training` block), and the P repo root.
 
-The single template `train_benchmark.py.template` is used for both modes (A
-and B). The reader code is inlined from
-`templates/train-generator/readers/<format>.py.snippet` based on
-`dataset.format`.
-
-Public surface:
-    render(policy_spec, dataset_spec, p_repo_root, out_path=None) -> str
-    select_reader_snippet(format) -> Path
+One outer template per trainer shape (factory patch, or Hydra `_target_`
+override), shared by both dataset sources. The reader code is inlined from
+`skills/train-policy/assets/readers/<format>.py.snippet`.
 """
 from __future__ import annotations
 
@@ -25,18 +20,15 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
 import render_mapper  # noqa: E402
 
-TEMPLATES_DIR = PLUGIN_ROOT / "templates" / "train-generator"
+TEMPLATES_DIR = PLUGIN_ROOT / "skills" / "train-policy" / "assets"
 READERS_DIR = TEMPLATES_DIR / "readers"
+FORMATS = ("robomimic_hdf5", "lerobot_hf", "custom_hdf5")
 
 
 def select_reader_snippet(fmt: str) -> Path:
-    if fmt == "robomimic_hdf5":
-        return READERS_DIR / "robomimic_hdf5.py.snippet"
-    if fmt == "lerobot_hf":
-        return READERS_DIR / "lerobot_hf.py.snippet"
-    if fmt == "custom_hdf5":
-        return READERS_DIR / "custom_hdf5.py.snippet"
-    raise ValueError(f"unknown dataset format: {fmt!r}")
+    if fmt not in FORMATS:
+        raise ValueError(f"unknown dataset format: {fmt!r}")
+    return READERS_DIR / f"{fmt}.py.snippet"
 
 
 def _entry_script_to_dotted(entry_script: str) -> str:
@@ -59,8 +51,8 @@ def _reader_substitutions(fmt: str, mount_point: str, options: dict[str, Any]) -
     """Compute the per-format reader template substitutions.
 
     Each reader snippet defines its own placeholders; this function knows the
-    full per-format contract and produces repr()-ready Python literal strings.
-    Bug 2 fix: use repr(), not json.dumps."""
+    full per-format contract and produces repr()-ready Python literal strings
+    (repr, not json.dumps: JSON's true/null are not Python)."""
     out = {"MOUNT_POINT_REPR": repr(mount_point)}
     if fmt == "robomimic_hdf5":
         out.update({
@@ -93,7 +85,6 @@ def detect_hydra_mode(entry_script_path: Path) -> bool:
     """Inspect a policy trainer entry .py file and return True if it uses
     @hydra.main (Hydra config + workspace pattern). The render path differs
     fundamentally between default and Hydra modes; see hydra-mode.md."""
-    import re
     if not Path(entry_script_path).is_file():
         return False
     text = Path(entry_script_path).read_text(errors="ignore")
@@ -104,9 +95,10 @@ def _module_safe(name: str) -> str:
     """A benchmark or dataset name as a legal Python module component.
 
     Hydra instantiates the generated adapter by dotted path, so the script's
-    own filename becomes an import path. `libero-spatial` yielded
-    `scripts.train_libero-spatial.NautilusAdapterDataset`, which is a syntax
-    error at the import, and the training script died at startup.
+    own filename becomes an import path: `libero-spatial` would yield
+    `scripts.train_libero-spatial.NautilusAdapterDataset`, a syntax error at
+    the import. The FILENAME is normalised, not only the import target, so the
+    two agree.
 
     Anything that is not a letter, digit or underscore becomes `_`; a
     leading digit is prefixed, since `train_2d` is fine but a bare `2d`
@@ -182,13 +174,7 @@ def render(
         template_name = "train_benchmark.py.template"
     template = (TEMPLATES_DIR / template_name).read_text()
 
-    # In Hydra mode, the adapter class lives at scripts.<stem>.NautilusAdapterDataset.
-    # The stem has to be a legal Python module name, which is why the FILENAME
-    # is normalised at the two places it is built rather than only here: a
-    # dataset called `libero-spatial` produced
-    # `scripts.train_libero-spatial.NautilusAdapterDataset`, and sanitising
-    # only the import target would have left it pointing at a file that is
-    # still named with a hyphen -- a second unimportable name instead of one.
+    # Hydra mode: the stem is already module-safe (see _module_safe).
     adapter_target = f"scripts.{Path(rendered_filename).stem}.NautilusAdapterDataset"
 
     # v2: pull optional spec extensions

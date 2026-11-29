@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 """Policy server for TODO(nautilus): policy name.
 
-Scaffold from the nautilus `serve-policy` skill. Every `TODO(nautilus)` marker
-below must be replaced; `scripts/check_policy_server.py` fails while any remain.
-
-`spec()` is the whole interface. It declares what the checkpoint needs, and the
-client converts to it — the resize, the transpose, the BGR->RGB and the vertical
-flip all happen once on the client, in tested library code. Do not repeat any of
-them here, and do not add a second server file for a second benchmark: the
-negotiated contract is the per-benchmark adapter.
+Scaffold from the nautilus `serve-policy` skill; `scripts/check_policy_server.py`
+fails while any `TODO(nautilus)` remains. `spec()` declares what the checkpoint
+needs and the client converts to it, so do not resize, transpose or flip here,
+and do not add a second server for a second benchmark.
 
 Run:
-    python scripts/policy_server.py --host 0.0.0.0 --port 8000 \
-        --checkpoint <path or HF id>
+    python scripts/policy_server.py --port 8000 --checkpoint <path or HF id>
 
 Look at it without writing code:
     policy-websocket-probe --addr 127.0.0.1:8000 --camera <name>:HxWxC --state <name>:D
@@ -140,8 +135,6 @@ class Policy(BasePolicy):
             unnorm_key=None,
             low=None,  # TODO(nautilus): np.full(ACTION_DIM, -1, "<f4") or None
             high=None,  # TODO(nautilus)
-            # TODO(nautilus): rows to execute before asking again. Equal to
-            # `horizon` only for a policy that was trained open-loop.
             recommended_execute_horizon=EXECUTE_HORIZON,
             merge="latest_only",  # TODO(nautilus): see references/contract-fields.md
             # TODO(nautilus): slot names when `dim` is narrower than the
@@ -159,12 +152,8 @@ class Policy(BasePolicy):
         return Capabilities(rtc=False, batch=False, reset=True, codecs=("raw",))
 
     def reset(self, request: ResetRequest | None = None) -> Mapping[str, Any]:
-        """Discard every scrap of episode state.
-
-        Chunk caches, history windows, temporal-ensemble buffers and recurrent
-        state all go. A policy that skips this replays the tail of the previous
-        episode into the new one, silently and with no error.
-        """
+        """Discard all episode state: chunk caches, history windows,
+        temporal-ensemble buffers, RNG and recurrent state."""
         # TODO(nautilus): clear the model's per-episode state, or leave empty
         # after confirming from its source that it holds none.
         return {}
@@ -195,24 +184,10 @@ class Policy(BasePolicy):
 
 
 class ServingRecord(BasePolicy):
-    """Wraps a policy and keeps the serving numbers an operator asks for.
-
-    "Did anything connect, how many actions did I serve, how fast" is the
-    first question about a server that is up, and answering it from the
-    server's own process is the only way to answer it honestly -- the
-    client's results file is the client's account of the same conversation.
-
-    Written to `<repo>/.nautilus/serving-session.json` beside `serving.md`:
-    that file records the contract this server promises, this one records
-    what it actually did. Rewritten in place as the run proceeds, so it is
-    useful while a long evaluation is still going and survives a server
-    killed without a clean shutdown.
-
-    Delegates everything. A wrapper rather than counters inside `Policy`
-    because `Policy.__init__` and both its hot methods are yours to fill in,
-    and bookkeeping wedged between two `TODO(nautilus)` markers is
-    bookkeeping that gets edited out.
-    """
+    """Delegates everything and records what was served (sessions, episodes,
+    inferences, latency) to `.nautilus/serving-session.json`, rewritten as the
+    run proceeds. A wrapper rather than counters in `Policy`, because
+    bookkeeping wedged between `TODO(nautilus)` markers gets edited out."""
 
     def __init__(self, inner: BasePolicy, path: Path, *, flush_every: int = 50) -> None:
         self._inner = inner
@@ -300,7 +275,7 @@ class ServingRecord(BasePolicy):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 inside a container")
+    parser.add_argument("--host", default="127.0.0.1", help="loopback by default; 0.0.0.0 exposes the port to bridge or remote clients")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--checkpoint", default=CHECKPOINT_DEFAULT)
     parser.add_argument(

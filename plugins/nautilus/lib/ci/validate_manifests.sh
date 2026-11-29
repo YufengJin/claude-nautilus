@@ -1,22 +1,10 @@
 #!/usr/bin/env bash
-# Run `claude plugin validate --strict` over both manifests, with no tolerated
-# warnings.
+# Run `claude plugin validate --strict` over both manifests, tolerating no warnings.
 #
-# Both targets matter and they check different things. Pointed at the repo root,
-# the CLI finds `.claude-plugin/marketplace.json` and validates the marketplace
-# entry plus each plugin's manifest. Pointed at `plugins/nautilus`, it finds
-# `plugin.json` with no marketplace beside it and therefore descends into
-# `commands/`, `agents/` and `skills/`, parsing every frontmatter block. That
-# descent is the whole reason the marketplace manifest sits at the repo root
-# instead of next to plugin.json: in the old layout the CLI stopped at the
-# marketplace and reported the repo clean while two command files had
-# unparseable frontmatter.
-#
-# This script used to whitelist one warning -- "version: No version specified"
-# -- on the theory that a versionless manifest lets installs track the git SHA.
-# That bought nothing and cost a green build: a gate with an exception is a gate
-# that has to be re-argued every time it fires. plugin.json now declares a
-# version and this script tolerates nothing.
+# Pointed at the repo root the CLI validates the marketplace entry; pointed at
+# plugins/nautilus it finds plugin.json with no marketplace beside it and descends
+# into commands/, agents/ and skills/, parsing every frontmatter block. That
+# descent is why the marketplace manifest lives at the repo root.
 #
 # Usage: validate_manifests.sh [repo-root]   (default: the current directory)
 

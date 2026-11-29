@@ -92,12 +92,11 @@ consumes a window; the client then has to keep one.
 | `dtype` | yes | usually `np.dtype("<f4")` |
 | `T` | default 1 | as for cameras |
 | `layout` | **write it** | ordered slots `"<name>:<width>"`, widths summing to `dim` |
-| `required` | default `True` | |
+| `required` | default `True`; **keep it** | a missing key is refused as `SCHEMA_MISMATCH`, never zero-filled in `get_action` |
 
-`layout` is what lets a server bind an unfamiliar benchmark without a hand-written
-adapter, and what lets a reader of the contract tell `("eef_pos:3",
-"eef_axangle:3", "gripper:2")` from `("joint_pos:7", "gripper:1")` — both are
-"an 8-vector". `references/obs-action-mapping.md` lists the common layouts.
+`layout` is what tells `("eef_pos:3", "eef_axangle:3", "gripper:2")` from
+`("joint_pos:7", "gripper:1")`, both "an 8-vector";
+`references/obs-action-mapping.md` lists the common layouts.
 
 ## `LanguageSpec`
 
@@ -145,9 +144,6 @@ exactly `min(recommended_execute_horizon, rows received)` per query — and has
 no knob of its own, deliberately, so the two sides can never disagree about
 how the policy is meant to be driven. To evaluate at a different cadence,
 change this declaration on the server and note it; never patch the client.
-The one time a client ignored this field (it hardcoded a half-chunk refetch),
-a healthy pi05 checkpoint that recommended 5 of 50 rows was driven 25 steps
-open-loop per query and scored 0/6.
 
 `merge` values, all defined in closed form so two clients produce the same
 trajectory:

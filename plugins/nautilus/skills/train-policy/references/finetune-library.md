@@ -3,7 +3,7 @@
 Read this before writing an entry script on Path B. It carries the sizing table,
 the module inventory, the exact import names, and the memory levers.
 
-The library under `templates/model-finetune/` is a working trainer, not a sketch:
+The library under `assets/finetune/` is a working trainer, not a sketch:
 optimiser, LR schedule, mixed precision, LoRA injection, freezing, distributed
 wrapping and checkpointing. Copy it and wire into it. Writing a `for step in
 range(...)` loop, a `TrainConfig` of your own, or a `torch.save(state_dict)` is
@@ -35,8 +35,10 @@ larger LoRA rank.
 
 ## Modules
 
-Eight modules per framework, copied verbatim. The `README.md` and `demo_*.py`
-beside them are documentation; a demo is worth reading once and is not copied.
+Eight modules per framework, copied verbatim. The `demo_*.py` beside them is a
+runnable example, worth reading once and not copied. Floors: `torch>=2.4`,
+`safetensors>=0.4`; or `jax[cuda12]>=0.4.30`, `flax>=0.10`, `optax>=0.2`,
+`orbax-checkpoint>=0.6`; `wandb` optional.
 
 | PyTorch → `<repo>/train_lib/` | JAX/Flax NNX → `<repo>/train_lib_jax/` |
 |---|---|
@@ -84,8 +86,10 @@ a snapshot, so anything done after the wrap reaches rank 0 only.
 
 Set `finetune_mode` to `"full"`, `"freeze_backbone"` or `"lora"`, with
 `freeze_patterns` or `lora_target_modules` / `lora_rank` alongside it. Launch under
-`torchrun --standalone --nproc_per_node=N script.py`; JAX picks up visible GPUs by
-itself and needs `jax.distributed.initialize()` only across hosts.
+`torchrun --standalone --nproc_per_node=N script.py` (across nodes: `--nnodes`,
+`--node_rank`, `--master_addr`, `--master_port` instead of `--standalone`); JAX
+picks up visible GPUs by itself and needs `jax.distributed.initialize()` only
+across hosts.
 
 ## Memory, in order of payoff
 
@@ -103,26 +107,7 @@ Concrete scale, from π₀ on a 24 GB card: full finetune needs ~27 GB of optimi
 state and does not fit; freezing PaliGemma brings it to ~4.6 GB; adding LoRA takes
 it under 1 GB.
 
-## PyTorch ↔ JAX
-
-| Job | PyTorch | JAX / Flax NNX |
-|---|---|---|
-| module base | `torch.nn.Module` | `flax.nnx.Module` |
-| replicated data parallel | `DistributedDataParallel` | mesh with replicated weights |
-| sharded weights | `fully_shard` (FSDP2, DTensor) | `NamedSharding` + `jit(in_shardings=...)` |
-| mixed precision | `autocast(dtype=bfloat16)`, no GradScaler | bf16 arrays directly |
-| optimiser | `AdamW(fused=True)` | `optax.adamw` |
-| gradient clipping | `clip_grad_norm_` | `optax.clip_by_global_norm` |
-| LR schedule | `LambdaLR` or hand-written | `optax.warmup_cosine_decay_schedule` |
-| checkpoint, replicated | `safetensors.torch.save_model` | `orbax` `PyTreeCheckpointer` |
-| checkpoint, sharded | `torch.distributed.checkpoint` (DCP) | `orbax` `AsyncCheckpointer` |
-| barrier | `torch.distributed.barrier()` | `sync_global_devices` |
-
-Why those and not the alternatives: bf16 carries fp32's exponent range, so
-`GradScaler` is dead weight and actively harmful; safetensors loads zero-copy with
-no pickle execution; DCP reshards at load time, so the world size may change
-between runs; FSDP2's per-parameter DTensor design is what makes freezing work
-without special cases.
+## Provenance
 
 The library is distilled from openpi (π₀ / π₀.₅). When a choice here looks
 arbitrary, that repo is where the original lives —

@@ -80,8 +80,6 @@ fp32 inside the norm and back at its output.
 
 ## After the smoke
 
-The smoke proves the pipeline, not the run. Before a long training job: confirm
-the output directory is a mounted volume, confirm the checkpoint interval is
-something you can afford to lose, and confirm that whatever the trainer reports as
-validation is not the training set — the Hydra adapter, for one, deliberately
-returns the training dataset for validation.
+Before a long job, also confirm the checkpoint interval is something you can
+afford to lose (the mounted output dir is SKILL A7; Hydra's validation set is in
+`references/hydra-mode.md`).

@@ -3,16 +3,14 @@ description: "Train or finetune a policy on data it has no loader for: benchmark
 argument-hint: "<policy repo path> [benchmark <name> | lerobot <hf repo id> | hdf5 <path>]"
 disable-model-invocation: true
 ---
-
 # /nautilus:train
 
-Train the policy named in `$ARGUMENTS` on the dataset named in `$ARGUMENTS`.
+Train the policy named in `$ARGUMENTS` on the dataset named in `$ARGUMENTS`. Resolve
+`$ARGUMENTS` from disk as `nautilus-router` says; an argument that is not in the expected
+shape is never a reason to stop.
 
-Two things have to come out of the argument: which repository holds the policy, and where
-the training data comes from. Either may arrive as a bare path, a name, or a phrase inside a
-sentence. If the data source is missing, ask for it — that one cannot be guessed. If only
-the data source is missing, do not re-ask for the repo. An argument that is not in the
-expected shape is never a reason to stop.
+If no dataset is named and none is on disk, ask for the data source alone, without
+re-asking for the repo.
 
 Then load the `train-policy` skill and work it end to end.
 

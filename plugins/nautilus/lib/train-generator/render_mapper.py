@@ -2,25 +2,13 @@
 """Render the dataloader-side mapper that converts a benchmark/lerobot batch
 record into the policy trainer's expected batch.
 
-This is the training-time twin of `lib/policy-generator/render_policy_server.py`'s
-prepare_obs/postprocess; we deliberately keep them separate (Karpathy guideline:
-no premature shared library).
-
-Public surface:
-    compute_diff(p_batch_schema, b_batch_schema, p_gripper=None, b_gripper=None) -> list[Mismatch]
-    render_key_remap(mismatch) -> str
-    render_dim_slice(mismatch) -> str
-    render_quat_to_axisangle(mismatch) -> str
-    render_gripper_invert(mismatch) -> str
-    render_full(p_batch_schema, b_batch_schema, p_gripper=None, b_gripper=None) -> str
-    MapperUnsolvable
-
+The rules it can express are listed in skills/train-policy/references/mapping-rules.md.
 Mismatch dataclasses are immutable; the mapper renders one composed function
 `map_to_p_batch(record)` whose body applies the mismatches in order.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 
@@ -65,11 +53,8 @@ class GripperInvertMismatch:
 
 @dataclass(frozen=True)
 class DimPadMismatch:
-    """Pad B's trailing dim with zeros to reach P's larger trailing dim.
-
-    Sibling of DimSliceMismatch but for the P > B case (e.g. ACT model
-    hardcodes action_dim=14 but libero benchmark provides 7-dim actions —
-    mapper auto-emits torch.cat with zeros instead of forcing wrapper code)."""
+    """Pad B's trailing dim with zeros to reach P's larger trailing dim
+    (e.g. an ACT model hardcoding action_dim=14 against LIBERO's 7)."""
     p_key: str
     b_key: str
     from_dim: int   # B trailing dim (smaller)
@@ -78,14 +63,10 @@ class DimPadMismatch:
 
 @dataclass(frozen=True)
 class ImagePreprocessMismatch:
-    """Convert B's uint8 channels-last image tensor to P's float32 channels-first
-    normalized tensor. Affects every image-based policy (DP and ACT both needed
-    this; 2-for-2 evidence)."""
+    """Convert B's uint8 channels-last image tensor to P's float32
+    channels-first tensor scaled to [0, 1]."""
     p_key: str
     b_key: str
-    normalize: str = "div255"      # "div255" | "imagenet" | "none"
-    from_layout: str = "HWC"       # "HWC" channels-last
-    to_layout: str = "CHW"         # "CHW" channels-first
 
 
 Mismatch = (
@@ -243,12 +224,7 @@ def compute_diff(
             ))
             continue
 
-        # 2b'. Trailing-dim PAD (P has more, B needs zero-pad to P).
-        # Mirror of 2b for the case where the policy's model architecture
-        # hardcodes a larger trailing dim than the benchmark provides
-        # (canonical example: ACT bimanual ALOHA model.action_dim=14 but
-        # libero benchmark yields 7). Eliminates ACT-5 + ACT-6 from the
-        # 2026-05-04 stress run.
+        # 2b'. Trailing-dim pad (P has more, B is zero-padded to P).
         if (
             len(p_trail) == len(b_trail)
             and p_trail[:-1] == b_trail[:-1]
@@ -261,8 +237,7 @@ def compute_diff(
             continue
 
         # 2c. ImagePreprocess: image kinds, B uint8 (channels-last) vs P
-        # float32 (channels-first). Eliminates DP-5 + ACT image-preprocess
-        # from the 2026-05-04 runs.
+        # float (channels-first), same H and W.
         kind = p_meta.get("kind") or b_meta.get("kind")
         if (
             kind in IMAGE_KINDS
@@ -272,10 +247,7 @@ def compute_diff(
             and b_trail[-1] == 3 and p_trail[-3] == 3
             and b_trail[-3] == p_trail[-2] and b_trail[-2] == p_trail[-1]
         ):
-            mismatches.append(ImagePreprocessMismatch(
-                p_key=p_key, b_key=b_key,
-                normalize="div255", from_layout="HWC", to_layout="CHW",
-            ))
+            mismatches.append(ImagePreprocessMismatch(p_key=p_key, b_key=b_key))
             continue
 
         # 2d. Unsolvable
@@ -305,9 +277,7 @@ def compute_diff(
             )
             if action_pair is not None:
                 p_action_key, b_action_key = action_pair
-                # Bug 5 fix: gripper index must match between P and B post-mapper.
-                # If they differ, the mapper has no way to express the column move
-                # plus the convention flip in one rule — abort with a clear msg.
+                # One rule cannot both move a column and flip its convention.
                 p_idx = p_gripper.get("index", -1)
                 b_idx = b_gripper.get("index", p_idx)
                 if p_idx != b_idx:
@@ -331,10 +301,6 @@ def compute_diff(
 
 
 # ---------- per-mismatch code rendering ----------
-
-def render_key_remap(m: KeyRemapMismatch) -> str:
-    return f'    out["{m.p_key}"] = record["{m.b_key}"]'
-
 
 def render_dim_slice(m: DimSliceMismatch) -> str:
     return (
@@ -371,9 +337,7 @@ def render_gripper_invert(m: GripperInvertMismatch) -> str:
 
 
 def render_dim_pad(m: DimPadMismatch) -> str:
-    """Emit zero-pad on trailing dim from from_dim → to_dim. Eliminates wrapper-level
-    pad code for policies whose model architecture hardcodes a larger trailing dim
-    than the benchmark provides (e.g. ACT 14-dim vs libero 7-dim)."""
+    """Emit zero-pad on trailing dim from from_dim → to_dim."""
     pad_amount = m.to_dim - m.from_dim
     return (
         f'    # dim pad {m.from_dim} -> {m.to_dim} (zero-fill {pad_amount} cols on last axis)\n'
@@ -384,23 +348,16 @@ def render_dim_pad(m: DimPadMismatch) -> str:
 
 
 def render_image_preprocess(m: ImagePreprocessMismatch) -> str:
-    """Emit dtype-cast + axis-permute. Detects (..., H, W, 3) uint8 → (..., 3, H, W) float32.
-    Two-for-two evidence (DP + ACT both needed this); now auto-rendered."""
-    parts = [f'    # image preprocess on {m.p_key}: {m.from_layout} uint8 → {m.to_layout} float32 / {m.normalize}']
-    parts.append(f'    _t = out["{m.p_key}"]')
-    if m.normalize == "div255":
-        parts.append(f'    _t = _t.float() / 255.0')
-    elif m.normalize == "imagenet":
-        parts.append(f'    _t = _t.float() / 255.0')
-        parts.append(f'    _mean = torch.tensor([0.485, 0.456, 0.406], dtype=_t.dtype, device=_t.device)')
-        parts.append(f'    _std = torch.tensor([0.229, 0.224, 0.225], dtype=_t.dtype, device=_t.device)')
-        parts.append(f'    _t = (_t - _mean) / _std')
-    if m.from_layout == "HWC" and m.to_layout == "CHW":
-        # Generic permute: move last axis to position -3. Works for any leading dims.
-        parts.append(f'    _perm = list(range(_t.ndim - 3)) + [_t.ndim - 1, _t.ndim - 3, _t.ndim - 2]')
-        parts.append(f'    _t = _t.permute(*_perm).contiguous()')
-    parts.append(f'    out["{m.p_key}"] = _t')
-    return "\n".join(parts)
+    """Emit dtype-cast + axis-permute: (..., H, W, 3) uint8 → (..., 3, H, W) float32 / 255."""
+    return (
+        f'    # image preprocess on {m.p_key}: HWC uint8 → CHW float32 / 255\n'
+        f'    _t = out["{m.p_key}"]\n'
+        f'    _t = _t.float() / 255.0\n'
+        # Move the last axis to position -3; works for any leading dims.
+        f'    _perm = list(range(_t.ndim - 3)) + [_t.ndim - 1, _t.ndim - 3, _t.ndim - 2]\n'
+        f'    _t = _t.permute(*_perm).contiguous()\n'
+        f'    out["{m.p_key}"] = _t'
+    )
 
 
 # ---------- full file rendering ----------
@@ -433,45 +390,23 @@ def render_full(
                   "    # Generated by lib/train-generator/render_mapper.py",
                   "    out = {}"]
 
-    # Pure passthrough — no mismatches at all
-    if not mismatches:
-        for k in p_batch_schema:
-            body_lines.append(f'    out["{k}"] = record["{k}"]')
-    else:
-        # 1. Apply key remaps first; for any P key matched by exact-name (no remap), copy it directly
-        remapped = {m.p_key: m.b_key for m in mismatches if isinstance(m, KeyRemapMismatch)}
-        for p_key in p_batch_schema:
-            if p_key in remapped:
-                body_lines.append(f'    out["{p_key}"] = record["{remapped[p_key]}"]')
-            else:
-                body_lines.append(f'    out["{p_key}"] = record["{p_key}"]')
+    # 1. Copy every P key from its paired B key (a rename when they differ).
+    remapped = {m.p_key: m.b_key for m in mismatches if isinstance(m, KeyRemapMismatch)}
+    for p_key in p_batch_schema:
+        body_lines.append(f'    out["{p_key}"] = record["{remapped.get(p_key, p_key)}"]')
 
-        # 2. Apply other transformations in declared order
-        for m in mismatches:
-            if isinstance(m, KeyRemapMismatch):
-                continue
-            if isinstance(m, DimSliceMismatch):
-                body_lines.append(render_dim_slice(m))
-            elif isinstance(m, QuatToAxisangleMismatch):
-                body_lines.append(render_quat_to_axisangle(m))
-            elif isinstance(m, GripperInvertMismatch):
-                body_lines.append(render_gripper_invert(m))
-            elif isinstance(m, DimPadMismatch):
-                body_lines.append(render_dim_pad(m))
-            elif isinstance(m, ImagePreprocessMismatch):
-                body_lines.append(render_image_preprocess(m))
+    # 2. Apply the other transformations in declared order.
+    renderers = {
+        DimSliceMismatch: render_dim_slice,
+        QuatToAxisangleMismatch: render_quat_to_axisangle,
+        GripperInvertMismatch: render_gripper_invert,
+        DimPadMismatch: render_dim_pad,
+        ImagePreprocessMismatch: render_image_preprocess,
+    }
+    for m in mismatches:
+        if type(m) in renderers:
+            body_lines.append(renderers[type(m)](m))
 
     body_lines.append("    return out")
     return header + "\n".join(body_lines) + "\n"
 
-
-__all__ = [
-    "KeyRemapMismatch", "DimSliceMismatch", "QuatToAxisangleMismatch",
-    "GripperInvertMismatch", "DimPadMismatch", "ImagePreprocessMismatch",
-    "MapperUnsolvable",
-    "compute_diff",
-    "render_key_remap", "render_dim_slice",
-    "render_quat_to_axisangle", "render_gripper_invert",
-    "render_dim_pad", "render_image_preprocess",
-    "render_full",
-]

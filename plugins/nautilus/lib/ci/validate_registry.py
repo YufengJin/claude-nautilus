@@ -13,8 +13,9 @@ The second is silence. An entry with no spec is fine; an entry with no spec and
 no stated reason is not, because `{"found": false}` reads identically to a
 broken tool. Every negative in this registry has to be a sentence.
 
-Structure and vocabulary come from `mcp/nautilus/registry.py` and from the spec
-schema, so this file adds only the rules those two cannot state.
+Parsing and lookups come from `mcp/nautilus/registry.py`, spec checks from the
+spec schema and validate_spec.py, so this file adds only the rules those cannot
+state.
 
     validate_registry.py [--plugin-root DIR] [--quiet]
 

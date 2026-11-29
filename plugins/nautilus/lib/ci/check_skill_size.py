@@ -1,52 +1,20 @@
 #!/usr/bin/env python3
-"""Fail if any SKILL.md exceeds the Codex CLI truncation budget.
+"""Fail if any SKILL.md body exceeds 8192 bytes or 500 lines.
 
-Codex hard-truncates a skill body above 8 KB. It does not warn, and neither the
-author nor the running model can tell that the tail is gone -- a skill whose
-verification checklist lives in the last kilobyte simply stops having one. No
-published skill linter checks this, which is why it lives here.
+Measured on the body; the frontmatter is metadata the host parses, not text the
+model reads as instructions. Codex has been observed to truncate a body above
+8 KB without warning, so a checklist in the last kilobyte silently disappears;
+500 lines is the point at which material belongs in `references/`. codex-cli
+0.145 renders skills as file locators rather than inlined bodies, so the byte cap
+currently rests on readability and token cost; changing it needs its own evidence.
 
-500 lines is the companion limit: a body that long is unreadable even when it
-fits, and it is the point at which the material belongs in `references/` loaded
-on a stated trigger.
+The remedy is never denser prose: move whole sections into
+`references/<topic>.md` and replace each with a pointer saying *when* to read it.
+Gotchas stay inline, because an agent cannot recognise the trigger for a gotcha
+it has not read.
 
-The remedy is never a smaller font. Move whole sections into
-`references/<topic>.md` and replace them with a pointer that says *when* to read
-it. Gotchas stay inline: an agent cannot recognise the trigger for a gotcha it
-has not read.
-
-Finding nothing to check is a failure, not a pass. This script used to default
-its root to the relative path `skills`, which stopped resolving the day the
-components moved under `plugins/nautilus/`; run from the repo root it printed
-"no SKILL.md found (nothing to check)" and exited 0. A gate that reports success
-because it looked in the wrong place is worse than no gate. The default is now
-derived from this file's own location, and an empty result set exits 1.
-
-The budget is measured on the **body**, not the file. Every statement of this
-rule in the repo says "body" -- AGENTS.md:87, CONTRIBUTING.md:42, README.md:145
--- but this script measured `path.read_bytes()`, frontmatter included. At the
-margin that is not a rounding difference: it is the whole of a ~520-byte
-`description`, and it had four of the six skills sitting within 62 bytes of the
-cap while their bodies had half a kilobyte to spare. Shaving prose to satisfy a
-mis-measured budget is the worst available outcome, so the measurement is fixed
-rather than the prose.
-
-A caveat that belongs with the number, measured against codex-cli 0.145.0 on
-2026-08-04 and reproducible with the two commands below: this Codex does not
-inline a skill body into the model's context at all. `codex debug prompt-input`
-renders each skill as a name, a description and a *file locator*, and a run
-told not to read files sees zero of a 9.5 KB body's markers. Whatever version
-the 8 KB truncation was observed on, the mechanism is not observable on this
-one -- so the cap currently rests on the 500-line readability rule and on token
-cost, not on a cliff anyone can point at today. It is left at 8192 because
-lowering or raising a safety number on a single observation is precisely the
-mistake this repo has already paid for once; changing it needs its own evidence
-and its own commit.
-
-    cd $(mktemp -d) && mkdir -p .codex/skills/x   # then write an oversized SKILL.md
-    codex debug prompt-input | head -c 2000       # locators, not bodies
-
-Exit status: 0 if at least one skill was found and every one fits, 1 otherwise.
+Finding no SKILL.md is a failure, not a pass; the default root resolves from this
+file, not the working directory.
 """
 
 from __future__ import annotations
@@ -64,11 +32,7 @@ DEFAULT_ROOTS = [PLUGIN_ROOT / "skills"]
 
 
 def body_of(raw: bytes) -> bytes:
-    """Everything after the YAML frontmatter, or the whole file if there is none.
-
-    The frontmatter is metadata the host parses; it is not part of the body the
-    budget is about, and `description` alone accounts for most of it.
-    """
+    """Everything after the YAML frontmatter, or the whole file if there is none."""
     if not raw.startswith(b"---"):
         return raw
     parts = raw.split(b"---", 2)

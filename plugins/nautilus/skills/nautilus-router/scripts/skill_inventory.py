@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
 """Generate the router's skill inventory from the plugin's own skills tree.
 
-Why this is a script and not a table someone maintains: the previous version of
-this plugin kept the same list in `README.md`, `CLAUDE.md` and the `/nautilus:help`
-static block. All three drifted -- they advertised a `/nautilus:robot` that was a
-stub, a `check.md` that had been deleted, and an `add-data-logger` skill whose
-renderer was broken. Three copies of a list is three chances to be wrong.
-
-There is now one copy, it lives inside `SKILL.md` between two markers, and it is
-produced from each skill's *own* `description` frontmatter. A skill that changes
-what it is for changes one file; running `--write` propagates it.
+The list exists once, inside `SKILL.md` between two markers, produced from each
+skill's own `description` frontmatter, so it cannot drift from the skills. A
+skill that changes what it is for changes one file; `--write` propagates it.
 
 The skills directory is resolved from the plugin manifest (`.codex-plugin/plugin.json`
 declares `"skills"`), so moving the tree moves this script's target too.
@@ -33,6 +27,8 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 BEGIN = "<!-- BEGIN skill-inventory: scripts/skill_inventory.py -->"
 END = "<!-- END skill-inventory -->"
 
@@ -49,7 +45,7 @@ ROSTER = [
     "serve-policy",
     "train-policy",
     "cross-eval",
-    "karpathy-guidelines",
+    "sft-campaign",
 ]
 
 # The router is loaded on every task, so its inventory is a signpost, not a summary.
@@ -81,13 +77,8 @@ def skills_dir(root: Path) -> Path:
 def frontmatter(text: str) -> dict[str, str]:
     """Parse a `---` delimited frontmatter block into a flat string mapping.
 
-    PyYAML when available; otherwise a reader that handles the two shapes
-    spec-pure frontmatter can take -- a plain scalar and a folded/literal block.
-    The fallback exists because this runs on whatever interpreter the host has,
-    and a missing dependency must not turn the inventory into a hard failure.
-    Unparseable YAML also falls through rather than raising: check_frontmatter.py
-    is the gate for that, and a neighbour's broken file must not stop the router
-    from listing everything else.
+    Unparseable YAML yields {} rather than raising: check_frontmatter.py is the
+    gate for that, and a neighbour's broken file must not stop the listing.
     """
     if not text.startswith("---"):
         return {}
@@ -97,34 +88,12 @@ def frontmatter(text: str) -> dict[str, str]:
     block = text[text.find("\n") + 1 : end + 1]
 
     try:
-        import yaml
-
         loaded = yaml.safe_load(block)
-        if isinstance(loaded, dict):
-            return {str(k): str(v) for k, v in loaded.items() if v is not None}
+    except yaml.YAMLError:
         return {}
-    except Exception:  # noqa: BLE001 - ImportError or any YAML error, same remedy
-        pass
-
-    out: dict[str, str] = {}
-    lines = block.splitlines()
-    i = 0
-    while i < len(lines):
-        match = re.match(r"^([A-Za-z][\w-]*):\s*(.*)$", lines[i])
-        i += 1
-        if not match:
-            continue
-        key, value = match.group(1), match.group(2).strip()
-        if value[:1] in {">", "|"}:
-            literal = value[0] == "|"
-            body: list[str] = []
-            while i < len(lines) and (not lines[i].strip() or lines[i][:1] in " \t"):
-                body.append(lines[i].strip())
-                i += 1
-            out[key] = "\n".join(body) if literal else " ".join(w for w in body if w)
-        else:
-            out[key] = value.strip("'\"")
-    return out
+    if not isinstance(loaded, dict):
+        return {}
+    return {str(k): str(v) for k, v in loaded.items() if v is not None}
 
 
 def clause(description: str) -> str:

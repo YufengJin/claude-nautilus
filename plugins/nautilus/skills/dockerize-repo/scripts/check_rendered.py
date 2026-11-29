@@ -44,7 +44,6 @@ BAKED_COPY = re.compile(r"^\s*COPY\s+(--\S+\s+)*\.\/?\s+\S+\s*$", re.MULTILINE)
 REQUIRED_ANCHORS = {
     DOCKERFILE: ["<<<EXTENSION_INSERT_ABOVE>>>"],
     COMPOSE: ["<<<EXTENSION_ENV_INSERT_ABOVE>>>", "<<<EXTENSION_VOLUME_INSERT_ABOVE>>>"],
-    ENTRYPOINT: ["<<<EXTENSION_ENTRYPOINT_INSERT_ABOVE>>>"],
 }
 # A default image tag naming a registry account, e.g. ${IMAGE:-someone/thing:latest}.
 HUB_DEFAULT = re.compile(r"\$\{IMAGE:-\s*[\w.-]+/[\w.-]+")

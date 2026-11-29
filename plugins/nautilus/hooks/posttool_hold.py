@@ -8,11 +8,6 @@ and only when the command itself invoked `hold.py`, so a `grep` or `cat` that me
 shows such a line registers nothing. The identity comes from the payload:
 `session_id`, plus `agent_id` when the call came from a subagent.
 
-The previous design registered holds from command keywords (`nohup`, `flock`,
-`sbatch`, ...) and `run_in_background`, into `<cwd>/.nautilus/hold-turn`, shared by
-every session in that directory. It held unrelated sessions and fired on read-only
-commands that merely mentioned the words; see `hold_state.py`.
-
 Exit status is always 0.
 """
 

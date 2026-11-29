@@ -1,24 +1,13 @@
 #!/usr/bin/env python3
 """Fail if a component's `description` exceeds this repo's own budget.
 
-The `description` is the only text a host shows the model when it decides which
-component to load. It is therefore the single highest-leverage string in the
-repo — and the one with the least feedback, because nothing about an
-overlong description looks wrong. The component still installs, still validates,
-still appears in every listing.
-
-The spec's cap is 1024 characters and `skills-ref` enforces that. This repo's
-own rule is 500, on the grounds that a description which needs more than that is
-describing implementation rather than the trigger. Nothing enforced the house
-rule: `STATUS.md` records serve-policy sitting at 519 characters, and says
-plainly that "every validator passed it".
-
-`tests/test_host_adapters.py` checks the 1024 spec cap, and only for commands
-and agents. This checks the house number, and for skills too.
+The description is the only text a host shows the model when it chooses a
+component, and nothing about an overlong one looks wrong: it still installs and
+validates. The spec caps it at 1024 characters (enforced by `skills-ref`); this
+repo's budget is 500, because a description that needs more is describing the
+implementation rather than the trigger. Checked for skills, commands and agents.
 
 Finding nothing to check is a failure, not a pass.
-
-Exit status: 0 if every component was found and fits, 1 otherwise.
 """
 
 from __future__ import annotations
@@ -46,9 +35,8 @@ def components(root: Path) -> list[Path]:
 def description_of(path: Path) -> str | None:
     """The parsed `description`, or None when the file has no frontmatter.
 
-    Parsed rather than regexed: every description in this repo is a folded
-    block scalar (`>-`), so a line-oriented read returns the two characters of
-    the fold marker and reports a 492-character description as 2.
+    Parsed, not regexed: a folded block scalar (`>-`) read line by line measures
+    as the two characters of the fold marker.
     """
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):

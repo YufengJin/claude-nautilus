@@ -1,0 +1,59 @@
+# X11 mode: supports GUI display (MuJoCo, matplotlib, etc.).
+#
+# Pre-requisite on host:  xhost +local:docker
+#
+# Usage:
+#   docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.x11.yaml up --build
+#   docker exec -it {{CONTAINER_NAME}}-gui bash
+
+services:
+  {{SERVICE_NAME}}-gui:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    # Default image tag for local from-scratch builds. Override with `IMAGE=...`
+    # to point at a registry tag (e.g. `IMAGE=<hub-user>/{{IMAGE_NAME}}:latest docker compose up`).
+    image: ${IMAGE:-{{IMAGE_NAME}}:local}
+    container_name: {{CONTAINER_NAME}}-gui
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+      - PYTHONUNBUFFERED=1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      # With DISPLAY set, matplotlib would pick TkAgg (python3-tk is not installed).
+      - MPLBACKEND=Agg
+      # <<<EXTENSION_ENV_INSERT_ABOVE>>> — sub-skills insert env vars above this line
+
+    volumes:
+      - ..:/workspace/{{PROJECT_NAME}}
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ${HOME}/.Xauthority:/root/.Xauthority:rw
+      # <<<EXTENSION_VOLUME_INSERT_ABOVE>>> — sub-skills insert mounts above this line
+      # Add dataset mounts:
+      # - /path/to/datasets:/workspace/datasets:ro
+
+    network_mode: host
+    ipc: host
+    pid: host
+
+    command: tail -f /dev/null
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+      nproc: 65536
+      memlock: -1
+      stack: 67108864

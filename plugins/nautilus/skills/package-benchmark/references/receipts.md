@@ -1,12 +1,12 @@
 # The two receipts
 
 Read this at step 7. Both files go at the **repo root**, never under `docker/`, both in
-English regardless of the conversation's language, and both are overwritten on every re-run —
-they are snapshots of a build, not append-only logs.
+English regardless of the conversation's language (CI, other maintainers and the next agent
+read them), and both are overwritten on every re-run — they are snapshots of a build, not
+append-only logs.
 
 They answer different questions for different readers, which is the whole reason there are
-two of them. An earlier version wrote one kitchen-sink file and nobody could find anything in
-it.
+two of them.
 
 | File | Question | Reader |
 |---|---|---|
@@ -64,7 +64,4 @@ and a recommended flow; only the worked example in section 6 differs.
 |---|---|
 | "The smoke tests passed, so `history.md` adds nothing." | It is the only record of the classifier's evidence and of the spec cross-check. Skipping it makes the packaging unauditable regardless of the outcome. |
 | "The README already covers this." | The README is upstream's document about the research. These are this build's documents, and they are regenerated when the build changes. |
-| "Eighty tasks is too long a table." | The inventory is the benchmark. Group and paginate; never elide. |
-| "`benchmark.md` is an IL concept." | Tasks, actions and a recommended flow exist for RL too. |
-| "The user is reading this in Chinese, so I will write it in Chinese." | These files are consumed by CI, by other maintainers and by the next agent. English, always, whatever the conversation language. |
 | "The run failed, so there is nothing to write down." | A failure is the most valuable thing to write down. Record which tier, with its output. |

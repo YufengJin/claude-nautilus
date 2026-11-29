@@ -55,23 +55,11 @@ position rather than assuming a field it needs was populated.
 
 ## How the numbers are extracted
 
-Rate patterns, tried in this order, first match in the file wins — deliberately the same
-`re.search` semantics the harness grader uses on the same log, so the two cannot disagree
-about which line they read:
-
-1. `(?:Total|Overall)\s+success\s+rate\s*[:=]\s*([0-9]*\.?[0-9]+)\s*(%?)`
-2. `success[_ ]rate\s*[:=]\s*([0-9]*\.?[0-9]+)\s*(%?)`
-
-Normalisation: divide by 100 when a `%` immediately follows the number. A value above
-`1.0` with no percent sign is also divided by 100, and that fact is recorded in `notes`.
-
-Episode-count patterns: `Total\s+episodes\s*[:=]\s*(\d+)`, then `\bepisodes\s*[:=]\s*(\d+)`,
-then the number of per-episode lines parsed.
-
-Per-episode patterns, first one that matches at least one line wins:
-
-1. `ep <i>/<n>: return=<f> success=<True|False>` — the client `package-benchmark` renders.
-2. `episode <i> … success[:=]<True|False|1|0>` — case-insensitive, for third-party clients.
+The patterns and their order are `RATE_PATTERNS`, `EPISODE_COUNT_PATTERNS` and
+`EPISODE_PATTERNS` in `scripts/collect_result.py`. The first match in the file wins —
+deliberately the same `re.search` semantics the harness grader uses on the same log, so
+the two cannot disagree about which line they read. A rate followed by `%`, or above
+`1.0` without one, is divided by 100; the second case is recorded in `notes`.
 
 An unrecognised episode format is not an error: `episodes` stays `[]`, `success_rate` and
 `total_episodes` still come from the summary lines, and `successes` is derived. Do not

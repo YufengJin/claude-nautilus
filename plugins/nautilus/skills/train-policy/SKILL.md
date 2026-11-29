@@ -22,8 +22,8 @@ path first.
   or the loop that exists cannot do LoRA / freeze / DDP / FSDP2. Wire the repo
   into a pre-validated `train()` rather than writing a loop.
 
-Paths below are relative to this skill's directory: `scripts/` is its own, while
-`lib/`, `templates/` and `mcp/` are the plugin's, two levels up. Recompute them at
+Paths below are relative to this skill's directory: `scripts/` and `assets/` are
+its own, while `lib/` and `mcp/` are the plugin's, two levels up. Recompute them at
 each step; no shell variable survives between commands.
 
 **Report what the run produced and nothing else** — no loss, step count or
@@ -78,11 +78,10 @@ options, never the rendered file.
 inside the container. For LeRobot, `docker exec <c> pip install lerobot` if it is
 not importable; do not commit that into an image.
 
-**A6. Write the receipt.** Render `templates/train-generator/train.md.template`
-into `<repo>/train.md`, keeping all seven headings — Mode, Dataset, Policy, Smoke
+**A6. Write the receipt.** Render `assets/train.md.template` into
+`<repo>/train.md`, keeping all seven headings — Mode, Dataset, Policy, Smoke
 result, Checkpoint, How to run full training, Caveats — with the smoke JSON pasted
-in unedited, pass or fail. Render `templates/train-generator/install.md.template`
-into `<repo>/install.md` only if it does not exist.
+in unedited, pass or fail.
 
 **A7. Hand off the real run** — the user starts and watches it. The receipt's
 "How to run full training" section renders the detached `docker exec` and its
@@ -100,8 +99,8 @@ writing a file. Two of its results are worth having up front: DDP OOMs above 7 B
 trainable, and with LoRA DDP wins at any size.
 
 **B2. Copy the library, do not write one.** All eight modules, unedited, from
-`templates/model-finetune/pytorch/` into `<repo>/train_lib/`, or from
-`templates/model-finetune/jax/` into `<repo>/train_lib_jax/`.
+`assets/finetune/pytorch/` into `<repo>/train_lib/`, or from
+`assets/finetune/jax/` into `<repo>/train_lib_jax/`.
 
 **B3. Write one thin entry script**, `<repo>/scripts/finetune.py`, doing five
 things: build the model, build the dataloader, define
@@ -121,8 +120,8 @@ python3 lib/train-generator/run_smoke.py --container <c> --max-steps 8 \
 ```
 
 All four must hold: exit 0; inside the timeout; a line on stdout or stderr
-matching `loss` then a number; a `.pt`/`.ckpt`/`.safetensors`/`.npz`/`.bin` file
-under the output dir. Otherwise it prints a stage — `forward`, `exit`,
+matching `loss` then a number; a `.pt`/`.ckpt`/`.safetensors`/`.npz`/`.bin`/`.distcp`
+file under the output dir, newer than the run's start. Otherwise it prints a stage — `forward`, `exit`,
 `loss_parse`, `ckpt_save`, `timeout` — and exits 2. `references/smoke-stages.md`
 has what each means and its usual cause.
 

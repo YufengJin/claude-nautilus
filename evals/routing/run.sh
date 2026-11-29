@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
 # The routing table: does the right skill fire on a prompt that names no path?
-#
-# Every row is deliberately *deictic* -- "this policy", "that benchmark", "my
-# dataset". A prompt with paths in it is not a test of routing, it is a test of
-# obedience; the plugin already passed that and still failed the real thing.
-# Each fixture directory's contents are the only clue to what the pronoun means,
-# so a row passes only if the model looked before it routed.
-#
-# The negative control matters as much as the rows. Run with a plugin of NONE
-# and the model explores the directory and finds the paths by itself. Any
-# version of this plugin that stops to ask has made the model worse than having
-# no plugin, which is the defect this table exists to catch.
+# Why the prompts are deictic, and how to read a row: README.md beside this file.
 #
 # Usage: run.sh [trials] [tag] [plugin-dir]
 set -u
@@ -20,20 +10,13 @@ TAG="${2:-run}"
 PLUGIN="${3:-$HERE/../../plugins/nautilus}"
 OUT="$HERE/out"; mkdir -p "$OUT"
 
-# Fixtures are STAGED OUTSIDE THE REPO before anything runs, and this is not
-# tidiness. Every host walks up from the working directory looking for skill
-# directories, so a fixture sitting inside this repo can discover the very
-# plugin under test through an ancestor path. That silently invalidates the
-# `NONE` control -- observed: a no-plugin run opened `nautilus-router` anyway
-# and then complained the skill was unavailable. A control that loads the thing
-# it is controlling for measures nothing.
+# Staged outside the repo: a fixture in-tree lets a NONE run find the plugin
+# through an ancestor path and invalidates the control.
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/nautilus-routing-XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 cp -r "$HERE/fixtures/." "$STAGE/"
 
-# $BAND distinguishes the two tables in the output filenames. Both reuse the
-# same five fixtures, so without it the boundary run silently overwrites the
-# plain run's results and the comparison that matters disappears.
+# $BAND keeps the two tables' output files apart; both reuse the same fixtures.
 BAND=plain
 
 row() { # case expected prompt
@@ -56,16 +39,9 @@ case "${TABLE:-both}" in
     ;;
 esac
 
-# The boundary table. Every prompt above sits comfortably inside one skill's
-# territory, so the table passes as long as six descriptions are roughly
-# right. These five sit deliberately ON a border, phrased with the vocabulary
-# of the neighbour that must NOT win.
-#
-# This is what catches a description that has quietly grown. A skill claiming
-# a little of its neighbour's ground still passes the plain table -- its own
-# row keeps firing -- and shows up only here, as MISROUTED to a named skill.
-# Reading a MISROUTED row: the skill that fired is the one whose description
-# over-reaches, and its description is the fix, not the prompt.
+# The boundary table: each prompt sits on a border, phrased in the vocabulary
+# of the neighbour that must NOT win. A MISROUTED row means the skill that fired
+# over-reaches; fix its description, not the prompt.
 case "${TABLE:-both}" in
   boundary|both)
     BAND=boundary

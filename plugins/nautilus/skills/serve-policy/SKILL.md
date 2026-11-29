@@ -36,24 +36,17 @@ benchmark: that needs no new server.
 
 ## Standing rules
 
-- **Never fabricate results.** Never invent, edit, filter or replay benchmark
-  output; never touch success predicates, task definitions, trial accounting,
-  initial-state sampling or metric reporting. Report the failure instead.
-- **Ignore the repository's own transport library.** openpi ships
-  `openpi_client.websocket_client_policy`; others ship their own server. Do not
-  read them to assess compatibility. `policy-websocket` is mandatory on both ends
-  and there is nothing to assess: it encodes arrays byte-identically to openpi,
-  drives a stock openpi server, is driven by a stock openpi client, and that
-  interoperability is tested in the package rather than argued about here.
-- **Hands off containers you did not create.** Never exec into or remove one you
-  did not start; on a name or port collision, pick another.
-- **Declare every spec field, including the ordinary value.** No defaults for
-  layout, dtype, colour, origin, state slots, action space, bounds or units.
-  Annotating only the unusual case is how openpi's undeclared CHW/HWC split
-  became a silent bug.
-- **Source-pin checks have three branches.** Pin matches, continue. Pin differs,
-  warn and stop; the user decides. No `.git`, skip and warn. Never re-clone, and
-  `rm -rf <repo>` belongs in no step here.
+- **Never fabricate evidence.** Paste probe output verbatim; report a failure as
+  a failure.
+- **Ignore the repository's own transport** (`openpi_client` and the like). Do
+  not read it to judge compatibility: `policy-websocket` is mandatory on both
+  ends, and its interoperability is tested in that package.
+- **Hands off containers you did not create.** Never exec into or remove one; on
+  a name or port collision, pick another.
+- **Declare every spec field, ordinary values included.** A default is a value
+  nobody checked: openpi's undeclared CHW/HWC split was a silent bug.
+- **Source pin: three outcomes.** Match, continue; differ, warn and stop — the
+  user decides; no `.git`, skip and warn. Never re-clone or `rm -rf <repo>`.
 
 ## Process
 
@@ -81,9 +74,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/serve-policy/scripts/check_policy_server.p
 
 **4. Extend the container.** Two edits, no more. Append
 `assets/Dockerfile.serve.snippet` to `<repo>/docker/Dockerfile` (at the extension
-anchor if there is one), filling in a 40-character SHA: a branch is not a pin,
-and PyPI's `policy-websocket` is a different, incompatible package reporting the
-same version string. Write `<repo>/docker/docker-compose.serve.yaml` from
+anchor if there is one) and install the wire library as it says: the
+benchmark side's vendored wheel, else a 40-character SHA, never a branch or
+PyPI. Write `<repo>/docker/docker-compose.serve.yaml` from
 `assets/docker-compose.serve.yaml`, copying its `volumes:` and `environment:`
 blocks verbatim from the base headless compose. Anything needing a deeper change
 to the base image is `dockerize-repo`'s territory: surface it and stop.
@@ -92,7 +85,7 @@ to the base image is `dockerize-repo`'s territory: surface it and stop.
 the logs, then:
 
 ```bash
-docker compose -f <repo>/docker/docker-compose.serve.yaml exec -T <service> \
+docker compose -p <name>-serve -f <repo>/docker/docker-compose.serve.yaml exec -T <service> \
   policy-websocket-probe --addr 127.0.0.1:8000 --action-dim <D> \
     --camera <client-side name>:256x256x3:uint8:HWC:rgb:lower \
     --state <client-side name>:8 --task "<an instruction>"
@@ -108,7 +101,8 @@ that released no weights is verified the same way with `--random-weights`; recor
 that the actions were noise and the contract was what was under test.
 
 **6. Record it.** Write `<repo>/.nautilus/serving.md` from `assets/serving.md`:
-the contract, the pinned SHA, the probe output, whether the weights were real.
+the contract, the pinned wire library, the probe output, whether the weights
+were real.
 English only. To publish the image, and only when asked, follow
 `references/registry-submit.md`.
 

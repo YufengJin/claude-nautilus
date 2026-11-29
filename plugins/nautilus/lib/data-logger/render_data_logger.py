@@ -28,19 +28,12 @@ Example:
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
 
 
-# Beside this file, deliberately. The previous version walked up a counted
-# number of parents to reach a `templates/` tree elsewhere in the plugin, was off
-# by one, and resolved to `.../skills/skills/add-data-logger/...` -- so every
-# render failed with "no such file", and the sweep that was supposed to catch
-# that reported twelve identical failures to a terminal nobody was reading.
-# A template with exactly one reader belongs next to its reader, where no amount
-# of moving directories around can break the link.
+# Beside this file: a template with one reader lives next to its reader.
 TEMPLATE = Path(__file__).resolve().parent / "data_logger.py.template"
 
 
@@ -52,9 +45,6 @@ def render(template: str, flags: dict[str, bool], scalars: dict[str, str]) -> st
     Scalar syntax: {{NAME}}  (single-line replacement).
     """
     out = template
-    # Iterate until no more block markers remain (handles nested-by-name
-    # blocks of the same flag at multiple sites — they don't actually nest
-    # by name in our template, but loop anyway for safety).
     for flag, enabled in flags.items():
         pattern = re.compile(r"\{\{#" + re.escape(flag) + r"\}\}(.*?)\{\{/" + re.escape(flag) + r"\}\}", re.DOTALL)
         if enabled:

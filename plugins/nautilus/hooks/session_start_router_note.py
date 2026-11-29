@@ -5,15 +5,11 @@ Hooks run on Claude Code and OpenCode only, so nothing here may be load-bearing:
 everything this injects is also stated in `nautilus-router`'s own description,
 which every host reads. This is a nudge, not a mechanism.
 
-It deliberately does *not* report registry counts. Doing that meant grepping
-`mcp/nautilus/data/*.yaml`, which is the one thing the router tells the model
-never to do -- the plugin's own hook was breaking the plugin's own rule, and the
-counts it produced went stale the moment the MCP server's filtering changed.
-The router says to ask the server; the server is the answer.
+It deliberately does *not* report registry counts: that would mean reading
+`mcp/nautilus/data/*.yaml`, which the router forbids. Ask the MCP server.
 
-Exit status is always 0. SessionStart cannot block, and a hook that fails
-silently is the defect this rewrite exists to remove, so every degraded path
-emits a `systemMessage` the user actually sees.
+Exit status is always 0. SessionStart cannot block, and a silent failure would be
+invisible, so every degraded path emits a `systemMessage` the user actually sees.
 """
 
 from __future__ import annotations

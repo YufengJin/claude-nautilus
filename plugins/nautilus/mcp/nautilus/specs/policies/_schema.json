@@ -148,7 +148,7 @@
           "url":       {"type": "string", "description": "HF org/model, gs:// URI, http URL, or local path."},
           "benchmark": {
             "type": "string", "pattern": "^[a-z][a-z0-9_]*$",
-            "description": "Optional: which trained_on_benchmarks entry this checkpoint corresponds to (inferred from URL infix when present). Use the MCP registry name (e.g. 'act' for ALOHA-trained ckpts, since 'act' is the simulator repo name in the benchmark registry); see BENCH_ALIASES in policy-generator.md."
+            "description": "Optional: which trained_on_benchmarks entry this checkpoint corresponds to (inferred from URL infix when present). Use the MCP registry name (e.g. 'act' for ALOHA-trained ckpts, since 'act' is the simulator repo name in the benchmark registry)."
           },
           "task":      {"type": "string", "description": "Optional task variant, e.g. 'libero_spatial', 'aloha_towel'."},
           "format":    {"type": "string", "enum": ["huggingface", "gcs", "http", "local", "<UNKNOWN>"]},
@@ -164,7 +164,7 @@
       "type": "object",
       "required": ["entry_script", "dataloader_factory", "framework", "batch_schema"],
       "additionalProperties": false,
-      "description": "Captured lazily by /nautilus:train Phase 0 when first training run is invoked. Describes the policy repo's native training entry-point so the train-generator subagent can call into it while supplying its own dataloader.",
+      "description": "Captured by skills/train-policy/scripts/write_training_block.py. Describes the policy repo's native training entry point so the generated script can call it while supplying its own dataloader.",
       "properties": {
         "entry_script": {
           "type": "string",
@@ -172,7 +172,7 @@
         },
         "dataloader_factory": {
           "type": "string",
-          "description": "Dotted callable that constructs the trainer's dataloader, e.g. 'src.openpi.training.config.create_loader'. This is the seam train-generator hooks into."
+          "description": "Dotted callable that constructs the trainer's dataloader, e.g. 'src.openpi.training.config.create_loader'. This is the symbol the generated training script monkey-patches."
         },
         "framework": {
           "enum": ["pytorch", "jax"]
@@ -219,11 +219,11 @@
         "requires": {
           "type": "object",
           "additionalProperties": {"type": "string"},
-          "description": "Runtime version constraints checked by /nautilus:train Phase 0.0 via probe_runtime.assert_torch_compatible. Keys: 'python', 'torch', 'torchvision'. Values: comparison + version like '>=1.13' or '<2.5'."
+          "description": "Runtime version constraints. Keys: 'python', 'torch', 'torchvision'. Values: comparison + version like '>=1.13' or '<2.5'."
         },
         "policy_class": {
           "type": "string",
-          "description": "Dotted import path of the policy class. Phase 0.5 import-policy-class probe targets this; failures surface dependency gaps in seconds rather than at smoke time."
+          "description": "Dotted import path of the policy class. train-policy step A1 imports this in the policy container before Path A; failures surface dependency gaps in seconds rather than at smoke time."
         },
         "sys_paths": {
           "type": "array",

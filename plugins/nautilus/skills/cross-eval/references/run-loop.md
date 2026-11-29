@@ -6,33 +6,27 @@ applies — start the server, probe it, run the client.
 
 ## Where each side runs
 
-The policy server and the benchmark client are two processes that must reach each other
-over TCP. Three arrangements work, in order of preference:
-
-1. **Both as processes on one host.** Simplest. The client connects to `127.0.0.1:<port>`.
-2. **Server in a container with the port published, client on the host** (or the reverse).
-   The containerised side publishes `-p <port>:<port>`; the other side dials the host
-   address. From inside a container, the host is `host.docker.internal` where the runtime
-   provides it, otherwise the bridge gateway from `docker network inspect bridge`.
-3. **Both in containers on one user-defined network**, addressing each other by service
-   name. Only worth it when both images already exist.
-
-Do not reach for `network_mode: host` reflexively. It removes the port namespace, so two
-runs on one machine collide on the same port, and it makes `pick_endpoint.py`'s answer
-meaningless.
+Both compose profiles — the benchmark's `docker-compose.headless.yaml` and serve-policy's
+`docker-compose.serve.yaml` — use `network_mode: host`. The server binds
+`127.0.0.1:<port>` in the host's port namespace and the client dials `127.0.0.1:<port>`,
+from a container or from the host. That is the namespace `pick_endpoint.py` checks, so the
+port it returns is the one to pass as `PORT=`. Set `HOST=0.0.0.0` only when the client is
+on a bridge network or another machine; that exposes the port.
 
 ## Bringing a side up without touching anything else
 
-Take the container name from `scripts/pick_endpoint.py --name <base>` and use it. If the
-base name was taken it hands back `<base>-2`; run under that. Never `docker rm -f` a
-collision — a container that was already there belongs to somebody, possibly to a
-concurrent run of this same skill.
+Run `scripts/pick_endpoint.py --name <base>` with the compose file's `container_name` as
+the base. If that name was taken it hands back `<base>-2`; set it as `container_name` in
+the policy-side override (below) and run under that. Pass the returned name as `-p`. Never `docker rm -f` a collision — a
+container that was already there belongs to somebody, possibly to a concurrent run of
+this same skill.
 
 Start detached, then wait on readiness rather than on a sleep:
 
 ```
-docker run -d --name <name> --gpus all -p <port>:<port> <image> <server cmd>
-until curl -sf http://127.0.0.1:<port>/readyz >/dev/null; do sleep 2; done
+PORT=<port> docker compose -p <name> -f <policy>/docker/docker-compose.serve.yaml \
+  [-f <policy>/docker/cross-eval-<benchmark>.yaml] up -d
+for i in $(seq 150); do curl -sf http://127.0.0.1:<port>/readyz >/dev/null && break; sleep 2; done
 ```
 
 `/readyz` returns `200 READY` only once the policy is loaded and able to serve;
@@ -84,7 +78,7 @@ name you gave it.
 
 ## GPUs
 
-Both sides may need the GPU: the policy for inference, the benchmark for rendering. Pass
-`--gpus all` to each. If they contend for memory, run the benchmark's renderer on EGL
-rather than shrinking the episode count — reducing the run to fit the hardware changes the
-measurement, which the anti-fabrication rule forbids.
+Both sides may need the GPU: the policy for inference, the benchmark for rendering; both
+compose profiles reserve it. If they contend for memory, run the benchmark's renderer on
+EGL rather than shrinking the episode count — reducing the run to fit the hardware changes
+the measurement, which the anti-fabrication rule forbids.

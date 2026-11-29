@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://anthropic.com/claude-skills/train-generator/registry/_schema.json",
+  "$id": "https://github.com/YufengJin/claude-nautilus/schemas/dataset-spec.json",
   "title": "Training dataset spec",
   "description": "schema_version 2: bind-mount architecture. Datasets live on the host (host_root) and are bind-mounted into the policy container at mount_point at `docker run` time. The render templates use a generic format-specific reader (e.g. h5py for robomimic-style HDF5) instead of importing the benchmark's Python loader class.",
   "type": "object",

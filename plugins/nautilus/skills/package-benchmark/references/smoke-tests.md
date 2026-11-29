@@ -36,10 +36,10 @@ smoke test then measures the download.
 
 | Family | Build | Not |
 |---|---|---|
-| LIBERO / RoboCasa | `robosuite.make(task, has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False)` | the task-suite loader, which needs BDDL and the dataset |
-| ManiSkill | `gym.make('PickCube-v1', render_mode=None)` | the demo replay scripts |
-| loco-mujoco | `RLFactory.make('UnitreeH1')` | `ImitationFactory`, which downloads from HuggingFace |
-| RoboTwin | the plain task constructor with rendering disabled | the policy evaluator |
+| LIBERO / RoboCasa | `robosuite.make('Lift', robots='Panda', has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False, reward_shaping=True)` — `robots` is required in robosuite 1.4; RoboCasa may use any kitchen task, falling back to `Lift` if it hard-requires textures | the task-suite loader, which needs BDDL and the dataset |
+| ManiSkill | `gym.make('PickCube-v1', render_mode=None)` after `import mani_skill.envs` | the demo replay scripts |
+| loco-mujoco | `RLFactory.make('UnitreeH1')`, as its own `tests/test_task_factories.py` does | `ImitationFactory`, which downloads a licence-gated model from HuggingFace |
+| RoboTwin | the plain task constructor with `render_freq=0` | the policy evaluator |
 
 For the action: prefer `env.action_space.sample()`; fall back to
 `np.random.randn(env.info.action_space.shape[0])` for custom space interfaces. Avoid
@@ -51,7 +51,7 @@ Back the snippet with something the repo already runs: search its own `tests/` f
 
 ## Dependencies
 
-Insert above the `# {{EXTRA_PIP_INSTALLS}}` marker in `docker/Dockerfile`, and nothing else.
+Insert above the `# <<<EXTENSION_INSERT_ABOVE>>>` marker in `docker/Dockerfile`, and nothing else.
 
 ```dockerfile
 # msgpack can pull a numpy that satisfies itself and breaks the benchmark's pin,
@@ -74,7 +74,7 @@ import and the two wire formats are otherwise indistinguishable at runtime.
 ## L1 and L2
 
 ```bash
-docker compose -f docker/docker-compose.headless.yaml exec -T <service> python - <<'PY'
+docker compose -p <slug> -f docker/docker-compose.headless.yaml exec -T <service> python - <<'PY'
 import numpy as np
 env = <make_expr>
 env.reset(seed=0)
@@ -95,7 +95,7 @@ top of L1's loop, and splitting them doubles the environment construction cost.
 
 ```bash
 CTR="<service>"
-COMPOSE="docker compose -f docker/docker-compose.headless.yaml"
+COMPOSE="docker compose -p <slug> -f docker/docker-compose.headless.yaml"
 
 # 1. the stub policy server, built from the spec, in the background
 $COMPOSE exec -d -T $CTR python tests/stub_policy_server.py \
@@ -126,10 +126,6 @@ $COMPOSE exec -T $CTR sh -c 'kill "$(cat /tmp/stub.pid)" 2>/dev/null || true'
 L3 passes when step 3 exits 0 **and** `/tmp/smoke/eval/*/results.json` exists with
 `"episodes": 1`. The success rate is irrelevant — the policy is random.
 
-L3 is not a thin wrapper over L1. Between them lie the handshake, the camera rename, the
-resize, the vertical flip, the state width check, chunk merging, the action-dimension guard,
-the success predicate and the results file. Every one of those can be wrong while L1 passes.
-
 ## When a tier fails
 
 | Symptom | Cause | Fix |
@@ -144,6 +140,4 @@ the success predicate and the results file. Every one of those can be wrong whil
 | L1 fails on import | the editable install is broken | also `dockerize-repo`'s; do not regenerate `docker/` from here |
 
 When a failure is genuinely in the environment rather than in what this skill generated,
-report it and stop. Do not silently edit `docker/` to make a tier pass — that moves the defect
-somewhere nobody is looking for it, and the image that ships is then not the image that was
-tested.
+report it and stop: an image patched here to pass is not the image that was tested.

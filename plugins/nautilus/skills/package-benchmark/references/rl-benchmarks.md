@@ -41,9 +41,12 @@ example gets a map entry that fails with a message naming the missing path, not 
 fallback to a different algorithm.
 
 **sb3 mode** — no in-tree baselines. The trainer wraps `stable-baselines3`, and the shipped
-configs under `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/conf/` are safe
-defaults, not tuned ones. Say so in `benchmark.md`: a reader who assumes these reproduce a
-paper will spend a week finding out otherwise.
+configs under `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/conf/` (rendered to
+`scripts/conf/`) are safe defaults, not tuned ones. Say so in `benchmark.md`: a reader who
+assumes these reproduce a paper will spend a week finding out otherwise. The trainer imports
+`utils/data_logger.py`; render it with
+`python3 "${CLAUDE_PLUGIN_ROOT}/lib/data-logger/render_data_logger.py" --backend both
+--features scalar,text --output <repo>/utils/data_logger.py`.
 
 Either way the user-facing command is the same:
 
@@ -53,14 +56,13 @@ python scripts/train_rl_policy.py --algo ppo total_timesteps=1000000
 
 Templates live in `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/`
 (`train_rl_policy.py.dispatcher.template`, `train_rl_policy_sb3.py.template`,
-`conf/*.yaml.template`). Check every path a rendered trainer references against the repo in
-front of you; an algorithm map entry with no matching entrypoint must fail with a message
-naming the missing path.
+`conf/*.yaml.template`); either renders to `scripts/train_rl_policy.py`. Check every path a
+rendered trainer references against the repo in front of you.
 
 ## L3_RL
 
 ```bash
-docker compose -f docker/docker-compose.headless.yaml exec -T <service> \
+docker compose -p <slug> -f docker/docker-compose.headless.yaml exec -T <service> \
     python scripts/train_rl_policy.py --algo <first> total_timesteps=5000 wandb=null
 ```
 
@@ -77,7 +79,7 @@ downstream can use the image.
 `scripts/run_eval.py` for RL loads a checkpoint and rolls it out; it does not connect to
 anything. Render it from
 `${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/assets/rl/run_eval.py.rl.template` and fill
-its three REQUIRED slots — the flags, the run directory, the results file and the log lines
+its three REQUIRED slots and its `{{…}}` placeholders — the flags, the run directory, the results file and the log lines
 are the same contract as the IL script, and are not yours to reinvent. Report mean return
 and, if the environment has one, success rate — and report whichever the benchmark's own
 papers report, so the numbers are comparable. Do not substitute one for the other because it

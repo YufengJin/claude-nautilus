@@ -1,13 +1,9 @@
-"""Tests for the four lifecycle hooks.
+"""Tests for the lifecycle hooks (turn holds are in test_hold_turn.py).
 
 A hook fails where nobody is looking: it is handed JSON on stdin by the host,
-its stdout is consumed by the host, and its exit status is swallowed. The
-previous set had three separate silent failures -- one passed every oversized
-output straight through when `jq` was missing, one discarded the reason it was
-blocking, one appended text that was not JSON -- and none of them was visible in
-a transcript. So the properties asserted here are mostly *negative*: never exit
-non-zero, never print something that is not JSON, never degrade without saying
-so out loud.
+its stdout is consumed by the host, and its exit status is swallowed. So the
+properties asserted here are mostly *negative*: never exit non-zero, never print
+something that is not JSON, never degrade without saying so out loud.
 
 Hooks run on Claude Code and OpenCode only. Nothing in the plugin may depend on
 them, which is why these tests assert behaviour and not effect.
@@ -15,6 +11,7 @@ them, which is why these tests assert behaviour and not effect.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -79,16 +76,28 @@ def test_session_start_warns_rather_than_naming_a_missing_skill():
 
 # ----------------------------------------------------------------- PreToolUse
 
-def guard(command: str, **kwargs):
+def guard(command: str, *, background: bool = False):
+    tool_input = {"command": command}
+    if background:
+        tool_input["run_in_background"] = True
     return run("pretool_bash_guard.py",
-               {"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                "tool_input": {"command": command}}, **kwargs)
+               {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": tool_input})
+
+
+# Both directions, with the shell's own spellings: a guard that only ever sees the
+# case it blocks is indistinguishable from one that blocks everything, and one that
+# blocks ordinary cleanup gets worked around.
 
 
 @pytest.mark.parametrize("command", [
     "rm -rf /",
     "sudo rm -rf /*",
     "rm -rf ~",
+    "rm -rf ~/",
+    "rm -rf ~/*",
+    'rm -rf "$HOME"/*',
+    "rm -rf $HOME",
+    "rm -rf ${HOME}/*",
     "cd /app && rm -rf /app/LIBERO && git clone https://github.com/x/LIBERO",
     "rm -rf /app/LIBERO; git clone https://github.com/x/LIBERO /app/LIBERO",
     ":(){ :|:& };:",
@@ -98,13 +107,14 @@ def guard(command: str, **kwargs):
     "docker system prune -a --volumes -f",
     "docker volume prune -f",
     "chmod -R 777 /",
+    "chmod -R 777 /*",
+    "chmod -R 0777 /*",
 ])
 def test_guard_denies_with_a_reason(command):
     out = guard(command)
     decision = out["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
-    # The reason is the whole point: the previous hook exited 2, which makes the
-    # host ignore stdout, so every block arrived with no explanation attached.
+    # The reason is the point: a block with no explanation just gets retried.
     assert len(decision["permissionDecisionReason"]) > 60
     assert out["decision"] == "block"
 
@@ -113,6 +123,10 @@ def test_guard_denies_with_a_reason(command):
     "docker compose -p rc-x -f docker/docker-compose.headless.yaml up -d",
     "rm -rf ./build",
     "rm -rf /app/.venv",
+    "rm -rf ~/scratch",
+    "rm -rf $HOME/.cache/tmp",
+    "chmod -R 777 /app/data",
+    "chmod -R 755 /",
     "git clone https://github.com/x/y /tmp/y",
     "rm -rf /tmp/scratch && echo done",
     "git clone https://github.com/x/y && rm -rf y/.git",
@@ -231,204 +245,19 @@ def test_fold_warns_rather_than_silently_passing_a_bad_payload():
     assert "unfolded" in out["systemMessage"]
 
 
-# ------------------------------------------------------------------ audit log
-
-def test_audit_writes_one_valid_json_line_per_event(tmp_path):
-    events = [
-        {"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a-1",
-         "agent_type": "nautilus-dockerize-repo", "cwd": "/app"},
-        {"hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": "a-1",
-         "agent_type": "nautilus-dockerize-repo", "stop_reason": "end_turn",
-         "last_assistant_message": "x" * 5000},
-        {"hook_event_name": "Stop", "session_id": "s1", "stop_reason": "end_turn"},
-    ]
-    for event in events:
-        assert run("agent_audit_log.py", event,
-                   env={"CLAUDE_PLUGIN_DATA": str(tmp_path)}) is None
-
-    logs = list(tmp_path.rglob("*.jsonl"))
-    assert len(logs) == 1
-    records = [json.loads(line) for line in logs[0].read_text().splitlines()]
-    assert [r["hook_event_name"] for r in records] == \
-        ["SubagentStart", "SubagentStop", "Stop"]
-    # The question this log exists to answer: which subagent ran, and how often.
-    assert records[0]["agent_type"] == "nautilus-dockerize-repo"
-    # A whole assistant turn in a greppable log makes it ungreppable.
-    assert "last_assistant_message" not in records[1]
-    assert all("ts" in r for r in records)
-
-
-def test_audit_warns_when_it_cannot_write():
-    out = run("agent_audit_log.py", {"hook_event_name": "Stop"},
-              env={"CLAUDE_PLUGIN_DATA": "/proc/nope/nope", "HOME": "/proc/nope"})
-    assert "not recorded" in out["systemMessage"]
-
-
-def test_audit_warns_on_a_bad_payload():
-    assert "systemMessage" in run("agent_audit_log.py", None, raw="]not json[")
-
-
-# --- the destructive-command guard must cover the shell's own spellings -----
-#
-# From the Codex audit's `plugin-surface` shard. Two rules matched only the
-# most literal form of what they exist to stop:
-#
-#   `rm -rf ~(\s|$|/\s*$)`      let `rm -rf ~/*` through -- the `/` had to be
-#                               the END of the argument, and a glob is not --
-#                               and never saw `"$HOME"/*` at all
-#   `chmod -R 0?777 /(\s|$)`    let `chmod -R 777 /*` through, while its own
-#                               sibling rule for `rm` already read
-#                               `/(\s|$|\*)`
-#
-# Both spellings expand to exactly what the rule is for. Parameterised in
-# both directions, because a guard that only ever sees the case it blocks is
-# indistinguishable from one that blocks everything -- and one that blocks
-# ordinary cleanup gets worked around, which costs more than it saves.
-
-import importlib.util as _ilu
-
-_GUARD_SPEC = _ilu.spec_from_file_location(
-    "_bash_guard", Path(__file__).resolve().parents[1] / "hooks" / "pretool_bash_guard.py"
-)
-_BASH_GUARD = _ilu.module_from_spec(_GUARD_SPEC)
-_GUARD_SPEC.loader.exec_module(_BASH_GUARD)
-
-
-def _guard_blocks(command: str) -> bool:
-    return any(rx.search(command) for rx, _label, _why in _BASH_GUARD.RULES)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf ~",
-        "rm -rf ~/",
-        "rm -rf ~/*",
-        'rm -rf "$HOME"/*',
-        "rm -rf $HOME",
-        "rm -rf ${HOME}/*",
-        "chmod -R 777 /",
-        "chmod -R 777 /*",
-        "chmod -R 0777 /*",
-    ],
-)
-def test_the_guard_blocks_destructive_spellings(command):
-    assert _guard_blocks(command), f"slipped through: {command}"
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "rm -rf ~/scratch",
-        "rm -rf $HOME/.cache/tmp",
-        "rm -rf ./build",
-        "chmod -R 777 /app/data",
-        "chmod -R 755 /",
-    ],
-)
-def test_the_guard_leaves_scoped_commands_alone(command):
-    assert not _guard_blocks(command), f"over-blocked: {command}"
-
-
-# --- a CI gate that cannot fail is worse than no gate -----------------------
-
-def _check_frontmatter_mod():
-    spec = _ilu.spec_from_file_location(
-        "_cf", Path(__file__).resolve().parents[1] / "lib" / "ci" / "check_frontmatter.py"
-    )
-    mod = _ilu.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_unterminated_frontmatter_fails_even_when_it_parses(tmp_path):
-    """`---` with no closing delimiter, and valid YAML after it.
-
-    `split_frontmatter` handed the rest of the file to PyYAML "so the YAML
-    parser reports it", and PyYAML did not: `title: foo` is a perfectly good
-    mapping, so the gate exited 0 on malformed frontmatter. The guarantee
-    was in the docstring and in nothing else.
-    """
-    m = _check_frontmatter_mod()
-    f = tmp_path / "bad.md"
-    f.write_text("---\ntitle: foo\nlayout: bar\n")
-    status, detail = m.check_file(f)
-    assert status == "fail", (status, detail)
-    assert "never closes" in (detail or "")
-
-
-def test_well_formed_frontmatter_still_passes(tmp_path):
-    """The other direction: the new refusal must not fire on a good file."""
-    m = _check_frontmatter_mod()
-    f = tmp_path / "good.md"
-    f.write_text("---\nname: x\ndescription: y\n---\n\nbody\n")
-    assert m.check_file(f)[0] == "ok"
-
-
-def test_a_file_with_no_frontmatter_is_not_a_failure(tmp_path):
-    m = _check_frontmatter_mod()
-    f = tmp_path / "plain.md"
-    f.write_text("# just a heading\n")
-    assert m.check_file(f)[0] == "none"
-
-
-# --- the one degraded path that stayed quiet --------------------------------
-#
-# posttool_fold_output's module docstring: "Every degraded path emits a
-# `systemMessage`, because a silent no-op here is invisible until the context
-# is already gone." The `tool_response is None` branch returned 0 and said
-# nothing -- and it is the exact path a host-side payload change would take.
-# Drop `tool_response` from Bash PostToolUse and folding stops for every tool
-# at once, silently, until a pytest log has already filled the window.
-
-
-def _run_hook(payload: dict) -> tuple[int, str]:
-    import json
-    import subprocess
-    import sys
-
-    hook = Path(__file__).resolve().parents[1] / "hooks" / "posttool_fold_output.py"
-    p = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload),
-                       capture_output=True, text=True, timeout=120)
-    return p.returncode, p.stdout + p.stderr
-
-
 def test_a_missing_tool_response_key_is_announced():
     """Absent means the payload is not the shape this hook expects."""
-    rc, out = _run_hook({"tool_name": "Bash"})
-    assert rc == 0                      # PostToolUse can never block
-    assert "systemMessage" in out, out
-    assert "tool_response" in out
+    out = run("posttool_fold_output.py", {"tool_name": "Bash"})
+    assert "tool_response" in out["systemMessage"]
 
 
 def test_an_explicit_null_tool_response_stays_quiet():
-    """Present-and-null means the tool produced nothing, which is ordinary.
-
-    Without this half the fix would announce on every empty result, and a
-    hook that talks constantly is one whose messages stop being read.
-    """
-    rc, out = _run_hook({"tool_name": "Bash", "tool_response": None})
-    assert rc == 0
-    assert "systemMessage" not in out, out
-
-
-def test_output_too_small_to_fold_stays_quiet():
-    rc, out = _run_hook({"tool_name": "Bash", "tool_response": "hello"})
-    assert rc == 0
-    assert "systemMessage" not in out, out
+    """Present-and-null means the tool produced nothing, which is ordinary; a hook
+    that talks constantly is one whose messages stop being read."""
+    assert run("posttool_fold_output.py", {"tool_name": "Bash", "tool_response": None}) is None
 
 
 # ------------------------------------------------- bash guard: background waits
-# Turn holds (explicit, per session) are tested in test_hold_turn.py.
-
-def _bash(command, *, cwd=None, background=False):
-    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
-    if background:
-        payload["tool_input"]["run_in_background"] = True
-    if cwd is not None:
-        payload["cwd"] = str(cwd)
-    return run("pretool_bash_guard.py", payload)
-
 
 @pytest.mark.parametrize("command", [
     "until [ -d ckpt/000060 ]; do sleep 30; done; echo done",
@@ -439,13 +268,12 @@ def _bash(command, *, cwd=None, background=False):
     "tail -F logs/train.log | grep --line-buffered loss",
     "inotifywait -m ckpt/",
 ])
-def test_guard_warns_on_a_background_wait(tmp_path, command):
+def test_guard_warns_on_a_background_wait(command):
     # A warning, not a refusal: the host's own guidance backgrounds `until` loops for
-    # one-shot completion notices, and the user's global rule allows background waits.
-    out = _bash(command, cwd=tmp_path, background=True)
+    # one-shot completion notices.
+    out = guard(command, background=True)
     assert "hookSpecificOutput" not in out or out["hookSpecificOutput"].get("permissionDecision") != "deny"
     assert "background" in out["systemMessage"]
-    assert not (tmp_path / ".nautilus").exists(), "a warning registers nothing"
 
 
 @pytest.mark.parametrize("command", [
@@ -453,8 +281,8 @@ def test_guard_warns_on_a_background_wait(tmp_path, command):
     "docker wait rc-dp-train",
     "flock -n /tmp/gpu.lock -c true && echo free",
 ])
-def test_guard_allows_the_same_wait_in_the_foreground(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
+def test_guard_allows_the_same_wait_in_the_foreground(command):
+    out = guard(command)
     assert out is None or "permissionDecision" not in json.dumps(out)
 
 
@@ -466,14 +294,12 @@ def test_guard_allows_the_same_wait_in_the_foreground(tmp_path, command):
     "docker run -d --name rc-tools --gpus all bench:local tail -f /dev/null",
     "docker compose -p rc-x -f docker/compose.yaml up -d rc-serve",
 ])
-def test_guard_writes_no_hold_for_ordinary_commands(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
-    assert out is None
-    assert not (tmp_path / ".nautilus").exists()
+def test_guard_is_silent_on_ordinary_commands(command):
+    assert guard(command) is None
 
 
-def test_guard_warns_on_an_undetached_blocking_flock(tmp_path):
-    out = _bash("flock /tmp/gpu.lock -c 'docker wait rc-train'", cwd=tmp_path)
+def test_guard_warns_on_an_undetached_blocking_flock():
+    out = guard("flock /tmp/gpu.lock -c 'docker wait rc-train'")
     assert "permissionDecision" not in json.dumps(out), "a warning, never a refusal"
     assert "setsid nohup" in out["systemMessage"] and "timeout" in out["systemMessage"]
 
@@ -483,8 +309,8 @@ def test_guard_warns_on_an_undetached_blocking_flock(tmp_path):
     "flock -n /tmp/gpu.lock -c true && echo free",
     "flock -w 60 /tmp/gpu.lock -c 'nvidia-smi'",
 ])
-def test_guard_does_not_warn_on_detached_or_nonblocking_flock(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
+def test_guard_does_not_warn_on_detached_or_nonblocking_flock(command):
+    out = guard(command)
     assert out is None or "blocking `flock`" not in json.dumps(out)
 
 
@@ -498,8 +324,8 @@ def test_guard_does_not_warn_on_detached_or_nonblocking_flock(tmp_path, command)
     "docker-compose up -d",
     "docker compose -f docker/compose.yaml stop && echo done",
 ])
-def test_guard_refuses_compose_lifecycle_without_a_project_name(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
+def test_guard_refuses_compose_lifecycle_without_a_project_name(command):
+    out = guard(command)
     decision = out["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
     assert "--project-name" in decision["permissionDecisionReason"] or "-p <campaign" in decision["permissionDecisionReason"]
@@ -514,8 +340,8 @@ def test_guard_refuses_compose_lifecycle_without_a_project_name(tmp_path, comman
     "docker compose -f docker/compose.yaml ps",
     "docker compose -p rc-x -f docker/compose.yaml down",
 ])
-def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
+def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(command):
+    out = guard(command)
     assert out is None or "permissionDecision" not in json.dumps(out)
 
 
@@ -526,12 +352,48 @@ def test_guard_allows_compose_with_a_project_name_or_read_only_verbs(tmp_path, c
     "python3 - <<'PY'\ns = open('m.md').read() + 'never bare `docker compose up`; use flock and docker wait'\nopen('m.md','w').write(s)\nPY",
     "cat > scripts/lease.sh <<'SH'\nflock /tmp/gpu.lock -c 'docker wait rc-train'\nuntil [ -f DONE ]; do sleep 5; done\nSH\nchmod +x scripts/lease.sh",
 ])
-def test_guard_ignores_commands_quoted_inside_heredocs(tmp_path, command):
-    out = _bash(command, cwd=tmp_path)
+def test_guard_ignores_commands_quoted_inside_heredocs(command):
+    out = guard(command)
     assert out is None, out
 
 
-def test_guard_still_sees_the_command_after_a_heredoc(tmp_path):
+def test_guard_still_sees_the_command_after_a_heredoc():
     command = "cat > note.md <<'EOF'\nhello\nEOF\ndocker compose -f docker/x.yaml up -d"
-    out = _bash(command, cwd=tmp_path)
+    out = guard(command)
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+# --- lib/ci/check_frontmatter.py: a CI gate that cannot fail is worse than none
+
+def _check_frontmatter_mod():
+    spec = importlib.util.spec_from_file_location(
+        "_cf", Path(__file__).resolve().parents[1] / "lib" / "ci" / "check_frontmatter.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_unterminated_frontmatter_fails_even_when_it_parses(tmp_path):
+    """`---` with no closing delimiter, and valid YAML after it (PyYAML accepts it)."""
+    m = _check_frontmatter_mod()
+    f = tmp_path / "bad.md"
+    f.write_text("---\ntitle: foo\nlayout: bar\n")
+    status, detail = m.check_file(f)
+    assert status == "fail", (status, detail)
+    assert "never closes" in (detail or "")
+
+
+def test_well_formed_frontmatter_still_passes(tmp_path):
+    """The other direction: the refusal must not fire on a good file."""
+    m = _check_frontmatter_mod()
+    f = tmp_path / "good.md"
+    f.write_text("---\nname: x\ndescription: y\n---\n\nbody\n")
+    assert m.check_file(f)[0] == "ok"
+
+
+def test_a_file_with_no_frontmatter_is_not_a_failure(tmp_path):
+    m = _check_frontmatter_mod()
+    f = tmp_path / "plain.md"
+    f.write_text("# just a heading\n")
+    assert m.check_file(f)[0] == "none"

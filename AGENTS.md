@@ -28,9 +28,8 @@ The router resolves an unnamed target — "this policy", "my dataset", "the repo
 is on disk, then opens the skill in the same turn. It is not a place to stop and ask.
 `evals/routing/` is the table that holds it to that.
 
-The registry of verified benchmark and policy images is an MCP server
-(`plugins/nautilus/mcp/nautilus/`), not a skill. Query it through its tools; never read its
-YAML files directly.
+The registry of verified benchmark images is an MCP server (`plugins/nautilus/mcp/nautilus/`),
+not a skill. Query it through its tools; never read its YAML files directly.
 
 ## Standing rules
 
@@ -66,32 +65,24 @@ resolve a mismatch. `rm -rf <repo>` appears in no automatically executed path.
 .claude-plugin/marketplace.json   marketplace manifest; the repo root IS the marketplace
 .agents/plugins/marketplace.json  the same registration for non-Claude hosts
 plugins/nautilus/                 the plugin
-  skills/                         source of truth: one directory per skill
+  .claude-plugin/ .codex-plugin/  plugin manifests, held in parity
+  skills/                         source of truth: one directory per skill, each with
+                                  scripts/, references/ and assets/ as it needs them
   .agents/skills -> ../skills     read by Codex, OpenCode, OpenHands
   .claude/skills -> ../skills     read by Claude Code (project scope) and OpenCode
-  commands/                       Claude Code slash commands: thin wrappers over skills
-  agents/                         Claude Code subagents: thin wrappers over skills
+  commands/  agents/              Claude Code only: thin wrappers that hand off to a skill
   lib/                            deterministic Python CLIs the skills call
   lib/ci/                         the repo's own validation gates
-  mcp/nautilus/                   registry MCP server, its data and its JSON specs
+  mcp/nautilus/  .mcp.json        registry MCP server, its data and its JSON specs
   hooks/                          Claude Code + OpenCode only, never load-bearing
-  templates/  references/         carry-over material, being folded into skills/
-  tests/                          unit tests for lib/
-evals/cases/                      per-skill trigger and behaviour cases
-tests/<host>/                     per-host integration tests, one dir per CLI
+  tests/                          the pytest suite (`make test`)
+evals/routing/                    routing table: does the right skill fire (manual, paid)
+Makefile                          every gate; CI runs these targets and nothing else
 ```
 
-## Working rules for this repo
+## Working on this repo
 
-- Author in `plugins/nautilus/skills/`. Nothing else may become a second place a behaviour is
-  described; a duplicated instruction is a contradiction waiting to happen.
-- A `SKILL.md` body must fit in 8 KB and 500 lines. Codex truncates past 8 KB without
-  telling anyone. Overflow goes to `references/`, and the pointer to it must say *when* to
-  read it.
-- Gotchas stay inline. An agent cannot recognise the trigger for a gotcha it has not read.
-- Write about actions, not tool names: "open the file", not "use the Read tool". Only Claude
-  Code has that vocabulary.
-- Every step recomputes its inputs from paths. Shell variables do not survive between tool
-  calls on any host.
-- Run `plugins/nautilus/lib/ci/` before pushing, or read `.github/workflows/validate.yml` for
-  the exact commands. `CONTRIBUTING.md` explains what each gate is defending against.
+- Author in `plugins/nautilus/skills/`, and describe each behaviour there once.
+- Read `CONTRIBUTING.md` before writing or changing a skill; it holds the authoring rules and
+  what each gate defends against.
+- Run `make check` before pushing. It is exactly what CI runs.

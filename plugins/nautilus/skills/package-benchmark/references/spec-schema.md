@@ -2,10 +2,9 @@
 
 Read this at step 3, before writing `<repo>/.nautilus/benchmark-spec.json`.
 
-The normative schema is `assets/benchmark-spec.schema.json`; a filled example that validates
-is `assets/example-spec.libero.json`. `scripts/validate_spec.py` enforces both the schema and
-the cross-field rules, and reads its vocabularies out of the schema file so there is one
-place to change a value.
+The normative schema is `assets/benchmark-spec.schema.json`; `scripts/validate_spec.py`
+enforces it plus the cross-field rules. For a filled, verified example, read a registered
+spec with `get_benchmark_spec` (`libero` for robosuite, `maniskill` for SAPIEN).
 
 ## The rule that generates all the others
 
@@ -24,7 +23,7 @@ Introspect inside the container, on one task, then on a **different** task. Both
 go into `captured_from`, so the cross-check is reproducible by someone who was not there.
 
 ```bash
-docker compose -f docker/docker-compose.headless.yaml exec -T <service> python - <<'PY'
+docker compose -p <slug> -f docker/docker-compose.headless.yaml exec -T <service> python - <<'PY'
 import numpy as np
 env = <make_expr>                 # the same expression that goes in captured_from.make_expr
 obs = env.reset()
@@ -53,7 +52,7 @@ stop rather than picking one.
 | `dtype` | The printed dtype. |
 | `range` | `uint8` (0..255), `unit` (0..1), `signed_unit` (-1..1), `depth_mm`, `depth_m`. Decide from the printed min/max plus the renderer's documentation, not from the dtype alone — a float frame in 0..255 is a real thing. |
 | `color` | `rgb`, `bgr`, `gray`, `depth16`. Three channels are not necessarily RGB; OpenCV-derived pipelines emit BGR. |
-| `origin` | `upper` if row 0 is the top of the scene, `lower` if it is the bottom. **robosuite, LIBERO, RoboCasa, MuJoCo's OpenGL path and SAPIEN's default all emit `lower`.** Check by rendering one frame and comparing the mean of the first 16 rows against the last 16: the ceiling is brighter than the floor in nearly every scene. |
+| `origin` | `upper` if row 0 is the top of the scene, `lower` if it is the bottom. **robosuite, LIBERO and RoboCasa emit `lower`**; the registered MuJoCo (ACT, gym-aloha) and SAPIEN (ManiSkill, RoboTwin) captures are `upper`. Never copy another benchmark's answer: render one frame and compare the mean of the first 16 rows against the last 16 — the ceiling is brighter than the floor in nearly every scene. |
 | `role` | `primary`, `wrist`, `secondary`, `depth`, `segmentation`. At most one `primary` — it is what a single-camera policy binds to. |
 
 Do not correct anything in the spec. `origin: lower` means the environment emits bottom-up
@@ -80,14 +79,10 @@ interface and a policy that binds to them cannot transfer to another task.
 **Then check what dropping them costs, task by task.** Read each task's success predicate and
 ask whether a policy holding only what you declared could ever satisfy it. A task whose goal
 lives in a key you dropped — or in an object the renderer hides — is **unscoreable through
-this interface**, and the spec has to say so, by name, next to the task list. Measured case:
-ManiSkill's `PickCube-v1` succeeds when the cube sits within 2.5 cm of `goal_site` and the
-arm is static. `goal_site` is registered in `_hidden_objects`, so it is never drawn in any
-camera frame, its pose is re-randomised in three axes every reset, and `extra.goal_pos` sits
-in `dropped_keys`. A camera+proprioception policy therefore cannot know where to put the
-cube; it scored 6% while `PushCube-v1` (visible target marker) scored 72% and `StackCube-v1`
-(target is the other cube) 60% — same checkpoint, same server, same contract, one run apart.
-Without that note the 6% reads as a weak policy instead of an unanswerable question.
+this interface**, and the spec has to say so, by name, next to the task list. Example:
+ManiSkill's `PickCube-v1` goal (`goal_site`) is a hidden object and `extra.goal_pos` is
+dropped, so a camera+proprioception policy scored 6% there against 72% on `PushCube-v1`
+(visible target) with the same checkpoint. Unnamed, the 6% reads as a weak policy.
 
 ## Action fields
 
@@ -105,11 +100,10 @@ Without that note the 6% reads as a weak policy instead of an unanswerable quest
 `language.required` and `language.source`, both required, even when the answer is that there
 is none (`source: "<NONE>"`).
 
-This block exists because of a specific failure: the eval client built a task string that no
-server ever read, so every language-conditioned checkpoint was prompted with the empty string
-for months. Nothing raised. The generated `run_eval.py` returns the instruction from the same
-function that builds the environment, so the two cannot drift apart, and `source` is what
-tells whoever fills that function where to get it.
+A task string that is built but never sent prompts every language-conditioned checkpoint
+with the empty string, and nothing raises. The generated `run_eval.py` returns the
+instruction from the same function that builds the environment, so the two cannot drift
+apart; `source` tells whoever fills that function where to get it.
 
 ## `tasks`
 
@@ -145,14 +139,9 @@ made up truncates episodes the benchmark would have scored.
 
 ## Validating
 
-```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/scripts/validate_spec.py" \
-    <repo>/.nautilus/benchmark-spec.json
-```
-
-Beyond the schema it checks that `shape` agrees with `layout` and `color`, that `range` is
-carriable by `dtype`, that state and action slot widths sum to `dim`, that there is one unit
-per action slot, that `low <= high` per dimension, that the gripper index is inside the
+Beyond the schema, `validate_spec.py` checks that `shape` agrees with `layout` and `color`,
+that `range` is carriable by `dtype`, that state and action slot widths sum to `dim`, that
+there is one unit per action slot, that `low <= high` per dimension, that the gripper index is inside the
 action and lands in a slot named like a gripper, that the verify task is not the main task,
 and that no `<UNKNOWN>` survived. `--strict` also fails on the warnings.
 

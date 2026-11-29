@@ -139,7 +139,9 @@ Worked cases:
 
 Record which of the four you concluded and from what evidence. A gripper that
 opens when it should close still produces motion, a finite loss and a plausible
-video.
+video. If the evidence does not settle it, leave `<UNKNOWN_GRIPPER>` in
+`get_action` — `check_policy_server.py` refuses it — rather than a no-op that
+claims the conventions match.
 
 ### De-normalisation
 
@@ -162,19 +164,15 @@ numbers in specific slots, and `space` alone says nothing about where. Declare
 the client place them. Padding invented inside `get_action` is padding no
 contract can check.
 
-### Horizon, dt and execution horizon
+### Horizon and dt
 
-- `horizon` is what the model predicts. 1, 4, 8, 10, 16, 25, 50, 64 and 100 all
-  occur in the wild.
+- `horizon` is what the model predicts; 1, 4, 8, 10, 16, 25, 50, 64 and 100 all
+  occur. `recommended_execute_horizon` is a different number: see
+  `contract-fields.md`, `ActionSpec`.
 - `dt` is seconds between rows, `1 / control_hz`. LIBERO and robosuite run at
   20 Hz, so `dt = 0.05`.
-- `recommended_execute_horizon` is how many rows to execute before asking again.
-  Take it from the paper or the repo's eval loop. It is usually a small fraction
-  of `horizon`, and setting it to `horizon` turns closed-loop control open-loop.
-  The generated client obeys this declaration automatically; the server is the
-  only side that sets the cadence (see `contract-fields.md`).
-- `actions[0]` is the action for the step the observation carried. Return the
-  chunk starting at the current step; the client drops stale leading rows itself.
+- Return the chunk starting at the current step; the client drops stale leading
+  rows itself.
 
 ## Where each failure comes from
 
@@ -185,4 +183,3 @@ contract can check.
 | Grasps at the right moment, drops the object | gripper sign or range |
 | Motion an order of magnitude too small or too large | missing de-normalisation, or metres/centimetres |
 | Fine for a few steps, then drifts | execution horizon too long, or `merge` wrong |
-| Fine in episode 1, wrong in episode 2 | `reset()` |

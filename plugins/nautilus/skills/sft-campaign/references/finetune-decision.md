@@ -1,17 +1,12 @@
 # Full-parameter vs LoRA — ask first; inputs and recipe for when they are needed
 
-Read this at step 1. **The choice belongs to the user, and it is cheap to ask**: one message,
-every pair, together with the compute rules. Do not gather inputs before asking — a user who
-knows their card and their budget answers in a line, and the table below exists for the user
-who says "you tell me". Proceed unasked only on a preference the user already stated, in
-the request or as a standing rule, and record whose decision it was either way.
+Read this at step 1, after the user has been asked (SKILL step 1). The table below is for
+the user who says "you tell me"; do not gather inputs before asking.
 
 **Once a mode is chosen, check what the repo ships before injecting anything.** Grep the
 training config and model builder for `use_lora`, `lora_rank`, `peft`, `freeze`,
-`trainable_modules`. Evidence, 2026-09-02: OpenDM's `dm05_exp.py` builds the model with
-`build_model(use_lora=...)`; two agents finetuning DM-0.5 both used that path, and the
-injection recipe below went unread. The recipe applies only when the repo has no such path —
-an injection you own must earn its place against the repo's own machinery.
+`trainable_modules` (OpenDM's `build_model(use_lora=...)` is such a path). The injection
+recipe below applies only when the repo has none.
 
 ## Decision inputs (only when the user asks for a recommendation)
 
@@ -38,19 +33,13 @@ left frozen — revisit `modules_to_save`.
 ## The third input: the recipe's sample budget, and its learning rate
 
 VRAM decides whether a step *runs*; the sample budget decides whether the run *means*
-anything. A published recipe's learning rate is tuned for its effective batch. Measured
-2026-09-03, OpenVLA-OFT LoRA on LIBERO-spatial, one 32 GB card: the recipe's lr 5e-4 (tuned
-for an effective batch of 64) at batch 2 drove the loss to 0.34 and held it there — exactly
-the constant-predictor L1 of 0.336 — for 15,500 steps (0.57 epochs, ~0.3% of the recipe's
-sample budget). The merged checkpoint emitted one constant action on 240 probe frames and
-scored **0.0%** (0/500), while the released checkpoint served through the same server scored
-98.8%. A single-variable rerun at lr 1e-4 (sqrt-scaled for the batch), same data, same
-batch, *fewer* steps (9,500), crossed below 0.336 by step 900, reached 0.18, and scored
-**82.4%** (412/500) on the same server and protocol — one learning-rate change, 82 points. So,
-at step 1, put beside the VRAM estimate: the recipe's steps ×
-effective batch, what fraction of it the user's budget buys, and the lr rescaled for the batch
-you can afford — and compute the constant-predictor loss of the normalized actions before
-training, so "the loss went down" has a floor to be compared against.
+anything. At step 1, put beside the VRAM estimate: the recipe's steps × effective batch,
+what fraction of it the user's budget buys, and the lr rescaled for the batch you can afford
+(sqrt-scaling worked) — and compute the constant-predictor loss of the normalized actions
+before training, so "the loss went down" has a floor. Evidence, OpenVLA-OFT LoRA on
+LIBERO-spatial, batch 2: the recipe's lr 5e-4 (tuned for effective batch 64) held the loss
+at the constant-predictor L1 (0.34 vs 0.336) for 15,500 steps and scored 0.0%; lr 1e-4, same
+data and batch, fewer steps, scored 82.4% (released checkpoint: 98.8%).
 
 ## Injection recipe (PyTorch / PEFT), zero source edits
 
@@ -85,15 +74,10 @@ training, so "the loss went down" has a floor to be compared against.
 ## Resuming a LoRA run: verify the adapter by tensor, not by "resume ran"
 
 A resume can restore the step, the optimizer moments and the scheduler and still hand you a
-fresh adapter. Measured 2026-09-03, lerobot 0.4.4 with its native PEFT path: on
-`--resume=true` the policy factory rebuilt the model through `PeftModel.from_pretrained`,
-which restored the trained adapter correctly but **frozen** (`inference_mode: true`,
-trainable = 0); the trainer then saw `cfg.peft` in the saved config and called
-`wrap_with_peft` a second time, which re-ran `get_peft_model` on a model that already had an
-adapter — PEFT warned twice and re-initialised it in place. Every `lora_B` went back to norm
-0.000000, every `lora_A` was redrawn, while step, 74 optimizer tensors and
-`scheduler.last_epoch` all restored. The run continues from step N with a zero-effect adapter
-and stale Adam moments and never crashes.
+fresh adapter: lerobot 0.4.4's native PEFT path restores the adapter **frozen**
+(`inference_mode: true`) and then calls `wrap_with_peft` again, re-initialising it in place
+(every `lora_B` back to norm 0) — the run continues with a zero-effect adapter and never
+crashes.
 
 Before relying on any resume path for a LoRA run: load the checkpoint the way the trainer
 does, then compare a handful of `lora_A` / `lora_B` tensors against the saved
@@ -121,8 +105,6 @@ weights through the unmodified full-checkpoint path:
 2. `merge_and_unload()`, assert **zero residual PEFT keys**;
 3. Assert the merged key set and shapes **equal the full-SFT checkpoint's** (the strongest
    equivalence check available without a reference output).
-Measured outcome for the record: the matched LoRA arm scored 87.0% vs full's 87.5% on the
-same 200-episode protocol (174 vs 175) — per-suite variance exceeded the total difference.
 
 Adapter-only checkpoints (trainers that save adapters + configs, no base weights) add the
 inverse hazard: serving one directly silently serves the *base* model and reports its score

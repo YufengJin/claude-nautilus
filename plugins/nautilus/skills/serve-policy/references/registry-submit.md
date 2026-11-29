@@ -6,21 +6,10 @@ session.
 
 ## There is no policy registry
 
-The nautilus registry indexes benchmarks. Its policy half was removed: the data
-file held the literal text `policies: []` for its entire life, so
-`list_policies` returned zero rows and `lookup_policy` returned "not found" for
-every input ever passed to it. `plugins/nautilus/mcp/README.md` records why it
-was removed rather than filled.
-
-The part of it that mattered is now done better elsewhere. `list_policies`
-filtered on a hand-maintained `compatible_benchmarks` list, which was always a
-prediction. Under the handshake the server states its contract, the client
-states its observations, and the negotiation decides compatibility for that
-connection — a measured answer per pairing rather than a guess stored once.
-
-So there is no `registry_submit.py --kind policy` and nothing to verify. What
-remains is publishing an image, which is ordinary Docker work with a few things
-worth getting right.
+The nautilus registry indexes benchmarks only (`plugins/nautilus/mcp/README.md`).
+Compatibility is decided per connection by the handshake, not by a stored list,
+so there is no `registry_submit.py --kind policy` and nothing to verify. What
+remains is publishing an image.
 
 ## Before pushing
 
@@ -33,7 +22,7 @@ costs somebody else a debugging session.
 | The weights are real | The server was verified only with `--random-weights`. Say so in the tag and the README, or do not publish |
 | The weights are fetchable | The image expects a checkpoint that is neither baked in nor documented as a download |
 | The contract is honest | `spec()` still carries a `TODO(nautilus)`, a `{{…}}` or an `<UNKNOWN…>`. Run `scripts/check_policy_server.py` |
-| The transport is pinned | The Dockerfile installs `policy-websocket` from an unpinned ref |
+| The transport is pinned | The Dockerfile installs `policy-websocket` other than as `assets/Dockerfile.serve.snippet` prescribes: the vendored wheel, or a 40-character SHA |
 | The name is free | The tag already exists on the registry and you would be overwriting somebody's image |
 | The user asked | Publishing was inferred from "finish up" rather than requested |
 

@@ -7,20 +7,19 @@ Verdicts, in the order they are checked:
 
   ROUTED       the expected skill was invoked. The only pass.
   MISROUTED    some worker skill fired, but not the expected one.
-  ROUTER-ONLY  nautilus-router opened and nothing else did. This is the
-               historical failure: the model learns the skill names, then asks
-               the user for paths that were sitting in the working directory.
-  NO-SKILL     no skill at all. Expected for the NONE negative control, where
-               the model just explores; a failure when a plugin is loaded.
-  TRUNCATED    the turn budget ran out before any skill fired. Not evidence
-               either way -- rerun it rather than scoring it.
   TIMEOUT      the wall clock ran out, usually because the agent routed
-               correctly and then began real work (a docker build) that this
-               fixture cannot support.
+               correctly and began real work (a docker build) the fixture
+               cannot support.
+  TRUNCATED    the turn budget ran out before any worker skill fired. Not
+               evidence either way -- rerun it rather than scoring it.
+  ROUTER-ONLY  nautilus-router opened and nothing else did, with turns left:
+               the model learned the skill names, then asked the user for
+               paths that were sitting in the working directory.
+  NO-SKILL     no skill at all. Expected for the NONE control; a failure when
+               a plugin is loaded.
 
-The distinction between ROUTER-ONLY and TRUNCATED is why this is a script and
-not a grep. They look identical in a transcript tail and mean opposite things:
-one is the defect, the other is the harness running out of room.
+ROUTER-ONLY and TRUNCATED look identical in a transcript tail and mean opposite
+things, which is why this is a script and not a grep.
 """
 from __future__ import annotations
 
@@ -30,10 +29,8 @@ import sys
 import time
 
 MODEL = "claude-haiku-4-5-20251001"
-# Six assistant turns. Four is not enough: the model spends two or three
-# listing and reading the fixture before it routes, which is exactly the
-# behaviour this table is trying to reward, and cutting it off there produces
-# TRUNCATED rows that say nothing. Much above six and a correctly-routed run
+# The model spends two or three turns reading the fixture before it routes,
+# which is the behaviour being rewarded; much above six, a correctly-routed run
 # gets far enough into a real container build to hit the wall clock instead.
 MAX_TURNS = 6
 WALL_SECONDS = 300
@@ -97,11 +94,8 @@ def main() -> int:
         verdict = "MISROUTED"
     elif timed_out:
         verdict = "TIMEOUT"
-    # Budget exhaustion is checked BEFORE ROUTER-ONLY and this order is the
-    # whole point. A run that opened the router and was still listing the
-    # directory when the turn budget expired has not demonstrated the defect;
-    # scoring it as one manufactures a failure. ROUTER-ONLY means the model
-    # reached a natural stop -- it had turns left and chose to ask instead.
+    # Budget exhaustion is checked BEFORE ROUTER-ONLY: a run still exploring
+    # when the turns ran out has not demonstrated the defect.
     elif stop_reason == "error_max_turns":
         verdict = "TRUNCATED"
     elif skills:

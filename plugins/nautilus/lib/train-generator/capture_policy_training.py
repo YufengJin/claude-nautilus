@@ -1,19 +1,11 @@
-#!/usr/bin/env python3
 """Capture the training-side metadata for a policy repo and write it back into
 mcp/nautilus/specs/policies/<policy>.json under the optional `training` block.
 
-Two-stage discovery:
+Library for skills/train-policy/scripts/write_training_block.py. Two-stage discovery:
   1. Static — find_entry_script / find_dataloader_factory_candidates
      (file-system + AST grep, no container required)
   2. Dynamic — probe_batch_schema_in_container (docker exec; captures one
      batch from the trainer's dataloader factory)
-
-Public surface:
-    find_entry_script(repo_root) -> Path
-    find_dataloader_factory_candidates(entry_script) -> list[str]
-    probe_batch_schema_in_container(container, dotted_factory) -> dict
-    update_policy_spec(spec_path, training_block) -> bool
-    EntryScriptNotFound
 """
 from __future__ import annotations
 
@@ -76,21 +68,13 @@ def _iter_module_funcs(entry_script: Path) -> Iterator[str]:
             yield node.name
 
 
-def find_dataloader_factory_candidates(
-    entry_script: Path, repo_root: Path | None = None,
-) -> list[str]:
-    """Find function names in the entry script that look like dataloader factories.
-
-    Bug 7 fix: when `repo_root` is provided, candidates are returned as fully
-    dotted paths (e.g. `openpi.training.train.make_dataloader`) so the caller
-    can store them straight into `policy.training.dataloader_factory` without
-    further mangling. When `repo_root` is None, returns bare function names
-    (legacy path, kept for backward-compat with early callers)."""
+def find_dataloader_factory_candidates(entry_script: Path, repo_root: Path) -> list[str]:
+    """Functions in the entry script that look like dataloader factories, as
+    fully dotted paths (e.g. `openpi.training.train.make_dataloader`) ready for
+    `policy.training.dataloader_factory`."""
     entry_script = Path(entry_script)
     bare = [n for n in _iter_module_funcs(entry_script)
             if any(p in n for p in _FACTORY_NAME_PATTERNS)]
-    if repo_root is None:
-        return bare
     module = entry_script_to_dotted(entry_script, repo_root)
     return [f"{module}.{n}" for n in bare]
 
@@ -167,19 +151,3 @@ def update_policy_spec(spec_path: Path, training_block: dict, *, force: bool = F
     spec_path.write_text(json.dumps(spec, indent=2) + "\n")
     return True
 
-
-def main():
-    import argparse
-    p = argparse.ArgumentParser()
-    p.add_argument("--repo-root", required=True)
-    args = p.parse_args()
-    entry = find_entry_script(Path(args.repo_root))
-    cands = find_dataloader_factory_candidates(entry)
-    print(json.dumps({
-        "entry_script": str(entry.relative_to(Path(args.repo_root).resolve())),
-        "dataloader_factory_candidates": cands,
-    }, indent=2))
-
-
-if __name__ == "__main__":
-    main()

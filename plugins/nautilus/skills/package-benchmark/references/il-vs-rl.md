@@ -85,11 +85,3 @@ The user may know better. `BENCHMARK_CATEGORY=IL` or `=RL` in the environment fo
 verdict; record it in `history.md` as `category: RL (forced by user)` alongside the probe
 evidence that was overridden. An override that is not written down is indistinguishable from
 a misclassification six months later.
-
-## What to record
-
-`history.md` needs the main criterion's hit or miss with the file and line that decided it,
-the eight-row auxiliary table with evidence per row, the total, and the verdict. A verdict
-with no evidence cannot be checked, and the one thing that reliably catches a
-misclassification is L2: if the verdict is RL and `step` returns no finite reward, the
-classifier was wrong.

@@ -1,16 +1,10 @@
 """Tests for the Claude Code adapter layer: `commands/` and `agents/`.
 
-These files are additive: only Claude Code reads them, and on every other host
-the skills work without them. That is exactly why they rot unnoticed -- a
-command can point at a skill that no longer exists, or grow a body that
-duplicates the skill it was supposed to be a shortcut to, and nothing fails.
-
-The one defect these gates exist for: `commands/benchmark.md` and
-`commands/policy.md` once carried an unquoted `argument-hint` whose `[` opened a
-YAML flow sequence, so the frontmatter did not parse and the command loaded with
-*empty metadata*. It kept working when a human typed it; the model simply never
-saw a description to select on. `lib/ci/check_frontmatter.py` catches the parse
-failure repo-wide -- what is asserted here is the shape on top of it.
+Only Claude Code reads these files; every other host uses the skills directly.
+That is why they rot unnoticed: a command can point at a skill that no longer
+exists, or grow a body that duplicates it. `lib/ci/check_frontmatter.py` catches
+unparseable frontmatter repo-wide and `check_description_budget.py` the length;
+what is asserted here is the shape on top of that.
 """
 
 from __future__ import annotations
@@ -27,7 +21,6 @@ SKILLS = {p.parent.name for p in (PLUGIN_ROOT / "skills").glob("*/SKILL.md")}
 
 COMMAND_MAX_LINES = 30
 AGENT_MAX_LINES = 40
-DESCRIPTION_MAX_CHARS = 1024
 
 
 def frontmatter(path: Path) -> dict:
@@ -52,7 +45,6 @@ def test_there_are_commands_and_agents():
 def test_command_frontmatter(path):
     meta = frontmatter(path)
     assert meta.get("description"), f"{path.name} has no description"
-    assert len(meta["description"]) <= DESCRIPTION_MAX_CHARS
     # A command is a typed shortcut to a skill. Leaving it model-invocable puts
     # a second, thinner description of the same job in front of the model and
     # invites it to run the shortcut instead of opening the skill.
@@ -86,7 +78,6 @@ def test_agent_frontmatter(path):
     assert meta.get("name") == path.stem, \
         f"{path.name}: frontmatter name must equal the file stem"
     assert meta.get("description")
-    assert len(meta["description"]) <= DESCRIPTION_MAX_CHARS
     unknown = set(meta) - {
         "name", "description", "model", "effort", "maxTurns", "tools",
         "disallowedTools", "skills", "memory", "background", "isolation",
@@ -111,14 +102,7 @@ def test_agent_loads_an_installed_skill(path):
 
 @pytest.mark.parametrize("path", COMMANDS + AGENTS, ids=lambda p: p.name)
 def test_no_anti_delegation_prose(path):
-    """The measured defect this rewrite removes.
-
-    "Subagents do not nest" appeared eleven times across seven files while the
-    instruction to dispatch appeared four times, all inside one command's
-    conditional steps. The subagent dispatch count in every archived run of the
-    condition defined by these entry points was zero. Claude Code has permitted
-    nesting to depth 3 by default since v2.1.219 in any case.
-    """
+    """Delegation and nesting are allowed; prose arguing against them suppressed dispatch entirely."""
     text = path.read_text(encoding="utf-8").lower()
     for phrase in ("do not nest", "nest-dispatch", "does not nest",
                    "main thread orchestrates", "no nesting"):
@@ -135,14 +119,7 @@ def test_no_changelog_prose(path):
 
 @pytest.mark.parametrize("path", COMMANDS + AGENTS, ids=lambda p: p.name)
 def test_talks_about_actions_not_tool_names(path):
-    """Codex and OpenHands models have no `Read`/`Bash`/`Task` vocabulary.
-
-    Commands and agents are Claude-Code-only, so this is a house-style rule
-    rather than a portability one -- but the four spellings of "dispatch a
-    subagent" that accumulated in the previous version (`Skill(...)`,
-    `Task(...)`, `Agent(subagent_type=...)`, bare prose) are precisely what a
-    tool-name vocabulary invites.
-    """
+    """Instructions name actions, not tools: only Claude Code has a `Read`/`Bash`/`Task` vocabulary."""
     text = path.read_text(encoding="utf-8")
     for phrase in ("Read tool", "Bash tool", "Write tool", "Task(", "Skill(",
                    "Agent(", "subagent_type", "AskUserQuestion"):

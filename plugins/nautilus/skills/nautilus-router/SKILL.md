@@ -29,7 +29,9 @@ These hold in every nautilus skill, on every host.
   interoperability is tested, not inferred.
 - **Hands off the user's containers.** Never assume a familiar name is yours or reusable;
   never exec into, stop, kill or remove a container this session did not create. On a
-  collision, pick another name.
+  collision, pick another name. Give every `docker compose` lifecycle command an explicit
+  `-p <project>`: by default compose names the project after the compose file's directory
+  (`docker`), so another checkout's containers answer to the same project.
 
 ## Resolve the target from disk, never by asking
 
@@ -49,11 +51,6 @@ can see, open the skill, and let the skill ask for what it still needs at the po
 actually needs it — by then most of it has been read off disk. Only genuine ambiguity that
 survives looking (two policy repos, no dataset anywhere) is worth a question, and even then
 name the candidates rather than asking an open one.
-
-The failure mode this prevents is a real one and it is expensive: asked to "fine-tune this
-policy on my dataset" in a directory holding exactly one policy repo and one directory of
-HDF5 episodes, a model that stops to ask which policy and which dataset has spent a turn
-to learn nothing a single directory listing would not have told it.
 
 ## Skills — reach for one when
 
@@ -99,12 +96,12 @@ permitted.
 
 The registry of verified benchmark images is an MCP server named `nautilus`, not a file. Call
 `list_benchmarks`, `lookup_benchmark` and `get_benchmark_spec`, matching the trailing name
-because hosts prefix differently. **Not every host exposes it** — on Codex the plugin's
-server cannot locate itself and never starts, so the tools are simply absent. That is a
-missing convenience, not a missing capability: note it once and carry on reading the pinned
-repo directly. Never let an absent registry become "unsupported". It indexes benchmarks only; there is no policy registry.
-Never read `mcp/nautilus/data/*.yaml` instead. A miss means unregistered, not unsupported:
-every negative carries a `reason` — read it, then carry on.
+because hosts prefix differently. Never read `mcp/nautilus/data/*.yaml` instead. It indexes
+benchmarks only; there is no policy registry.
+
+**Not every host exposes it** (Codex never starts it). An absent registry is a missing
+convenience: note it once and carry on reading the pinned repo directly. A miss means
+unregistered, not unsupported: every negative carries a `reason` — read it, then carry on.
 
 Read `references/registry-tools.md` if a registry call surprises you — an empty listing, a
 `found: false` you doubt, a missing spec — and `references/host-capabilities.md` if an

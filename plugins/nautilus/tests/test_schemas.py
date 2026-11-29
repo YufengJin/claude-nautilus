@@ -1,14 +1,10 @@
-"""Section A — schema validation tests.
+"""train-policy's dataset-spec and policy-spec schemas.
 
-Verifies:
-- New dataset spec schema accepts both Mode A (benchmark-native) and Mode B (lerobot-hf) fixtures
-- New dataset spec schema rejects malformed fixtures (missing required, bad enum, bad pattern)
-- Extended policy schema accepts both legacy specs (no training block) and new specs (with training block)
-- Extended policy schema rejects bad framework enums
+Both dataset modes, and policy specs with and without a training block,
+validate; malformed ones are rejected.
 """
 from __future__ import annotations
 
-import copy
 import json
 
 import pytest
@@ -24,21 +20,18 @@ def _validator(schema_path):
     return Draft7Validator(_load(schema_path))
 
 
-# --- A.1 dataset schema accepts Mode A ---
 def test_dataset_schema_valid_mode_a(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
     v.validate(spec)
 
 
-# --- A.2 dataset schema accepts Mode B ---
 def test_dataset_schema_valid_mode_b(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_lerobot_aloha.json")
     v.validate(spec)
 
 
-# --- A.3 missing required field rejected ---
 def test_dataset_schema_missing_required(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -47,7 +40,6 @@ def test_dataset_schema_missing_required(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.4 bad source enum rejected ---
 def test_dataset_schema_bad_source_enum(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -56,7 +48,6 @@ def test_dataset_schema_bad_source_enum(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.5 mount_point without leading slash rejected ---
 def test_dataset_schema_bad_mount_pattern(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -65,7 +56,6 @@ def test_dataset_schema_bad_mount_pattern(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.5b host_root accepts ~ and absolute paths but not bare relative ---
 def test_dataset_schema_host_root_patterns(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -77,7 +67,6 @@ def test_dataset_schema_host_root_patterns(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.5c format enum gates choice ---
 def test_dataset_schema_bad_format(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -86,7 +75,6 @@ def test_dataset_schema_bad_format(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.5d schema_version 1 (legacy v1 spec) rejected ---
 def test_dataset_schema_v1_rejected(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -95,7 +83,6 @@ def test_dataset_schema_v1_rejected(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.6 null leading dim in shape accepted ---
 def test_dataset_schema_shape_with_null_dim(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -104,7 +91,6 @@ def test_dataset_schema_shape_with_null_dim(dataset_schema_path, fixtures_dir):
     v.validate(spec)
 
 
-# --- A.7 dataset name pattern enforced ---
 def test_dataset_schema_bad_name_pattern(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
@@ -113,7 +99,6 @@ def test_dataset_schema_bad_name_pattern(dataset_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.8 mode B linked_benchmark may be null ---
 def test_dataset_schema_lerobot_linked_benchmark_null(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_lerobot_aloha.json")
@@ -121,7 +106,6 @@ def test_dataset_schema_lerobot_linked_benchmark_null(dataset_schema_path, fixtu
     v.validate(spec)
 
 
-# --- A.9 policy schema is backwards-compatible (no training block) ---
 def test_policy_schema_training_optional(policy_schema_path, fixtures_dir):
     v = _validator(policy_schema_path)
     spec = _load(fixtures_dir / "policy_openpi_no_training.json")
@@ -129,7 +113,6 @@ def test_policy_schema_training_optional(policy_schema_path, fixtures_dir):
     v.validate(spec)
 
 
-# --- A.10 policy schema accepts training block ---
 def test_policy_schema_training_block(policy_schema_path, fixtures_dir):
     v = _validator(policy_schema_path)
     spec = _load(fixtures_dir / "policy_openpi_with_training.json")
@@ -137,7 +120,6 @@ def test_policy_schema_training_block(policy_schema_path, fixtures_dir):
     v.validate(spec)
 
 
-# --- A.11 policy schema rejects bad framework enum ---
 def test_policy_schema_training_bad_framework(policy_schema_path, fixtures_dir):
     v = _validator(policy_schema_path)
     spec = _load(fixtures_dir / "policy_openpi_with_training.json")
@@ -146,7 +128,6 @@ def test_policy_schema_training_bad_framework(policy_schema_path, fixtures_dir):
         v.validate(spec)
 
 
-# --- A.12 policy schema training requires entry_script ---
 def test_policy_schema_training_missing_entry_script(policy_schema_path, fixtures_dir):
     v = _validator(policy_schema_path)
     spec = _load(fixtures_dir / "policy_openpi_with_training.json")
