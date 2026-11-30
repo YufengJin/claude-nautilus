@@ -155,5 +155,23 @@ def main(cfg: DictConfig):
         dl.close()
 
 
+def _algo_to_config_name(argv: list[str]) -> list[str]:
+    """`--algo X` is the user-facing selector; Hydra rejects it and only knows
+    `--config-name`. Each algo has its own scripts/conf/<algo>.yaml."""
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--algo" and i + 1 < len(argv):
+            out.append(f"--config-name={argv[i + 1]}")
+            i += 2
+            continue
+        if a.startswith("--algo="):
+            a = "--config-name=" + a.split("=", 1)[1]
+        out.append(a)
+        i += 1
+    return out
+
+
 if __name__ == "__main__":
+    sys.argv = [sys.argv[0]] + _algo_to_config_name(sys.argv[1:])
     main()

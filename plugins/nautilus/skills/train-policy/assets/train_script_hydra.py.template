@@ -94,7 +94,8 @@ def main():
     sys.argv = [sys.argv[0]] + rest + [
         f"task.dataset._target_={_ADAPTER_TARGET}",
     ] + (
-        [f"training.max_steps={args.max_steps}"] if args.max_steps else []
+        # `++` adds or overrides; a bare override fails on a struct config without the key.
+        [f"++training.max_steps={args.max_steps}"] if args.max_steps else []
     )
 
     print(f"[nautilus:train hydra] overriding cfg.task.dataset._target_ = {_ADAPTER_TARGET}",

@@ -172,3 +172,51 @@ def test_run_smoke_timeout():
             rs.run_smoke(container="c", framework="pytorch",
                          entry_script_in_container="x.py", timeout_s=1)
         assert exc_info.value.stage == "timeout"
+
+
+_REAL_RUN = subprocess.run
+
+
+def _run_locally(argv, **kw):
+    """Run the `docker exec <c> sh -c <script>` the checker builds, minus docker."""
+    assert argv[:2] == ["docker", "exec"]
+    return _REAL_RUN(argv[3:], **kw)
+
+
+def _stamp(out):
+    out.mkdir(parents=True, exist_ok=True)
+    marker = out / ".nautilus-smoke-start"
+    marker.write_text("")
+    import os
+    os.utime(marker, (1, 1))  # anything written afterwards is newer
+    return str(marker)
+
+
+# F.15 real `find` over real layouts: torch, FSDP2, and an Orbax step dir
+@pytest.mark.parametrize("relpath", [
+    "model.pt",
+    "ckpt/step_8/__0_0.distcp",
+    # openpi / Orbax: <base>/<config>/<exp>/<step>/params/_METADATA (depth 5, no extension)
+    "pi0/exp/8/params/_METADATA",
+    "pi0/exp/8/_CHECKPOINT_METADATA",
+])
+def test_assert_ckpt_saved_finds_real_layout(tmp_path, relpath):
+    out = tmp_path / "smoke"
+    marker = _stamp(out)
+    f = out / relpath
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b"x")
+    with patch.object(subprocess, "run", side_effect=_run_locally):
+        assert rs.assert_ckpt_saved("c", str(out), marker=marker) == str(f)
+
+
+# F.16 an Orbax tree with no recognised file still fails ckpt_save
+def test_assert_ckpt_saved_ignores_unrelated_files(tmp_path):
+    out = tmp_path / "smoke"
+    marker = _stamp(out)
+    (out / "pi0" / "exp").mkdir(parents=True)
+    (out / "pi0" / "exp" / "wandb_id.txt").write_text("x")
+    with patch.object(subprocess, "run", side_effect=_run_locally):
+        with pytest.raises(rs.SmokeFailure) as exc_info:
+            rs.assert_ckpt_saved("c", str(out), marker=marker)
+    assert exc_info.value.stage == "ckpt_save"

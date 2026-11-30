@@ -245,3 +245,42 @@ def test_a_hyphenated_dataset_yields_an_importable_target():
     target = f"scripts.{Path(filename).stem}.NautilusAdapterDataset"
     for part in target.split("."):
         assert _re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part), target
+
+
+# C.24 the rendered Hydra trainer runs through the real Hydra CLI; `--max-steps`
+# must reach a struct config whether or not it already has training.max_steps.
+@pytest.mark.parametrize("has_key", [False, True])
+def test_rendered_hydra_script_passes_max_steps(policy_spec, dataset_spec_maniskill,
+                                                tmp_path, has_key):
+    pytest.importorskip("hydra")
+    import os
+    import subprocess
+    repo = tmp_path / "policy"
+    (repo / "scripts" / "conf").mkdir(parents=True)
+    stubs = tmp_path / "stubs" / "torch" / "utils"  # the reader imports torch at module level
+    stubs.mkdir(parents=True)
+    (stubs.parent / "__init__.py").write_text("")
+    (stubs / "__init__.py").write_text("")
+    (stubs / "data.py").write_text("class Dataset:\n    pass\n")
+    training = "{num_epochs: 1, max_steps: 100000}" if has_key else "{num_epochs: 1}"
+    (repo / "scripts" / "conf" / "cfg.yaml").write_text(
+        f"task: {{dataset: {{_target_: upstream.Dataset}}}}\ntraining: {training}\n")
+    # trainer_dotted is "scripts.train" in the fixture; absolute config_path as
+    # diffusion_policy's train.py does (a relative one resolves as a package once imported)
+    (repo / "scripts" / "train.py").write_text(
+        "import hydra, pathlib\n"
+        "@hydra.main(version_base=None, config_name='cfg',\n"
+        "            config_path=str(pathlib.Path(__file__).parent / 'conf'))\n"
+        "def main(cfg):\n"
+        "    print('MAX_STEPS', cfg.training.max_steps, cfg.task.dataset._target_)\n")
+    script = repo / "scripts" / "train_nautilus.py"
+    script.write_text(rts.render(policy_spec, dataset_spec_maniskill, repo, hydra_mode=True))
+    r = subprocess.run(
+        [sys.executable, str(script), "--max-steps", "8", "--output-dir", str(tmp_path / "o")],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+        env={**os.environ, "NAUTILUS_P_REPO_ROOT": str(repo),
+             "PYTHONPATH": str(tmp_path / "stubs")},
+    )
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "MAX_STEPS 8 " in r.stdout
+    assert "NautilusAdapterDataset" in r.stdout

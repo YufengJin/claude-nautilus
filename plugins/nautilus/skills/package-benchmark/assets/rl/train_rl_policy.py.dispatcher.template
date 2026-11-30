@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[1]  # scripts/ sits at the repo root
+
 # Filled by the package-benchmark skill from the repo's own baselines.
 # Keys are user-facing algo names; values are paths relative to the repo root.
 ALGO_MAP: dict = {{RL_ALGO_ENTRYPOINT_MAP_PYDICT}}
@@ -40,7 +42,7 @@ def main():
             print(f"  {name:<12} -> {path}")
         return
 
-    entry = Path("/workspace") / ALGO_MAP[args.algo]
+    entry = REPO_ROOT / ALGO_MAP[args.algo]
     if not entry.is_file():
         print(f"[error] Algorithm entrypoint not found: {entry}", file=sys.stderr)
         print("        Either the upstream repo moved the training example, or the skill's "
@@ -50,7 +52,7 @@ def main():
     # Run the repo's own experiment.py with the Hydra overrides passed through
     cmd = [sys.executable, str(entry), *hydra_overrides]
     print(f"[dispatch] {' '.join(cmd)}", flush=True)
-    result = subprocess.run(cmd, cwd="/workspace")
+    result = subprocess.run(cmd, cwd=REPO_ROOT)
     sys.exit(result.returncode)
 
 

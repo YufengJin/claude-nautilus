@@ -120,8 +120,8 @@ python3 lib/train-generator/run_smoke.py --container <c> --max-steps 8 \
 ```
 
 All four must hold: exit 0; inside the timeout; a line on stdout or stderr
-matching `loss` then a number; a `.pt`/`.ckpt`/`.safetensors`/`.npz`/`.bin`/`.distcp`
-file under the output dir, newer than the run's start. Otherwise it prints a stage — `forward`, `exit`,
+matching `loss` then a number; a checkpoint file (`CKPT_PATTERNS` in `run_smoke.py`: torch,
+safetensors, FSDP2 `.distcp`, Orbax metadata) under the output dir, newer than the run's start. Otherwise it prints a stage — `forward`, `exit`,
 `loss_parse`, `ckpt_save`, `timeout` — and exits 2. `references/smoke-stages.md`
 has what each means and its usual cause.
 

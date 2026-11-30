@@ -14,6 +14,15 @@ from pathlib import Path
 _LOSS_LINE_RE = re.compile(r"\bloss[\s=:]+([+-]?\d+\.?\d*(?:[eE][+-]?\d+)?)\b", re.IGNORECASE)
 
 
+# What counts as a checkpoint file. Orbax (JAX) writes extension-less files
+# (`_CHECKPOINT_METADATA` at commit, `_METADATA` per item) under
+# <run>/<step>/<item>/, so it needs both the names and the depth.
+CKPT_PATTERNS = ("*.pt", "*.ckpt", "*.safetensors", "*.npz", "*.bin", "*.distcp",
+                 "*.msgpack", "_CHECKPOINT_METADATA", "_METADATA")
+CKPT_NAME_EXPR = " -o ".join(f'-name "{p}"' for p in CKPT_PATTERNS)
+CKPT_MAX_DEPTH = 6
+
+
 class SmokeFailure(Exception):
     def __init__(self, stage: str, detail: str = ""):
         super().__init__(f"[{stage}] {detail}")
@@ -80,9 +89,8 @@ def assert_ckpt_saved(container: str, output_dir: str, *, marker: str) -> str:
     quoted = shlex.quote(output_dir)
     res = subprocess.run(
         ["docker", "exec", container, "sh", "-c",
-         f'find {quoted} -maxdepth 3 -type f '
-         '\\( -name "*.pt" -o -name "*.ckpt" -o -name "*.safetensors" -o -name "*.npz" '
-         f'-o -name "*.bin" -o -name "*.distcp" \\) -newer {shlex.quote(marker)} '
+         f'find {quoted} -maxdepth {CKPT_MAX_DEPTH} -type f '
+         f'\\( {CKPT_NAME_EXPR} \\) -newer {shlex.quote(marker)} '
          '2>/dev/null | head -1'],
         capture_output=True, text=True, check=False,
     )

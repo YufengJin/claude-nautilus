@@ -13,9 +13,17 @@ dependencies = []
 # jsonschema validates the registry specs, h5py backs the dataset-spec capture
 # tests, numpy is used by the observation/action mapping tests, and mcp is what
 # the registry server imports. The `<2` bound is load-bearing: FastMCP left the
-# SDK at 2.0, so `mcp.server.fastmcp` does not exist there.
-dev = ["pytest>=8", "pyyaml>=6", "jsonschema>=4", "numpy>=1.24", "h5py>=3.8",
-       "mcp[cli]>=1.2,<2"]
+# SDK at 2.0, so `mcp.server.fastmcp` does not exist there. hydra-core runs the
+# rendered Hydra trainers in tests, since that CLI is where they break.
+dev = [
+    "pytest>=8",
+    "pyyaml>=6",
+    "jsonschema>=4",
+    "numpy>=1.24",
+    "h5py>=3.8",
+    "mcp[cli]>=1.2,<2",
+    "hydra-core>=1.3",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["plugins/nautilus/tests"]

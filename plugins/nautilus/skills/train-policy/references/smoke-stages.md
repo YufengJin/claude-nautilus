@@ -44,10 +44,11 @@ see a loss cannot tell a working backward pass from a silent no-op.
 
 ## `ckpt_save`
 
-Exit 0, loss lines seen, no `.pt` / `.ckpt` / `.safetensors` / `.npz` / `.bin` /
-`.distcp` newer than the run's start anywhere under the output directory within
-three levels. Saving is gated on
-`step % save_every == 0` and eight steps did not reach it.
+Exit 0, loss lines seen, no file matching `CKPT_PATTERNS` (`run_smoke.py`) newer than the
+run's start anywhere under the output directory within `CKPT_MAX_DEPTH` levels. If the
+trainer did save, its format is missing from that list: add it there. The usual
+cause is the other one: saving is gated on `step % save_every == 0` and eight steps did
+not reach it.
 
 Raise `--max-steps` to just past the trainer's save interval, or pass whatever
 flag sets that interval to 1. Prefer the second: it keeps the smoke short.
