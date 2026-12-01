@@ -1,7 +1,6 @@
 """Optimizer (AdamW) + LR schedule (cosine warmup).
 
-Key correctness:
-- Pass ONLY trainable params to AdamW: optimizer state for frozen params wastes memory.
+- AdamW holds only trainable params.
 - Cosine warmup formula matches optax.warmup_cosine_decay_schedule numerically.
 """
 import math
@@ -14,7 +13,7 @@ def build_optimizer(model: torch.nn.Module, cfg) -> torch.optim.Optimizer:
     params = [p for p in model.parameters() if p.requires_grad]
     return torch.optim.AdamW(
         params,
-        lr=cfg.peak_lr,
+        lr=cfg.lr,
         betas=(cfg.b1, cfg.b2),
         eps=cfg.eps,
         weight_decay=cfg.weight_decay,

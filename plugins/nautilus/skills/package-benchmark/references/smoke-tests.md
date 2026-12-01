@@ -1,21 +1,20 @@
 # Smoke tests
 
-Read this before running L3 at step 6, and again whenever a tier fails.
+Read this before step 5 (*Dependencies*) and step 6.
 
-Three tiers, cheapest first. Each one has to produce a captured exit code; "it looked fine"
-is not a result.
+Tiers run cheapest first, and each has to produce a captured exit code.
 
 | Tier | Runs for | Proves | Budget | Failure |
 |---|---|---|---|---|
 | L1 | every benchmark | `make → reset → 10 × step` | < 30 s | fatal |
 | L2 | every benchmark | `step` returns a finite numeric reward | < 30 s | fatal for RL, warning for IL |
-| L3 | IL | stub server + `run_eval.py --episodes 1` both exit 0 | < 120 s | fatal |
-| L3_RL | RL | the generated trainer completes a few thousand timesteps | < 180 s | warning — see `rl-benchmarks.md` |
+| L3 | IL | the stub server stays up and one `run_eval.py` episode against it exits 0 | < 120 s | fatal |
+| L3_RL | RL | every delivered algorithm trains, as `rl-benchmarks.md` requires | < 180 s per algorithm | warning — see `rl-benchmarks.md` |
 
 L2 is the reverse-check on the classifier. If the verdict was RL and the reward is `None`,
-`NaN` or absent from the tuple, the classification is wrong — go back to step 2 rather than
-patching the smoke command. If the verdict was IL and L2 passes with a dense multi-term
-reward, note `classifier_override_candidate: true` in `history.md` but do not auto-flip.
+`NaN` or absent from the tuple, go back to step 2 and leave the smoke command as it is. If
+the verdict was IL and L2 passes with a dense multi-term reward, note
+`classifier_override_candidate: true` in `history.md` but do not auto-flip.
 
 ## Rules that hold for every tier
 
@@ -25,51 +24,45 @@ reward, note `classifier_override_candidate: true` in `history.md` but do not au
 - **No side effects.** No dataset or checkpoint download, no license prompt, no writes outside
   `/tmp`. Clean up whatever was written, pass or fail.
 - **Seeded** where the API allows it.
-- Reject any candidate snippet from `examples/tutorials/` whose first 15 lines contain
-  `render()` or `while True`. Those exist to be watched, not to be run in CI.
-
-## Picking the env-build expression
-
-Use the benchmark's **plain environment factory**, not its imitation, evaluation or
-policy-server wrapper. The wrapper pulls in a dataset, a checkpoint or a license gate and the
-smoke test then measures the download.
-
-| Family | Build | Not |
-|---|---|---|
-| LIBERO / RoboCasa | `robosuite.make('Lift', robots='Panda', has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False, reward_shaping=True)` — `robots` is required in robosuite 1.4; RoboCasa may use any kitchen task, falling back to `Lift` if it hard-requires textures | the task-suite loader, which needs BDDL and the dataset |
-| ManiSkill | `gym.make('PickCube-v1', render_mode=None)` after `import mani_skill.envs` | the demo replay scripts |
-| loco-mujoco | `RLFactory.make('UnitreeH1')`, as its own `tests/test_task_factories.py` does | `ImitationFactory`, which downloads a licence-gated model from HuggingFace |
-| RoboTwin | the plain task constructor with `render_freq=0` | the policy evaluator |
-
-For the action: prefer `env.action_space.sample()`; fall back to
-`np.random.randn(env.info.action_space.shape[0])` for custom space interfaces. Avoid
-`np.zeros(dim)` — on an environment that clips, zero is a no-op and L2's reward is then
-constant and uninformative.
-
-Back the snippet with something the repo already runs: search its own `tests/` for a
-`reset` → `step` pattern with no dataset import. If one exists, that pattern is proven.
+- **Started and stable.** `/tmp/entrypoint_done` exists in the container before the first tier,
+  and `uv pip freeze` is identical before the first tier and after the last, so every result
+  belongs to the same versions.
+- **The environment alone.** L1 and L2 build it through the benchmark's plain factory, not its
+  imitation, evaluation or policy-server wrapper, so they measure the environment. A
+  `reset` → `step` pattern in the repo's own `tests/` is the best evidence for the expression.
+- **Real actions.** The ten actions are sampled, not constant, and they change at least one
+  declared state key (an image, if it declares no state) between reset and the last step;
+  print both. Without motion, L2's reward says nothing.
 
 ## Dependencies
 
-Insert above the `# <<<EXTENSION_INSERT_ABOVE>>>` marker in `docker/Dockerfile`, and nothing else.
+Step 5 says where the edit goes; make no other. The install is one line of this form; RL puts
+its own requirements in it:
 
 ```dockerfile
-# msgpack can pull a numpy that satisfies itself and breaks the benchmark's pin,
-# so capture the version that is already installed and put it back afterwards.
-RUN python -c "import numpy; print(numpy.__version__)" > /tmp/np.v 2>/dev/null || true
-RUN uv pip install "policy-websocket @ git+https://github.com/YufengJin/policy_websocket.git@<40-char-sha>"
-RUN _NP=$(cat /tmp/np.v 2>/dev/null) && if [ -n "$_NP" ]; then \
-        uv pip install --force-reinstall "numpy==$_NP" --index-strategy unsafe-best-match; \
-    fi && rm -f /tmp/np.v
+RUN uv pip install "policy-websocket @ git+https://github.com/YufengJin/policy_websocket.git@<40-char-sha>" --index-strategy unsafe-best-match
 ```
 
-The SHA is not optional. A bare git URL tracking a branch is a promise that some later image
-build changes protocol in the middle of an experiment. `git rev-parse HEAD` in a checkout that
-has been tested gives the value.
+`policy-websocket` comes from its git repository at a full commit, never from PyPI or a
+branch, so a rebuild installs the same protocol code. The test of that commit is L3, passed in
+the image that holds it. A tree that already vendors `docker/wheels/policy_websocket-*.whl`
+installs that file by path instead; record its SHA-256 in `history.md`.
 
-`pip install policy-websocket` from PyPI installs a **different, incompatible** protocol that
-reports the same version string; `from policy_websocket import ResetOnInitPolicy` fails at
-import and the two wire formats are otherwise indistinguishable at runtime.
+After the edit, before the rebuild, this prints no `[FAIL]` or `[warn]` line that it did not
+print before the edit:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/dockerize-repo/scripts/check_rendered.py" <repo>
+```
+
+After the rebuild, these must hold in the running container:
+
+- IL: `importlib.metadata.distribution("policy-websocket").read_text("direct_url.json")` names
+  that repository and its `commit_id` is that SHA, or it names that wheel file.
+- `numpy`, and every other package the benchmark declares or pins, has the version it had
+  before the edit. Compare `uv pip freeze` from before the edit and after the rebuild.
+- If that comparison shows a new GPU compute library, whatever `dockerize-repo`'s *Compute*
+  check then makes due again holds. Run its smoke test with only `--container <name>`.
 
 ## L1 and L2
 
@@ -88,8 +81,8 @@ print(f"L2 OK: reward={float(reward)}")
 PY
 ```
 
-Capture the exit code. Both tiers come out of one invocation because L2 is one assertion on
-top of L1's loop, and splitting them doubles the environment construction cost.
+Capture the exit code. Both tiers come out of one invocation; add the prints *Real actions*
+asks for.
 
 ## L3 — the whole path
 
@@ -98,12 +91,10 @@ CTR="<service>"
 COMPOSE="docker compose -p <slug> -f docker/docker-compose.headless.yaml"
 
 # 1. the stub policy server, built from the spec, in the background
-$COMPOSE exec -d -T $CTR python tests/stub_policy_server.py \
-    --spec .nautilus/benchmark-spec.json --port 8000 --pid-file /tmp/stub.pid
+$COMPOSE exec -d -T $CTR sh -c 'rm -f /tmp/stub.pid; exec python tests/stub_policy_server.py \
+    --spec .nautilus/benchmark-spec.json --port 8000 --pid-file /tmp/stub.pid > /tmp/stub.log 2>&1'
 
-# 2. wait for readiness. /readyz is answered only once the policy is loaded, and
-#    unlike a bare TCP connect it does not leave a failed-handshake traceback in
-#    the server's log for whoever reads it next.
+# 2. wait for readiness: /readyz returns 200 only once the policy is loaded.
 $COMPOSE exec -T $CTR python - <<'PY'
 import sys, time, urllib.request
 for _ in range(60):
@@ -115,29 +106,29 @@ for _ in range(60):
 sys.exit("stub policy server did not become ready within 30s")
 PY
 
-# 3. one episode, end to end
-$COMPOSE exec -T $CTR python scripts/run_eval.py \
-    --policy-addr 127.0.0.1:8000 --episodes 1 --max-steps 50 --log-dir /tmp/smoke
+# 3. one episode, end to end. --episodes is per task, so --max-tasks 1 makes it one.
+$COMPOSE exec -T $CTR python scripts/run_eval.py --policy-addr 127.0.0.1:8000 \
+    --max-tasks 1 --episodes 1 --max-steps 50 --log-dir /tmp/smoke
 
-# 4. stop the stub. Only this pid: nothing else in the container is ours.
-$COMPOSE exec -T $CTR sh -c 'kill "$(cat /tmp/stub.pid)" 2>/dev/null || true'
+# 4. stop the stub. The container shares the host's PIDs, so signal that pid only while it
+#    is still the stub. Exit 0 means the stub stayed up until now. Run this pass or fail.
+$COMPOSE exec -T $CTR sh -c 'pid=$(cat /tmp/stub.pid) &&
+    grep -q stub_policy_server.py "/proc/$pid/cmdline" && kill "$pid"'
 ```
 
-L3 passes when step 3 exits 0 **and** `/tmp/smoke/eval/*/results.json` exists with
-`"episodes": 1`. The success rate is irrelevant — the policy is random.
+L3 passes when steps 3 and 4 exit 0 **and** the `results.json` on that run's own `results`
+line has all of:
 
-## When a tier fails
+- `"episodes": 1`, from a run whose `policy` line names `stub:<benchmark_name>`, so the server
+  that answered was this stub;
+- `"action_dim_mismatch_allowed": false`, because `--allow-action-dim-mismatch` runs measure
+  only the wire;
+- one `per_episode` record with `steps` of at least 1 and no `error`. An exception in the
+  environment is recorded there, and the run still exits 0.
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| `ConnectionRefused` at step 3 | the stub died at import, or port mismatch | read the stub's own output; the port is 8000 |
-| `SCHEMA_MISMATCH: ... expected (256,256,3) ... got (128,128,3)` | the spec's `shape` is not what the environment renders | fix the spec, not the client |
-| `SCHEMA_MISMATCH` naming `origin` or `layout` | same, for the axis order or the row origin | re-run the origin probe in `spec-schema.md` |
-| `NotImplementedError: {{MAKE_ENV}}` | a REQUIRED slot was left unfilled | fill it; the message names which |
-| `policy returns N-D actions, this benchmark takes M-D` | the spec's action `dim` disagrees with the environment | re-read `env.action_space`; `--allow-action-dim-mismatch` is for wire tests only and its success rate means nothing |
-| `ImportError: policy_websocket` | the Dockerfile lines went in below the marker, or the image was not rebuilt | re-check the marker, rebuild |
-| `libEGL.so.1: cannot open shared object file`, Vulkan ICD errors | the image lacks a rendering dependency | this is `dockerize-repo`'s territory — report it, do not patch `docker/` here |
-| L1 fails on import | the editable install is broken | also `dockerize-repo`'s; do not regenerate `docker/` from here |
-
-When a failure is genuinely in the environment rather than in what this skill generated,
-report it and stop: an image patched here to pass is not the image that was tested.
+The success rate is irrelevant: the policy is random. L3 asserts that the handshake completes,
+that each camera the stub asks for (at most one per `primary`, `wrist` and `secondary` role)
+has its declared shape and dtype, that each state key has its declared width, that the
+environment accepts actions of the declared width, and that chunks are requested and executed.
+The *Acceptance* checks in `spec-schema.md` cover what it cannot detect: a false `origin`,
+`color`, slot order or unit, the remaining cameras, and a `layout` that fits the shape.

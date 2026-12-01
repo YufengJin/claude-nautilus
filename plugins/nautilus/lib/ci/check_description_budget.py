@@ -13,6 +13,7 @@ Finding nothing to check is a failure, not a pass.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -41,7 +42,7 @@ def description_of(path: Path) -> str | None:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         return None
-    parts = text.split("---", 2)
+    parts = re.split(r"^---[ \t\r]*$", text, maxsplit=2, flags=re.MULTILINE)
     if len(parts) < 3:
         return None
     data = yaml.safe_load(parts[1]) or {}

@@ -17,8 +17,8 @@ file only says what to do with the outcome.
 
 A benchmark repository path, already containerized. If the delegating message names a
 benchmark instead, resolve it to a path first and say which path you chose. Do not accept a
-described spec from the delegating message — the spec is captured by introspecting the
-running container, and a spec taken on trust is the failure this skill exists to prevent.
+described spec from the delegating message: the spec is captured by introspecting the
+running container.
 
 ## What you return
 
@@ -27,7 +27,7 @@ A short report, not a transcript. Include, each as a literal value:
 - the repository path, and the spec path `<repo>/.nautilus/benchmark-spec.json`;
 - the eval entry point `<repo>/scripts/run_eval.py` and whether it still holds any `{{` slot;
 - the camera keys, the state keys and the action dimension the spec declares;
-- the smoke tier that last passed, and the tier that failed if one did.
+- each smoke tier and acceptance check that passed, failed, did not run or was not applicable.
 
-If a tier failed, report the failure and the error line that explains it, rather than a
+If one failed, report its command, exit code, output as printed and what was tried, never a
 narrower run that would have passed.

@@ -1,13 +1,25 @@
 # The finetune library
 
-Read this before writing an entry script on Path B. It carries the sizing table,
-the module inventory, the exact import names, and the memory levers.
+Read this before starting Path B: its steps, the sizing table, the modules and
+import names, what `train()` does with the config, and the criteria only B has.
 
-The library under `assets/finetune/` is a working trainer, not a sketch:
-optimiser, LR schedule, mixed precision, LoRA injection, freezing, distributed
-wrapping and checkpointing. Copy it and wire into it. Writing a `for step in
-range(...)` loop, a `TrainConfig` of your own, or a `torch.save(state_dict)` is
-the signal that something went wrong upstream in this file.
+## Steps
+
+**B1. Decide, then say so.** Ask in one round: framework (PyTorch or JAX/Flax
+NNX), mode (full / freeze-backbone / LoRA), dataset size, trainable parameter
+count. If the user does not know, use the sizing table. State the choice and
+why before writing a file.
+
+**B2. Copy the library.** All eight modules from
+`assets/finetune/pytorch/` into `<repo>/train_lib/`, or from
+`assets/finetune/jax/` into `<repo>/train_lib_jax/`; `diff` each against its source.
+
+**B3. Write one thin entry script**, `<repo>/scripts/finetune.py`, that only wires
+model, data, `loss_fn` and config into `train()`: no loop, config class or
+checkpoint writer of its own. Map `--max-steps` and `--output-dir` onto the
+config, so the smoke runner works unchanged.
+
+Then smoke the script with `--framework` matching B1.
 
 ## Sizing
 
@@ -18,27 +30,24 @@ tell the user which cells you landed in and why.
 |---|---|
 | < 1 B | DDP; in JAX, a replicated mesh |
 | 1–7 B | DDP with gradient checkpointing, or FSDP2 |
-| > 7 B | FSDP2, or a JAX mesh with `fsdp_sharding` — DDP replicates everything and will OOM |
+| > 7 B | FSDP2, or a JAX mesh with `fsdp_sharding` |
 
 | Downstream samples | Mode |
 |---|---|
-| < 10 k | LoRA — avoids overfitting and shrinks optimiser state |
+| < 10 k | LoRA |
 | 10 k – 100 k | freeze the backbone, train head and adapters |
 | > 100 k | full finetune, if memory allows |
 
-Two overrides on the first table. **With LoRA, prefer DDP at any size**: FSDP2
-shards the tiny `lora_A`/`lora_B` tensors badly and errors on DTensor
-incompatibility. And a backbone that is already good for the domain (CLIP,
-PaliGemma, Llama on ordinary text) argues for freeze or LoRA regardless of data
-volume; a real domain shift — medical, robotics — argues for full finetune or a
-larger LoRA rank.
+Two overrides. **With LoRA, use DDP at any size.** And a backbone already good for
+the domain argues for freeze or LoRA regardless of data volume; a real domain
+shift argues for full finetune or a larger LoRA rank.
 
 ## Modules
 
 Eight modules per framework, copied verbatim. The `demo_*.py` beside them is a
 runnable example, worth reading once and not copied. Floors: `torch>=2.4`,
 `safetensors>=0.4`; or `jax[cuda12]>=0.4.30`, `flax>=0.10`, `optax>=0.2`,
-`orbax-checkpoint>=0.6`; `wandb` optional.
+`orbax-checkpoint>=0.6`; `wandb` optional (`wandb_enabled`, on by default).
 
 | PyTorch → `<repo>/train_lib/` | JAX/Flax NNX → `<repo>/train_lib_jax/` |
 |---|---|
@@ -50,9 +59,6 @@ runnable example, worth reading once and not copied. Floors: `torch>=2.4`,
 | `freeze.py` — `setup_finetune_mode`, `apply_freeze` | `freeze_jax.py` — `make_freeze_filter` |
 | `checkpoint.py` — `save_ckpt_safetensors`, `load_ckpt_safetensors`, `save_ckpt_dcp`, `load_ckpt_dcp` | `checkpoint_jax.py` — `make_checkpoint_manager`, `save_state`, `load_latest_state` |
 | `train.py` — `train` | `train_step_jax.py` — `make_train_step`; `train_jax.py` — `train` |
-
-Import them by those names. `OptimizerCfg`, `LRScheduleCfg` and `LossCfg` do not
-exist anywhere in the library and are the most common thing to invent.
 
 ## Wiring
 
@@ -67,7 +73,8 @@ def loss_fn(model, batch):        # -> scalar tensor
 train(model, loader, cfg, loss_fn)
 ```
 
-JAX/Flax NNX takes a *model factory* and an iterator, and the loss takes an rng:
+JAX/Flax NNX takes a *model factory* and an iterator that never ends, and the loss
+takes an rng:
 
 ```python
 from train_lib_jax.config_jax import JaxTrainCfg
@@ -80,37 +87,48 @@ def loss_fn(model, rng, batch):   # -> scalar
 train(build_model, data_iter(), cfg, loss_fn)
 ```
 
-Order is mandatory on the PyTorch side: `model.to(device)` → load pretrained
-weights → `setup_finetune_mode(model, cfg)` → `wrap_ddp` / `wrap_fsdp2`. DDP wraps
-a snapshot, so anything done after the wrap reaches rank 0 only.
+Checkpoints go to `<out_dir>/<exp_name>/<step>/`, where `<step>` counts completed
+steps; `num_train_steps` sets the step count. `batch_size` is not applied: the loader or iterator decides it.
 
-Set `finetune_mode` to `"full"`, `"freeze_backbone"` or `"lora"`, with
-`freeze_patterns` or `lora_target_modules` / `lora_rank` alongside it. Launch under
-`torchrun --standalone --nproc_per_node=N script.py` (across nodes: `--nnodes`,
-`--node_rank`, `--master_addr`, `--master_port` instead of `--standalone`); JAX
-picks up visible GPUs by itself and needs `jax.distributed.initialize()` only
-across hosts.
+**PyTorch.** Pass a model that is neither wrapped nor frozen. `train()` runs the
+mandatory order itself: `to(device)`, load `<pretrained_path>/model.safetensors`
+if set, `setup_finetune_mode`, then the DDP or FSDP2 wrap when `WORLD_SIZE` > 1.
+`finetune_mode` is `"full"`, `"freeze_backbone"` with `freeze_patterns`
+(substrings of parameter names), or `"lora"` with `lora_target_modules` (exact
+attribute names of `nn.Linear` children) and `lora_rank` / `lora_alpha`.
+`gradient_checkpointing` applies only if the model has
+`gradient_checkpointing_enable()`. It saves every `save_interval` steps and at the
+last one: safetensors for DDP or one GPU, DCP for `distributed="fsdp2"`, both
+written to `tmp_<step>/` then renamed. Neither format loads as the other.
+`train()` does not shard the loader: in a distributed run, call
+`setup_distributed(cfg.distributed)` before building one with a `DistributedSampler`.
+Launch with `torchrun --standalone --nproc_per_node=N script.py`; across nodes, use
+`--nnodes`, `--node_rank`, `--master_addr` and `--master_port` instead of
+`--standalone`.
 
-## Memory, in order of payoff
+**JAX.** `finetune_mode` is `"full"` or `"lora"`, and `freeze_regex` matches
+parameter paths. Under `"lora"` the LoRA parameters always train, and an empty
+`freeze_regex` freezes all others; otherwise only what it matches. The model
+factory builds the `LoRAEinsum` layers and loads any pretrained weights: `train()`
+reads none of `lora_rank`, `lora_alpha` and `pretrained_path`. It saves every
+`save_interval` steps and at the last one. `fsdp_devices > 1` shards parameters of
+at least two dims and 4 MB that have an axis divisible by it. It uses the visible
+GPUs by itself and needs `jax.distributed.initialize()` only across hosts.
 
-| Lever | How | Saves | Cost |
-|---|---|---|---|
-| bf16 weights | `model.to(torch.bfloat16)`, or bf16 arrays | ~50 % of weight memory | needs Ampere or newer |
-| freeze the backbone | `setup_finetune_mode` | ~90 % of optimiser state | backbone stops adapting |
-| LoRA | `inject_lora` | ~99 % of optimiser state | too small a rank underfits |
-| gradient checkpointing | `gradient_checkpointing=True` | ~70 % of activations | ~30 % slower |
-| optimiser over trainable only | pass the filtered parameter list | the largest silent win | none |
-| `zero_grad(set_to_none=True)` | on the optimiser | ~50 % of gradient buffers | none |
-| `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` | env var | fragmentation OOMs | none |
+## Acceptance on Path B only
 
-Concrete scale, from π₀ on a 24 GB card: full finetune needs ~27 GB of optimiser
-state and does not fit; freezing PaliGemma brings it to ~4.6 GB; adding LoRA takes
-it under 1 GB.
+These add to *Acceptance* in `SKILL.md`. For a distributed run, check every rank of a
+distributed launch.
 
-## Provenance
-
-The library is distilled from openpi (π₀ / π₀.₅). When a choice here looks
-arbitrary, that repo is where the original lives —
-`src/openpi/training/optimizer.py` for the schedule and the AdamW settings,
-`src/openpi/models/lora.py` for the einsum LoRA, `scripts/train_pytorch.py` for
-the DDP setup and the checkpoint triple.
+- **Start.** Before step 0 the base weights equal the pretrained checkpoint's.
+- **Trainable set.** Names as intended, count as sized in B1, optimizer state for
+  exactly these, *unreached* ones aside. Frozen tensors are unchanged after the smoke.
+- **Content**, if the repo has no data pipeline. The reference is what its own
+  inference code feeds the model and reads from it; what that does not show is
+  unchecked.
+- **Ranks** get different samples.
+- **Mode.** Layers that differ between train and eval are in train mode.
+- **Sharding.** Under FSDP2 or `fsdp_devices > 1`, the placement of each parameter
+  the strategy shards is one shard per device, not a full copy.
+- **Checkpoints.** Each is an `<exp_name>/<step>/` directory holding model and
+  optimizer state; kill a run mid-save and no partial one passes for complete.

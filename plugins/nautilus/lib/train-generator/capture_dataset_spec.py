@@ -48,7 +48,9 @@ def lookup_benchmark_gripper_convention(benchmark_name: str) -> dict | None:
         bench = json.loads(bench_path.read_text())
     except (json.JSONDecodeError, OSError):
         return None
-    return (bench.get("action_spec") or {}).get("gripper_convention")
+    gripper = (bench.get("action") or {}).get("gripper") or {}
+    # A benchmark without a gripper declares null on every field.
+    return {k: v for k, v in gripper.items() if v is not None} or None
 
 
 # ---------- batch_schema inference (shared) ----------
@@ -122,10 +124,11 @@ def probe_hdf5_schema(
     action_key: str,
     record_paths: list[str] | None = None,
 ) -> dict:
-    """Read the FIRST matching HDF5 file's schema with h5py.
+    """Read the first record's shapes from the FIRST matching HDF5 file with h5py.
 
     For robomimic_hdf5: walks data_key/<first demo>/<obs_keys + action_key>.
     For custom_hdf5: caller passes record_paths instead; reads first match.
+    Dtypes are the readers': uint8 observations are kept, the rest is float32.
     Returns {batch_schema: {...}}.
     Raises LoaderInstantiationError on missing file / key.
     """
@@ -154,18 +157,7 @@ def probe_hdf5_schema(
                 raise LoaderInstantiationError(
                     f"none of {record_paths} found in {files[0]}"
                 )
-            grp = f[grp_path]
-            for key in obs_keys:
-                arr = grp[key]
-                schema[f"obs.{key}"] = {
-                    "dtype": str(arr.dtype),
-                    "shape": [None] + list(arr.shape),
-                }
-            actions = grp[action_key]
-            schema["actions"] = {
-                "dtype": str(actions.dtype),
-                "shape": [None] + list(actions.shape),
-            }
+            obs_prefix = ""
         else:
             # robomimic_hdf5: data_key/<first_demo>/...
             if data_key not in f:
@@ -178,26 +170,17 @@ def probe_hdf5_schema(
                 raise LoaderInstantiationError(
                     f"no demos under {data_key} in {files[0]}"
                 )
-            grp = top[demos[0]]
-            for key in obs_keys:
-                obs_path = f"obs/{key}"
-                if obs_path not in grp:
-                    raise LoaderInstantiationError(
-                        f"obs key '{obs_path}' missing in {files[0]}/{data_key}/{demos[0]}"
-                    )
-                arr = grp[obs_path]
-                schema[f"obs.{key}"] = {
-                    "dtype": str(arr.dtype),
-                    "shape": [None] + list(arr.shape),
-                }
-            if action_key not in grp:
-                raise LoaderInstantiationError(
-                    f"action key '{action_key}' missing in {files[0]}/{data_key}/{demos[0]}"
-                )
-            actions = grp[action_key]
-            schema["actions"] = {
-                "dtype": str(actions.dtype),
-                "shape": [None] + list(actions.shape),
+            grp_path, obs_prefix = f"{data_key}/{demos[0]}", "obs/"
+        paths = {f"obs.{key}": f"{obs_prefix}{key}" for key in obs_keys}
+        paths["actions"] = action_key
+        for key, path in paths.items():
+            if path not in f[grp_path]:
+                raise LoaderInstantiationError(f"key '{path}' missing in {files[0]}/{grp_path}")
+            arr = f[grp_path][path]
+            is_uint8_obs = key != "actions" and arr.dtype == "uint8"
+            schema[key] = {
+                "dtype": "uint8" if is_uint8_obs else "float32",
+                "shape": [None] + list(arr.shape),
             }
 
     return {"batch_schema": schema}
@@ -302,23 +285,18 @@ except Exception as e:
     print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
     sys.exit(2)
 
-def _ser(rec):
-    out = {}
+def _leaves(rec, prefix=""):
     if isinstance(rec, dict):
         for k, v in rec.items():
-            sub = _ser(v)
-            if isinstance(sub, dict):
-                for sk, sv in sub.items():
-                    out[f"{k}.{sk}"] = sv
-            else:
-                out[k] = sub
-        return out
-    dtype = str(getattr(rec, "dtype", type(rec).__name__)).replace("torch.", "")
-    shape = list(getattr(rec, "shape", []))
-    return {"dtype": dtype, "shape": [None] + shape if shape else []}
+            yield from _leaves(v, f"{prefix}{k}.")
+    else:
+        yield prefix[:-1], rec
 
-leaves = _ser(rec)
-schema = {k: v for k, v in leaves.items() if isinstance(v, dict) and "dtype" in v}
+schema = {}
+for key, leaf in _leaves(rec):
+    dtype = str(getattr(leaf, "dtype", type(leaf).__name__)).replace("torch.", "")
+    shape = list(getattr(leaf, "shape", []))
+    schema[key] = {"dtype": dtype, "shape": [None] + shape if shape else []}
 print(json.dumps({"batch_schema": schema}))
 """
 
@@ -391,6 +369,10 @@ def capture(
             obs_keys=list(loader_options.get("obs_keys", [])),
             action_key=loader_options.get("action_key", "actions"),
         )
+        # This reader yields windows of a demo: horizon actions, n_obs_steps observations.
+        for key, leaf in probe["batch_schema"].items():
+            leaf["shape"][1] = int(loader_options.get("horizon", 4) if key == "actions"
+                                   else loader_options.get("n_obs_steps", 1))
     else:  # custom_hdf5
         probe = probe_hdf5_schema(
             host_root=host_root,
@@ -448,7 +430,9 @@ def main():
     p.add_argument("--force", action="store_true")
     args = p.parse_args()
 
-    out = capture(
+    out = Path(args.out) if args.out else DATASETS_DIR / f"{args.name}.json"
+    kept = out.exists() and not args.force
+    capture(
         name=args.name,
         source=args.source,
         format=args.format,
@@ -460,10 +444,10 @@ def main():
         loader_options=json.loads(args.loader_options),
         captured_via=args.captured_via,
         container=args.container,
-        out_path=Path(args.out) if args.out else None,
+        out_path=out,
         force=args.force,
     )
-    print(f"[capture_dataset_spec] wrote {out}")
+    print(f"[capture_dataset_spec] {'kept existing (--force replaces it)' if kept else 'wrote'} {out}")
 
 
 if __name__ == "__main__":

@@ -12,8 +12,8 @@ nothing else.
         [--notes <text>] [--dry-run]
 
 Tag and push the image first: the digest comes from `docker manifest inspect`
-of the pushed image, and the registry must never name an image nobody can
-pull. The entry lands as `status: unverified`; `registry_verify.py` promotes it.
+of the pushed image. The entry lands as `status: unverified`;
+`registry_verify.py` promotes it once the image is built and verified locally.
 
 Exit codes: 0 ok, 1 bad args or missing registry file, 2 duplicate name.
 """
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import json
 import os
 import re
 import sys
@@ -36,13 +37,24 @@ SPEC_DIR = PLUGIN_ROOT / "mcp" / "nautilus" / "specs" / "benchmarks"
 MIN_REASON_CHARS = 60
 
 
-def _quote(s: str) -> str:
-    """YAML single-quoted scalar; doubles internal quotes.
+class _Parser(argparse.ArgumentParser):
+    """Bad arguments exit 1; argparse's own 2 means a duplicate name here."""
 
-    Dates go through here too. Unquoted `2026-07-26` is a `datetime.date` to
-    PyYAML, and a plain json.dumps of the entry then refuses to serialise it.
+    def error(self, message):
+        self.exit(1, f"{self.format_usage()}{self.prog}: error: {message}\n")
+
+
+def iso_date(s: str) -> str:
+    return _dt.date.fromisoformat(s).isoformat()
+
+
+def _quote(s: str) -> str:
+    """One-line YAML string that reads back exactly as `s`: a JSON string, with
+    every character YAML may not hold as it is escaped.
+
+    Every free-form value goes through here; the others are checked in main().
     """
-    return "'" + s.replace("'", "''") + "'"
+    return "".join(c if c.isprintable() else f"\\U{ord(c):08x}" for c in json.dumps(s, ensure_ascii=False))
 
 
 def _entry_block(args: argparse.Namespace) -> str:
@@ -52,10 +64,10 @@ def _entry_block(args: argparse.Namespace) -> str:
         f"  category: {args.category}",
         f"  image: {args.image}",
         f"  image_digest: {args.image_digest}",
-        f"  github: {args.github}",
-        f"  branch: {args.branch}",
-        f"  commit: {args.commit}",
-        f"  user_id: {args.user_id}",
+        f"  github: {_quote(args.github)}",
+        f"  branch: {_quote(args.branch)}",
+        f"  commit: {_quote(args.commit)}",
+        f"  user_id: {_quote(args.user_id)}",
         f"  submitted_at: {_quote(args.submitted_at)}",
     ]
     if args.spec:
@@ -83,7 +95,7 @@ def _next_steps(name: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--user-id", dest="user_id", required=True, help="GitHub username; who to ask about this entry.")
     p.add_argument("--github", required=True)
@@ -108,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         "verbatim, so write it for the reader who just asked and got nothing.",
     )
     p.add_argument("--notes", default="")
-    p.add_argument("--submitted-at", dest="submitted_at", default=_dt.date.today().isoformat())
+    p.add_argument("--submitted-at", dest="submitted_at", type=iso_date, default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true", help="Print the entry and exit.")
     args = p.parse_args(argv)
 
@@ -124,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error("give --image, or --docker-user to build <docker-user>/<name>:latest")
         args.image = f"{args.docker_user}/{args.name}:latest"
         print(f"[info] image tag: {args.image}", file=sys.stderr)
+    if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9._/:@-]*[A-Za-z0-9])?", args.image):
+        p.error(f"--image {args.image!r} is not an image reference")
 
     # An entry with neither a spec nor a reason gives the caller a silent
     # negative it cannot tell from a broken tool.

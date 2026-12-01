@@ -9,16 +9,21 @@ import json
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 from unittest.mock import patch
 
+import jsonschema
 import numpy as np
 import pytest
+
+from cli_helpers import run_cli
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
 
 import capture_dataset_spec as cds  # noqa: E402
+import render_train_script as rts  # noqa: E402
 
 
 # =================== unit tier — schema inference helpers ===================
@@ -136,6 +141,50 @@ def test_probe_hdf5_custom_paths(tmp_path):
     assert probe["batch_schema"]["actions"]["shape"] == [None, 10, 6]
 
 
+@pytest.mark.parametrize("obs_key, action_key", [("absent", "act"), ("img", "absent")])
+def test_probe_hdf5_custom_missing_key(tmp_path, obs_key, action_key):
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(tmp_path / "x.hdf5", "w") as f:
+        f["trajs/0/act"] = np.zeros((10, 6))
+        f["trajs/0/img"] = np.zeros((10, 8, 8, 3), np.uint8)
+    with pytest.raises(cds.LoaderInstantiationError, match="absent"):
+        cds.probe_hdf5_schema(
+            host_root=str(tmp_path), hdf5_glob="*.hdf5", data_key="",
+            obs_keys=[obs_key], action_key=action_key, record_paths=["trajs/0"],
+        )
+
+
+@pytest.mark.parametrize("fmt, options", [
+    ("robomimic_hdf5", {"obs_keys": ["img", "pos"]}),
+    ("robomimic_hdf5", {"obs_keys": ["img", "pos"], "horizon": 8, "n_obs_steps": 2}),
+    ("custom_hdf5", {"record_paths": ["data/demo_0/obs"], "obs_keys": ["img", "pos"], "action_key": "pos"}),
+])
+def test_captured_schema_is_what_the_rendered_reader_yields(tmp_path, monkeypatch, fmt, options):
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(tmp_path / "demo.hdf5", "w") as f:
+        f["data/demo_0/actions"] = np.zeros((20, 7), np.float64)
+        f["data/demo_0/obs/img"] = np.zeros((20, 8, 8, 3), np.uint8)
+        f["data/demo_0/obs/pos"] = np.zeros((20, 3), np.float64)
+    out = cds.capture(
+        name="d", source="benchmark-native", format=fmt, linked_benchmark=None,
+        url="x", download_cmd="x", host_root=str(tmp_path), mount_point=str(tmp_path),
+        loader_options=options, captured_via="t", out_path=tmp_path / "spec.json",
+    )
+
+    data = types.SimpleNamespace(Dataset=object)
+    for name, module in {"torch": types.SimpleNamespace(from_numpy=lambda a: a),
+                         "torch.utils": types.SimpleNamespace(data=data),
+                         "torch.utils.data": data}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    code = rts.select_reader_snippet(fmt).read_text()
+    for key, value in rts._reader_substitutions(fmt, str(tmp_path), options).items():
+        code = code.replace("{{" + key + "}}", value)
+    ns: dict = {}
+    exec(code, ns)
+    record = ns["_build_raw_loader"]()[5 if fmt == "robomimic_hdf5" else 0]
+    assert json.loads(out.read_text())["batch_schema"] == cds.infer_batch_schema(record)
+
+
 # =================== unit tier — host_root path expansion ===================
 
 def test_expand_host_root_tilde(tmp_path, monkeypatch):
@@ -226,6 +275,27 @@ def test_instantiate_lerobot_success():
         assert out["batch_schema"]["action"]["dtype"] == "float32"
 
 
+def test_lerobot_probe_names_every_array_in_the_real_record(tmp_path):
+    pkg = tmp_path / "lerobot/datasets"
+    pkg.mkdir(parents=True)
+    (pkg / "lerobot_dataset.py").write_text(
+        "import numpy as np\n"
+        "class LeRobotDataset:\n"
+        "    def __init__(self, repo_id): pass\n"
+        "    def __getitem__(self, i):\n"
+        "        return {'observation.state': np.zeros(8, 'float32'),\n"
+        "                'observation': {'image': np.zeros((3, 4, 4), 'float32')}, 'task': 'x'}\n")
+    real_run = subprocess.run
+    with patch.object(subprocess, "run", side_effect=lambda cmd, **kw: real_run(
+            [sys.executable, *cmd[5:]], cwd=tmp_path, **kw)):
+        probe = cds.instantiate_lerobot_in_container("c", "lerobot/x")
+    assert probe["batch_schema"] == {
+        "observation.state": {"dtype": "float32", "shape": [None, 8]},
+        "observation.image": {"dtype": "float32", "shape": [None, 3, 4, 4]},
+        "task": {"dtype": "str", "shape": []},
+    }
+
+
 # =================== unit tier — capture() top-level orchestration ===================
 
 def test_capture_unknown_source_aborts():
@@ -308,9 +378,9 @@ def test_capture_benchmark_native_inlines_gripper(tmp_path, monkeypatch):
     bench_dir.mkdir()
     (bench_dir / "libero.json").write_text(json.dumps({
         "benchmark_name": "libero",
-        "action_spec": {
-            "shape": [7], "dtype": "float32", "controller": "OSC_POSE",
-            "gripper_convention": {"open": 1, "close": 0, "binary": False, "index": 6},
+        "action": {
+            "space": "osc_pose_delta", "dim": 7,
+            "gripper": {"open": 1, "close": 0, "binary": False, "index": 6},
         },
     }))
     monkeypatch.setattr(cds, "BENCHMARKS_DIR", bench_dir)
@@ -335,14 +405,37 @@ def test_lookup_benchmark_gripper_convention_present(tmp_path, monkeypatch):
     fake_bench_dir.mkdir()
     (fake_bench_dir / "libero.json").write_text(json.dumps({
         "benchmark_name": "libero",
-        "action_spec": {
-            "shape": [7], "dtype": "float32", "controller": "OSC_POSE",
-            "gripper_convention": {"open": 1, "close": 0, "binary": False, "index": 6},
+        "action": {
+            "space": "osc_pose_delta", "dim": 7,
+            "gripper": {"open": 1, "close": 0, "binary": False, "index": 6},
         },
     }))
     monkeypatch.setattr(cds, "BENCHMARKS_DIR", fake_bench_dir)
     g = cds.lookup_benchmark_gripper_convention("libero")
     assert g == {"open": 1, "close": 0, "binary": False, "index": 6}
+
+
+@pytest.mark.parametrize("path", sorted(cds.BENCHMARKS_DIR.glob("[a-z]*.json")), ids=lambda p: p.stem)
+def test_every_registered_benchmark_gives_its_gripper(path, dataset_schema_path):
+    gripper = json.loads(path.read_text())["action"]["gripper"]
+    expected = {k: v for k, v in gripper.items() if v is not None} or None
+    found = cds.lookup_benchmark_gripper_convention(path.stem)
+    assert found == expected
+    schema = json.loads(dataset_schema_path.read_text())["properties"]["gripper_convention"]
+    jsonschema.validate(found or {}, schema)
+
+
+def test_the_cli_says_when_it_kept_an_existing_spec(tmp_path):
+    out = tmp_path / "spec.json"
+    out.write_text("{}")
+    proc = run_cli("lib/train-generator/capture_dataset_spec.py",
+                   "--name", "d", "--source", "benchmark-native", "--format", "robomimic_hdf5",
+                   "--url", "x", "--download-cmd", "x", "--host-root", tmp_path,
+                   "--mount-point", "/d", "--loader-options", "{}", "--captured-via", "t",
+                   "--out", out)
+    assert proc.returncode == 0
+    assert out.read_text() == "{}"
+    assert "wrote" not in proc.stdout and "--force" in proc.stdout
 
 
 def test_lookup_benchmark_gripper_convention_missing(tmp_path, monkeypatch):

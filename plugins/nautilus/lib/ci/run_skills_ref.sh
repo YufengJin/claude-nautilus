@@ -5,7 +5,7 @@
 set -euo pipefail
 
 SKILLS_REF_SHA=${SKILLS_REF_SHA:-27a9f0c075e876ad632fc2e88b8866c5dc8ca15c}
-ROOT=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
+ROOT=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}
 SKILLS_DIR="$ROOT/plugins/nautilus/skills"
 
 if ! command -v skills-ref >/dev/null 2>&1; then

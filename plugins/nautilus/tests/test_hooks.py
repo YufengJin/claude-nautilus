@@ -212,6 +212,67 @@ def test_fold_leaves_a_deliberate_read_alone(tmp_path):
                 env={"CLAUDE_PLUGIN_DATA": str(tmp_path)}) is None
 
 
+# Over the soft limit and under the hard one, so only the command decides.
+MEDIUM = "\n".join(f"line {i}" for i in range(500))
+
+READS = [
+    "cat setup.py docker/docker-compose.headless.yaml",
+    "P=/plugin/skills/package-benchmark; cat $P/assets/run_eval.py.template",
+    "cd /x && git status --short; ls docker; cat README.md setup.py # it's the docs",
+    "for f in train.py setup.py; do sed -n 1,400p $f; done",
+    "cat assets/{Dockerfile,docker-compose.x11.yaml,entrypoint.sh}.template",
+    "grep -rn 'pip install\\|make' docs | head -400",
+    'grep -nE "(pytest|make|ninja)" notes.md',
+    "git diff setup.py",
+    "python3 tools/show.py run_eval.py",
+    "python3 -c 'print(open(\"setup.py\").read())'",
+    "timeout 20 sed -n 1,400p scripts/run_eval.py",
+    "docker exec -w /ws some-ctr cat scripts/run_eval.py",
+    "docker exec ctr bash -lc 'cd /ws && cat setup.py'",
+    "docker logs train.py",
+    "cat > notes.md <<'EOF'\npip install x\nmake\nEOF\ncat notes.md",
+    'F=setup.py; MSG="make it"; cat "$F"; echo "$(cat ${F})"',
+    "git commit -m \"$(cat <<'EOF'\nfix\n\nmake check passes\nEOF\n)\" && git show setup.py",
+]
+
+
+@pytest.mark.parametrize("command", READS)
+def test_fold_ignores_a_noisy_name_that_is_only_an_argument(tmp_path, command):
+    assert fold(command, MEDIUM, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)}) is None
+
+
+@pytest.mark.parametrize("command", [
+    "docker build -t x .",
+    "docker compose -p rc-x -f docker/docker-compose.headless.yaml up -d 2>&1 | tail -400",
+    "cd /x && DOCKER_BUILDKIT=1 docker build .",
+    "cat notes.md; pytest -q",
+    "uv run --locked python -m pytest -q",
+    "python3 -m pip install -e .",
+    "/opt/venv/bin/python -u scripts/run_eval.py --episodes 1",
+    "python setup.py install",
+    "bash scripts/run_train.sh",
+    "timeout 600 make -j8 > /dev/stderr",
+    "sudo apt-get install ffmpeg",
+    "if ! make; then echo failed; fi",
+    "out=$(pip install x 2>&1); echo \"$out\"",
+    "torchrun --nproc_per_node 2 train.py",
+    "docker exec -it -w /ws some-ctr pytest tests",
+    "docker run --rm --gpus all -v $PWD:/ws img:latest python train.py",
+    "docker exec some-ctr bash -lc 'cd /ws && pip install -e .'",
+    "docker exec some-ctr bash -lc 'cat setup.py; pip install -e .'",
+    "docker exec -i some-ctr bash <<'EOF'\ncd /ws\npip install -e .\nEOF",
+    "nohup setsid python train.py \\\n  --steps 10",
+    "# don't stop here\ngit clone https://github.com/x/y",
+    'COMPOSE="docker compose -p rc-x -f docker/y.yaml"\n$COMPOSE up -d --build',
+    'export PY=/opt/venv/bin/python; "${PY}" -m pytest -q',
+    'OUT="$(make check 2>&1)"; echo "$OUT"',
+])
+def test_fold_still_folds_every_way_of_running_a_noisy_program(tmp_path, command):
+    out = fold(command, MEDIUM, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    assert "500 lines" in out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+    assert [p.read_text() for p in (tmp_path / "tool-output").iterdir()] == [MEDIUM]
+
+
 def test_fold_leaves_short_output_alone(tmp_path):
     assert fold("docker compose build", "Successfully built\n",
                 env={"CLAUDE_PLUGIN_DATA": str(tmp_path)}) is None

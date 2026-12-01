@@ -2,7 +2,7 @@
 """Policy server for TODO(nautilus): policy name.
 
 Scaffold from the nautilus `serve-policy` skill; `scripts/check_policy_server.py`
-fails while any `TODO(nautilus)` remains. `spec()` declares what the checkpoint
+fails while any placeholder remains. `spec()` declares what the checkpoint
 needs and the client converts to it, so do not resize, transpose or flip here,
 and do not add a second server for a second benchmark.
 
@@ -55,11 +55,9 @@ POLICY_ID = "TODO(nautilus)"  # stable identifier for the run record
 CHECKPOINT_DEFAULT = "TODO(nautilus)"  # path or HF id; "" when none was released
 ACTION_DIM = 0  # TODO(nautilus): width of one action row
 HORIZON = 0  # TODO(nautilus): rows the model predicts per call; 1 if single-step
-# TODO(nautilus): leading rows a client should execute before asking again —
-# the method's own replan cadence (openpi spells it `replan_steps`). Take it
-# from the paper or the repository's own eval client, NEVER from HORIZON:
-# predicting 50 rows and executing all 50 is open-loop control. 1 is safe for
-# any policy (re-query every step) but pays an inference per control step.
+# TODO(nautilus): leading rows a client should execute before asking again, the
+# replan cadence the method was evaluated with. Take it from the paper or the
+# repository's own eval client, never from HORIZON. Keep 1 when neither states it.
 EXECUTE_HORIZON = 1
 CONTROL_DT = 0.0  # TODO(nautilus): seconds between rows, i.e. 1 / control_hz
 ACTION_SPACE = "TODO(nautilus)"  # e.g. osc_pose_delta, joint_position_abs
@@ -68,8 +66,8 @@ ACTION_SPACE = "TODO(nautilus)"  # e.g. osc_pose_delta, joint_position_abs
 def first_of(offered: Mapping[str, Any], *names: str) -> str:
     """The first of `names` the client declared — this policy's alias table.
 
-    Returning "" leaves the complaint to the library, which then names the
-    unbound input and lists what the client actually offered.
+    With "", the library tries the policy-side key, then refuses the handshake,
+    naming the unbound input and listing what the client offered.
     """
     return next((name for name in names if name in offered), "")
 
@@ -137,8 +135,8 @@ class Policy(BasePolicy):
             high=None,  # TODO(nautilus)
             recommended_execute_horizon=EXECUTE_HORIZON,
             merge="latest_only",  # TODO(nautilus): see references/contract-fields.md
-            # TODO(nautilus): slot names when `dim` is narrower than the
-            # environment's action vector, e.g. ("eef_pos:3", "eef_rot:3", "gripper:1").
+            # TODO(nautilus): name every slot with its unit, widths summing to
+            # `dim`, e.g. ("joint_pos_rad:6", "gripper_0closed_1open:1").
             layout=None,
         )
         return obs_spec, action_spec
@@ -167,7 +165,7 @@ class Policy(BasePolicy):
 
         Returns:
             `(HORIZON, ACTION_DIM)` float32, row 0 being the action for the step
-            the observation came from, in physical un-normalised units.
+            the observation came from, as `spec()` declares them.
         """
         frame = obs.frame("image")  # (H, W, C) uint8 RGB, guaranteed
         state = obs.state["state"][0, -1]  # (dim,) float32, most recent step
@@ -177,22 +175,21 @@ class Policy(BasePolicy):
         # un-normalisation the checkpoint requires.
         chunk = np.zeros((HORIZON, ACTION_DIM), dtype=np.float32)
 
-        # TODO(nautilus): apply the model's own output conventions here — the
-        # gripper sign or [0,1]->[-1,1] rescale it was trained with. Anything
-        # that belongs to the *environment* instead belongs in the contract.
+        # TODO(nautilus): convert the model's own output conventions to the
+        # declared space and slots here, gripper range and sign included. Anything that
+        # belongs to the *environment* instead belongs in the contract.
         return chunk
 
 
 class ServingRecord(BasePolicy):
     """Delegates everything and records what was served (sessions, episodes,
-    inferences, latency) to `.nautilus/serving-session.json`, rewritten as the
-    run proceeds. A wrapper rather than counters in `Policy`, because
-    bookkeeping wedged between `TODO(nautilus)` markers gets edited out."""
+    inferences, latency) to `.nautilus/serving-session.json`. It is written at
+    startup, on `spec()`, `reset()` and `close()`, and after every inference.
+    Leave it as it is."""
 
-    def __init__(self, inner: BasePolicy, path: Path, *, flush_every: int = 50) -> None:
+    def __init__(self, inner: BasePolicy, path: Path) -> None:
         self._inner = inner
         self._path = path
-        self._flush_every = max(1, flush_every)
         self._lock = threading.Lock()
         self._started = time.time()
         self._sessions = 0
@@ -219,6 +216,7 @@ class ServingRecord(BasePolicy):
     def reset(self, request: ResetRequest | None = None) -> Mapping[str, Any]:
         with self._lock:
             self._episodes += 1
+        self._write()
         return self._inner.reset(request)
 
     def get_action(self, obs: Observation, **kwargs: Any) -> NDArray[np.float32]:
@@ -230,9 +228,7 @@ class ServingRecord(BasePolicy):
             with self._lock:
                 self._inferences += 1
                 self._latencies.append(dt)
-                due = self._inferences % self._flush_every == 0
-            if due:
-                self._write()
+            self._write()
 
     def close(self) -> None:
         self._write()
@@ -240,35 +236,35 @@ class ServingRecord(BasePolicy):
 
     # -- the record -----------------------------------------------------
     def _snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            lat = sorted(self._latencies)
-            n = len(lat)
-            def pct(q: float) -> float | None:
-                return round(lat[min(n - 1, int(q * n))], 3) if n else None
-            return {
-                "policy": POLICY_ID,
-                "started_at": datetime.fromtimestamp(self._started, timezone.utc).isoformat(),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-                "uptime_seconds": round(time.time() - self._started, 3),
-                "sessions": self._sessions,
-                "episodes": self._episodes,
-                "inferences": self._inferences,
-                "last_client_at": (
-                    datetime.fromtimestamp(self._last_client, timezone.utc).isoformat()
-                    if self._last_client else None
-                ),
-                "latency_ms": {"p50": pct(0.50), "p95": pct(0.95),
-                               "max": round(lat[-1], 3) if n else None},
-            }
+        self._latencies.sort()  # kept sorted, so this stays cheap on a long run
+        lat = self._latencies
+        n = len(lat)
+        def pct(q: float) -> float | None:
+            return round(lat[min(n - 1, int(q * n))], 3) if n else None
+        return {
+            "policy": POLICY_ID,
+            "started_at": datetime.fromtimestamp(self._started, timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "uptime_seconds": round(time.time() - self._started, 3),
+            "sessions": self._sessions,
+            "episodes": self._episodes,
+            "inferences": self._inferences,
+            "last_client_at": (
+                datetime.fromtimestamp(self._last_client, timezone.utc).isoformat()
+                if self._last_client else None
+            ),
+            "latency_ms": {"p50": pct(0.50), "p95": pct(0.95),
+                           "max": round(lat[-1], 3) if n else None},
+        }
 
     def _write(self) -> None:
-        # Best effort, always. A server that dies because it could not write
-        # its own statistics is a server that traded the run for a metric.
+        # Best effort: a failed write never stops the server.
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(self._snapshot(), indent=2) + "\n")
-            tmp.replace(self._path)
+            with self._lock:  # one writer at a time: they share `tmp`
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._path.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(self._snapshot(), indent=2) + "\n")
+                tmp.replace(self._path)
         except OSError as exc:
             log.debug("serving record not written: %s", exc)
 

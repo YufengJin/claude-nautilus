@@ -156,10 +156,13 @@ def render(
         dataset_spec["batch_schema"],
         p_gripper=p_gripper,
         b_gripper=b_gripper,
+        nested=training.get("batch_structure") == "nested",
     )
 
     # Outer filename
-    if dataset_spec["source"] == "benchmark-native":
+    if out_path is not None:
+        rendered_filename = Path(out_path).name
+    elif dataset_spec["source"] == "benchmark-native":
         rendered_filename = (
             f"train_{_module_safe(dataset_spec.get('linked_benchmark') or dataset_spec['name'])}.py"
         )
@@ -174,7 +177,7 @@ def render(
         template_name = "train_benchmark.py.template"
     template = (TEMPLATES_DIR / template_name).read_text()
 
-    # Hydra mode: the stem is already module-safe (see _module_safe).
+    # Hydra mode: the target is this file, under the repo's scripts/.
     adapter_target = f"scripts.{Path(rendered_filename).stem}.NautilusAdapterDataset"
 
     # v2: pull optional spec extensions
@@ -232,7 +235,11 @@ def main():
 
     pspec = json.loads(Path(args.policy_spec).read_text())
     dspec = json.loads(Path(args.dataset_spec).read_text())
-    render(pspec, dspec, args.p_repo_root, Path(args.out))
+    try:
+        render(pspec, dspec, args.p_repo_root, Path(args.out))
+    except render_mapper.MapperUnsolvable as e:
+        print(f"MapperUnsolvable: {e}\n{e.diff_report}")
+        sys.exit(1)
     print(f"[render_train_script] wrote {args.out}")
 
 

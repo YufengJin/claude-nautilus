@@ -7,19 +7,24 @@ Subcommands:
 
 Detects Python version, CUDA (from torch+cuXXX), and C++-extension packages,
 then builds an nvidia/cuda base image. CPU-only projects are not supported.
-Only supports uv-managed Python projects; refuses conda/poetry/pipenv setups
-that lack a pyproject.toml / uv.lock / requirements.txt / setup.py.
+Installs with uv only. Refuses a conda/poetry/pipenv setup that has no
+pyproject.toml / uv.lock / requirements.txt / setup.py. Without any of these
+files, `render` needs the install steps of install_plan.json.
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import os
 import re
 import shlex
 import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+from repo_deps import dependency_texts, plan_commands, read_install_plan_json
 
 try:
     import tomllib
@@ -37,8 +42,8 @@ DRIVER_TO_CUDA_MAX = {
     535: "12.2",
     545: "12.3",
     550: "12.4",
-    555: "12.6",
-    565: "12.7",
+    555: "12.5",
+    560: "12.6",
     570: "12.8",
     580: "13.0",
 }
@@ -64,15 +69,25 @@ TEMPLATES_DIR = PLUGIN_ROOT / "skills" / "dockerize-repo" / "assets"
 if not TEMPLATES_DIR.is_dir():
     raise SystemExit(f"render_base.py: templates directory not found: {TEMPLATES_DIR}")
 
+# (template, output, text that every render of it contains and that marks the file as ours)
 TEMPLATE_FILES = [
-    ("Dockerfile.template", "Dockerfile"),
-    ("entrypoint.sh.template", "entrypoint.sh"),
-    ("check_prereqs.sh.template", "check_prereqs.sh"),
-    ("docker-compose.headless.yaml.template", "docker-compose.headless.yaml"),
-    ("docker-compose.x11.yaml.template", "docker-compose.x11.yaml"),
+    ("Dockerfile.template", "Dockerfile", "(uv-managed Python environment)"),
+    ("entrypoint.sh.template", "entrypoint.sh", "/tmp/entrypoint_done"),
+    ("check_prereqs.sh.template", "check_prereqs.sh",
+     "# Check host prerequisites for this project's Docker environment."),
+    ("docker-compose.headless.yaml.template", "docker-compose.headless.yaml",
+     "# Headless mode: no GUI, for training / serving / testing."),
+    ("docker-compose.x11.yaml.template", "docker-compose.x11.yaml",
+     "# X11 mode: supports GUI display ("),
 ]
+ISAACGYM_SETUP = ("setup.sh.isaacgym.template", "setup.sh", "# One-shot IsaacGym setup for ")
+VULKAN_FILES = ("nvidia_icd.json", "nvidia_layers.json")
 
-EXECUTABLE_FILES = {"entrypoint.sh", "check_prereqs.sh"}
+# Only the rendered files name these, so one that the repo already ships under the
+# same name stays, and ours is written as `nautilus.<name>`.
+RENAMEABLE = ("Dockerfile", "entrypoint.sh", *VULKAN_FILES)
+
+EXECUTABLE_FILES = {"entrypoint.sh", "check_prereqs.sh", "setup.sh"}
 
 FORBIDDEN = {
     "environment.yml": "conda",
@@ -86,6 +101,7 @@ FORBIDDEN = {
 @dataclass
 class Probe:
     project_name: str = ""
+    package_name: str = ""  # the repo's own name; --project-name leaves it alone
     python_version: str = DEFAULT_PYTHON
     cuda_version: str = DEFAULT_CUDA
     cudnn_version: str = "cudnn8"
@@ -107,8 +123,9 @@ class Probe:
     #   has_third_party_sim    — informational; the plan should consider runtime_mounts
     #   is_jax_repo            — smoke tier 1 probes jax instead of torch
     quirks: list = None  # populated by probe_repo to list[str]
+    quirk_sources: dict = None  # {quirk: ["<file>: <text that triggered it>", ...]}
     torch_cuda_detected: bool = False
-    cuda_source: str = "default"  # "default" | "torch-pin" | "host-driver"
+    cuda_source: str = "default"  # "default" | "torch-pin" | "host-driver" | "override"
     cuda_tag_source: str = ""     # "hub-api" | "static-table" | "synthesized"
     readme_path: str = ""              # repo-relative path to primary README, "" if absent
     markdown_files: list = None        # repo-relative paths of all .md/.rst files (excluding vendored)
@@ -117,16 +134,46 @@ class Probe:
     existing_dockerfiles: list = None
 
 
-def _collect_dep_text(repo: Path) -> str:
-    parts: list[str] = []
-    for name in ("pyproject.toml", "requirements.txt", "uv.lock", "setup.py", "setup.cfg"):
-        p = repo / name
-        if p.is_file():
-            try:
-                parts.append(p.read_text(errors="replace"))
-            except OSError:
-                pass
-    return "\n".join(parts)
+_DEVEL_BASE = r"flash[-_]attn|\bapex\b|mamba[-_]ssm"
+QUIRK_PATTERNS = {
+    "has_flash_attn": r"flash[-_]attn",
+    "needs_render_libs": r"mujoco|robosuite|gymnasium|panda3d",
+    # pkg_resources users break with setuptools>=81
+    "needs_setuptools_pin": r"\bsapien\b|mujoco.?py|robosuite|rl.?games|isaacgym",
+    "needs_devel_base": _DEVEL_BASE,
+    # CUDA C++ extension builds need TORCH_CUDA_ARCH_LIST so PyTorch builds for
+    # the right SM.
+    "needs_torch_cuda_arch": _DEVEL_BASE,
+    # JAX-primary repos (e.g. loco-mujoco) often carry a CPU-only torch as a
+    # peripheral dep, so smoke tier 1 must probe jax instead. flax / optax exist
+    # only for JAX users; "jax and no torch" is added below.
+    "is_jax_repo": r"\bflax\b|\boptax\b",
+    # SAPIEN-family Vulkan rendering — needs NVIDIA ICD JSONs + libvulkan apt deps.
+    "needs_vulkan_icd": r"\bsapien\b|mani.?skill",
+    # IsaacGym Preview 4: closed-source sibling-mounted dep that locks the env stack.
+    "is_isaacgym": r"\bisaacgym\b",
+    # Third-party sim pinned via @rev (robosuite@v1.5.2, coppeliasim@..., etc.) —
+    # informational only; this dep may need a runtime_mount rather than a
+    # build-time clone.
+    "has_third_party_sim": r"(robosuite|gymnasium-robotics|coppeliasim|robocasa)\s*@\s*[\w.]+",
+}
+
+
+def _find_quirks(repo: Path) -> dict[str, list[str]]:
+    """{quirk: ["<file>: <matched text>", ...]}, from the dependency files and the plan."""
+    texts = {**dependency_texts(repo), "install_plan.json": plan_commands(repo)}
+
+    def matches(pattern: str) -> list[str]:
+        return sorted({f"{name}: {m[0]}" for name, text in texts.items()
+                       for m in re.finditer(pattern, text, re.IGNORECASE)})
+
+    found = {quirk: matches(pattern) for quirk, pattern in QUIRK_PATTERNS.items()}
+    if not found["is_jax_repo"] and not matches(r"\btorch\b|\bpytorch\b"):
+        found["is_jax_repo"] = matches(r"\bjax\b|\bjaxlib\b")
+    if found["is_isaacgym"]:
+        # IsaacGym ships pre-built wheels, no C++ ext build.
+        found["needs_devel_base"] = found["needs_torch_cuda_arch"] = []
+    return {quirk: sources for quirk, sources in found.items() if sources}
 
 
 def _parse_python_version(text: str) -> str | None:
@@ -246,7 +293,6 @@ def _find_existing_dockerfiles(repo: Path) -> list[str]:
 def probe_repo(repo: Path) -> Probe:
     p = Probe()
     p.markdown_files = []
-    p.quirks = []
     p.existing_dockerfiles = []
     p.project_name = repo.resolve().name
     p.has_pyproject = (repo / "pyproject.toml").is_file()
@@ -264,8 +310,9 @@ def probe_repo(repo: Path) -> Probe:
                 p.project_name = str(name)
         except Exception:
             pass
+    p.package_name = p.project_name
 
-    dep_text = _collect_dep_text(repo)
+    dep_text = "\n".join(dependency_texts(repo).values())
 
     py = _parse_python_version(dep_text)
     if py:
@@ -288,65 +335,19 @@ def probe_repo(repo: Path) -> Probe:
     except (ValueError, IndexError):
         p.cudnn_version = "cudnn8"
 
-    if re.search(r"flash[-_]attn|\bapex\b|mamba[-_]ssm", dep_text, re.IGNORECASE):
+    p.quirk_sources = _find_quirks(repo)
+    p.quirks = list(p.quirk_sources)
+    if "needs_devel_base" in p.quirks:
         p.cuda_variant = "devel"
-    if re.search(r"flash[-_]attn", dep_text, re.IGNORECASE):
-        p.quirks.append("has_flash_attn")
-
-    if re.search(r"mujoco|robosuite|gymnasium|panda3d", dep_text, re.IGNORECASE):
-        p.quirks.append("needs_render_libs")
-
-    # pkg_resources users break with setuptools>=81 (sapien/mujoco-py/robosuite/rl-games/isaacgym)
-    if re.search(r"\bsapien\b|mujoco.?py|robosuite|rl.?games|isaacgym", dep_text, re.IGNORECASE):
-        p.quirks.append("needs_setuptools_pin")
-
-    if p.cuda_variant == "devel":
-        p.quirks.append("needs_devel_base")
-        # CUDA C++ extension builds (flash-attn / apex / mamba-ssm / curobo / pytorch3d)
-        # need TORCH_CUDA_ARCH_LIST so PyTorch builds for the right SM.
-        p.quirks.append("needs_torch_cuda_arch")
-
-    # JAX-primary repos (e.g. loco-mujoco) often carry a CPU-only torch as a
-    # peripheral dep, so smoke tier 1 must probe jax instead. flax / optax exist
-    # only for JAX users; otherwise "jax and no torch".
-    has_torch = bool(re.search(r"\btorch\b|\bpytorch\b", dep_text, re.IGNORECASE))
-    has_jax = bool(re.search(r"\bjax\b|\bjaxlib\b", dep_text, re.IGNORECASE))
-    has_jax_ecosystem = bool(re.search(r"\bflax\b|\boptax\b", dep_text, re.IGNORECASE))
-    if has_jax_ecosystem or (has_jax and not has_torch):
-        p.quirks.append("is_jax_repo")
-
-    # SAPIEN-family Vulkan rendering — needs NVIDIA ICD JSONs + libvulkan apt deps.
-    # ManiSkill3 verified against driver 570 / cuda:12.8-runtime; without these
-    # files SAPIEN's RenderSystem(cuda) raises 'Failed to find a supported physical
-    # device "cuda:0"' even though nvidia-smi works.
-    if re.search(r"\bsapien\b|mani.?skill", dep_text, re.IGNORECASE):
-        p.quirks.append("needs_vulkan_icd")
-
-    # IsaacGym Preview 4: closed-source sibling-mounted dep that locks the env stack.
-    # Renderer takes over the whole base-image / Python / mount chain when this fires.
-    if re.search(r"\bisaacgym\b", dep_text, re.IGNORECASE):
-        p.quirks.append("is_isaacgym")
+    if "is_isaacgym" in p.quirks:
         # IsaacGym Preview 4 requires this exact stack — override anything we
         # detected from pyproject. CLI overrides (--python / --cuda) still win.
         p.python_version = "3.8"
         p.cuda_version = "11.8"
+        p.cuda_source = "override"
         p.cudnn_version = "cudnn8"
         p.cuda_variant = "runtime"
         p.ubuntu_version = "20.04"
-        # Drop needs_devel_base + needs_torch_cuda_arch if they were synthesised
-        # before is_isaacgym fired — IsaacGym ships pre-built wheels, no C++ ext build.
-        for q in ("needs_devel_base", "needs_torch_cuda_arch"):
-            if q in p.quirks:
-                p.quirks.remove(q)
-
-    # Third-party sim pinned via @rev (robosuite@v1.5.2, coppeliasim@..., etc.) —
-    # informational only; signals InstallationPlan extractor that this dep may
-    # need a runtime_mount rather than a build-time clone.
-    if re.search(
-        r"(robosuite|gymnasium-robotics|coppeliasim|robocasa)\s*@\s*[\w.]+",
-        dep_text, re.IGNORECASE,
-    ):
-        p.quirks.append("has_third_party_sim")
 
     return p
 
@@ -364,6 +365,7 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
     out = out_dir / "probe.json"
     payload = {
         "project_name": p.project_name,
+        "package_name": p.package_name,
         "python_version": p.python_version,
         "cuda_version": p.cuda_version,
         "cudnn_version": p.cudnn_version,
@@ -374,6 +376,7 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
         "has_setup_py": p.has_setup_py,
         "has_requirements": p.has_requirements,
         "quirks": list(p.quirks or []),
+        "quirk_sources": dict(p.quirk_sources or {}),
         "torch_cuda_detected": p.torch_cuda_detected,
         "cuda_source": p.cuda_source,
         "cuda_tag_source": p.cuda_tag_source,
@@ -396,27 +399,11 @@ def read_probe_json(repo: Path) -> dict | None:
         return None
 
 
-def read_install_plan_json(repo: Path) -> dict | None:
-    """Load <repo>/.nautilus/install_plan.json if present; return None otherwise.
-
-    The plan is written by the dockerize-repo skill after reading README + markdown
-    (see skills/dockerize-repo/references/install-plan.md). When absent, the
-    renderer falls back to an install block derived from the probe alone.
-    """
-    p = repo / ".nautilus" / "install_plan.json"
-    if not p.is_file():
-        return None
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def _probe_from_dict(d: dict) -> Probe:
     """Reconstruct Probe from probe.json (used by `render` subcommand)."""
     p = Probe()
     for fld in (
-        "project_name", "python_version", "cuda_version", "cudnn_version",
+        "project_name", "package_name", "python_version", "cuda_version", "cudnn_version",
         "cuda_variant", "ubuntu_version", "has_uv_lock", "has_pyproject",
         "has_setup_py", "has_requirements", "torch_cuda_detected", "cuda_source",
         "cuda_tag_source", "readme_path",
@@ -424,6 +411,7 @@ def _probe_from_dict(d: dict) -> Probe:
         if fld in d:
             setattr(p, fld, d[fld])
     p.quirks = list(d.get("quirks") or [])
+    p.quirk_sources = dict(d.get("quirk_sources") or {})
     p.markdown_files = list(d.get("markdown_files") or [])
     p.existing_dockerfiles = list(d.get("existing_dockerfiles") or [])
     return p
@@ -749,9 +737,11 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     text = template_text
 
     slug = _slug(p.project_name)
-    # Python import name: project slug with `-` → `_`. Used by install.md for
-    # the editable-install sanity check and by setup.sh for the post-up smoke.
-    import_name = re.sub(r"[^A-Za-z0-9]+", "_", p.project_name).strip("_") or slug.replace("-", "_")
+    # Python import name: the repo's package name with `-` → `_`. Used by install.md
+    # for the editable-install sanity check and by setup.sh for the post-up smoke.
+    import_name = re.sub(
+        r"[^A-Za-z0-9]+", "_", p.package_name or p.project_name
+    ).strip("_") or slug.replace("-", "_")
 
     # Plan-driven slots (no-op if template lacks the placeholder)
     install_block = _render_install_block(plan, p)
@@ -766,7 +756,7 @@ def render_file(template_text: str, p: Probe, plan: dict | None = None) -> str:
     extra_apt_pkgs = []
     if plan and plan.get("system_apt_packages"):
         extra_apt_pkgs.extend(
-            pkg for pkg in plan["system_apt_packages"]
+            shlex.quote(pkg) for pkg in plan["system_apt_packages"]
             if pkg not in _DOCKERFILE_BASE_APT_PKGS
         )
 
@@ -854,6 +844,7 @@ def _print_probe(p: Probe) -> None:
     cuda_note = {
         "torch-pin":   "  (from torch+cuXXX in dep files)",
         "host-driver": "  (from host nvidia-smi driver capability — no torch dep pinned)",
+        "override":    "  (set by --cuda or the is_isaacgym quirk)",
         "default":     "  (static default; no torch+cuXXX, no host nvidia-smi)",
     }.get(p.cuda_source, "")
     print(f"  python_version:    {p.python_version}")
@@ -872,6 +863,8 @@ def _print_probe(p: Probe) -> None:
     print(f"  has_setup_py:      {p.has_setup_py}")
     print(f"  has_requirements:  {p.has_requirements}")
     print(f"  quirks:            {p.quirks or []}")
+    for quirk, sources in (p.quirk_sources or {}).items():
+        print(f"    {quirk}: {', '.join(sources)}")
     print(f"  readme_path:       {p.readme_path or '(none)'}")
     print(f"  markdown_files:    {len(p.markdown_files or [])} indexed")
     if p.existing_dockerfiles:
@@ -885,18 +878,18 @@ def _print_probe(p: Probe) -> None:
 # ============================================================================
 
 def _validate_repo_signals(repo: Path) -> None:
-    """Common gate: must have at least one uv signal; warn on conda/poetry/pipenv coexistence."""
+    """Refuse conda/poetry/pipenv alone; warn when one is there beside uv/pip files."""
     has_uv_signals = any(
         (repo / f).is_file() for f in
         ("uv.lock", "pyproject.toml", "requirements.txt", "setup.py")
     )
     forbidden = check_forbidden(repo)
 
-    if not has_uv_signals:
-        msg = f"error: {repo} contains no pyproject.toml/uv.lock/requirements.txt/setup.py."
-        if forbidden:
-            msg += f"\n       Detected {', '.join(forbidden)} — this skill only supports uv. Migrate first."
-        sys.exit(msg)
+    if forbidden and not has_uv_signals:
+        sys.exit(
+            f"error: {repo} contains no pyproject.toml/uv.lock/requirements.txt/setup.py.\n"
+            f"       Detected {', '.join(forbidden)} — this skill only supports uv. Migrate first."
+        )
 
     if forbidden:
         print(
@@ -913,100 +906,101 @@ def _apply_cli_overrides(p: Probe, args) -> None:
         p.python_version = args.python
     if getattr(args, "cuda", None):
         p.cuda_version = args.cuda
+        p.cuda_source = "override"
         try:
             p.cudnn_version = "cudnn9" if int(args.cuda.split(".")[0]) >= 12 else "cudnn8"
         except (ValueError, IndexError):
             pass
     if getattr(args, "cuda_variant", None):
         p.cuda_variant = args.cuda_variant
-        if args.cuda_variant == "devel" and "needs_devel_base" not in (p.quirks or []):
-            p.quirks.append("needs_devel_base")
-        if args.cuda_variant == "devel" and "needs_torch_cuda_arch" not in (p.quirks or []):
-            p.quirks.append("needs_torch_cuda_arch")
+        for quirk in ("needs_devel_base", "needs_torch_cuda_arch"):
+            if args.cuda_variant == "devel" and quirk not in p.quirks:
+                p.quirks.append(quirk)
+                p.quirk_sources[quirk] = ["--cuda-variant devel"]
+
+
+_PRESERVE_MARKER = re.compile(r"\s*(?:#|//)\s*nautilus-preserve-(begin|end)\b")
 
 
 def _preserve_user_blocks(rendered: str, existing_path: Path) -> str:
-    """Preserve user-edited blocks across a `--force` re-render.
+    """Carry user-edited blocks across a `--force` re-render.
 
-    Scans existing file for `# nautilus-preserve-begin` / `# nautilus-preserve-end`
-    sentinel pairs (the begin/end tokens may also be `// nautilus-preserve-begin`
-    or any line containing the literal string). Each block from the existing file
-    is merged into the rendered output:
-
-      - If rendered has matching sentinel pairs (same count or fewer): pair-wise
-        replace rendered's block content with existing's.
-      - If rendered has fewer pairs (e.g. user added a block where template has
-        none): the unmatched existing blocks are appended at the end of rendered
-        under a `# Preserved across --force re-render` header.
-
-    No-op when existing file doesn't exist or contains no sentinel pairs.
+    A block runs from a `# nautilus-preserve-begin` comment line to the next
+    `# nautilus-preserve-end` one (`//` comments work too). It goes back above the
+    line below it, or else below the nearest line above it, that the new render
+    still has.
     """
     if not existing_path.is_file():
         return rendered
 
-    BEGIN, END = "nautilus-preserve-begin", "nautilus-preserve-end"
-    existing_text = existing_path.read_text()
-    if BEGIN not in existing_text:
-        return rendered
+    kept: list[str] = []  # existing lines outside any block
+    blocks: list[tuple[int, list[str]]] = []  # (kept lines above it, its lines)
+    block: list[str] | None = None
+    for line in existing_path.read_text().split("\n"):
+        m = _PRESERVE_MARKER.match(line)
+        if block is None and m and m[1] == "begin":
+            block = []
+        if block is None:
+            kept.append(line)
+            continue
+        block.append(line)
+        if m and m[1] == "end":
+            blocks.append((len(kept), block))
+            block = None
 
-    def _extract(text: str) -> list[str]:
-        out, lines, i = [], text.splitlines(keepends=True), 0
-        while i < len(lines):
-            if BEGIN in lines[i]:
-                start, j = i, i + 1
-                while j < len(lines) and END not in lines[j]:
-                    j += 1
-                if j < len(lines):
-                    out.append("".join(lines[start:j + 1]))
-                    i = j + 1
-                else:
-                    break
-            else:
-                i += 1
-        return out
-
-    existing_blocks = _extract(existing_text)
-    if not existing_blocks:
-        return rendered
-
-    rendered_blocks = _extract(rendered)
-    result = rendered
-    for r_block, e_block in zip(rendered_blocks, existing_blocks):
-        result = result.replace(r_block, e_block, 1)
-
-    extra = existing_blocks[len(rendered_blocks):]
-    if extra:
-        if not result.endswith("\n"):
-            result += "\n"
-        result += "\n# Preserved across `--force` re-render:\n"
-        result += "\n".join(extra)
-        if not result.endswith("\n"):
-            result += "\n"
-    return result
+    out = rendered.split("\n")
+    matches = difflib.SequenceMatcher(None, kept, out, autojunk=False).get_matching_blocks()
+    for above, block in reversed(blocks):
+        at = 0
+        for a, b, size in matches:
+            if size and a <= above:
+                at = b + min(size, above - a)
+        out[at:at] = block
+    return "\n".join(out)
 
 
 def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> None:
-    """Render every template into <repo>/docker/."""
+    """Render every template into <repo>/docker/, replacing only files of an earlier render."""
     out_dir = repo / "docker"
-    if out_dir.exists() and not force:
-        sys.exit(f"\nerror: {out_dir} already exists. Pass --force to overwrite.")
+    quirks = set(p.quirks or [])
+    templates = TEMPLATE_FILES + ([ISAACGYM_SETUP] if "is_isaacgym" in quirks else [])
+    marks = {name: mark for _, name, mark in templates}
+    verbatim = {name: (TEMPLATES_DIR / "vulkan" / name).read_text()
+                for name in VULKAN_FILES if "needs_vulkan_icd" in quirks}
+
+    def is_ours(name: str, path: Path) -> bool:
+        if path.is_symlink() or not path.is_file():  # we write neither links nor directories
+            return False
+        text = path.read_text(errors="replace")
+        return marks[name] in text if name in marks else text == verbatim[name]
+
+    names: dict[str, str] = {}
+    for name in [*marks, *verbatim]:
+        for target in (name, f"nautilus.{name}")[:1 + (name in RENAMEABLE)]:
+            if not os.path.lexists(out_dir / target) or is_ours(name, out_dir / target):
+                names[name] = target
+                break
+        else:
+            sys.exit(f"\nerror: the repo has its own docker/{name}, a name the renderer needs, "
+                     "and the renderer replaces only files it wrote.\n       Nothing was written.")
+    if not force and any((out_dir / names[name]).exists() for name in marks):
+        sys.exit(f"\nerror: {out_dir} holds an earlier render. Pass --force to overwrite it.")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    quirks = set(p.quirks or [])
     all_unresolved: set[str] = set()
     print()
-    for tpl_name, out_name in TEMPLATE_FILES:
-        tpl_path = TEMPLATES_DIR / tpl_name
-        if not tpl_path.is_file():
-            sys.exit(f"error: template {tpl_path} missing")
-        rendered = render_file(tpl_path.read_text(), p, plan=plan)
+    _write_docker_env(out_dir, _slug(p.project_name))
+    for tpl_name, out_name, _ in templates:
+        rendered = render_file((TEMPLATES_DIR / tpl_name).read_text(), p, plan=plan)
 
         if out_name.startswith("docker-compose."):
             rendered = _apply_runtime_mounts_and_env(rendered, p, plan)
+        for name, target in names.items():
+            rendered = rendered.replace(f"docker/{name}", f"docker/{target}")
 
         all_unresolved.update(find_unresolved(rendered))
 
-        out_path = out_dir / out_name
+        out_path = out_dir / names[out_name]
         rendered = _preserve_user_blocks(rendered, out_path)
         out_path.write_text(rendered)
         if out_name in EXECUTABLE_FILES:
@@ -1014,32 +1008,9 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
             out_path.chmod(mode_bits | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"  wrote {out_path}")
 
-    # Conditional file writes (driven by quirks):
-    #   needs_vulkan_icd → docker/nvidia_icd.json + nvidia_layers.json (static)
-    #   is_isaacgym       → docker/setup.sh (rendered from template)
-    if "needs_vulkan_icd" in quirks:
-        vulkan_dir = TEMPLATES_DIR / "vulkan"
-        for fname in ("nvidia_icd.json", "nvidia_layers.json"):
-            src = vulkan_dir / fname
-            if not src.is_file():
-                sys.exit(
-                    f"error: Vulkan template {src} missing — required by needs_vulkan_icd quirk"
-                )
-            dst = out_dir / fname
-            dst.write_text(src.read_text())
-            print(f"  wrote {dst}")
-
-    if "is_isaacgym" in quirks:
-        tpl = TEMPLATES_DIR / "setup.sh.isaacgym.template"
-        if not tpl.is_file():
-            sys.exit(
-                f"error: IsaacGym setup.sh template {tpl} missing — required by is_isaacgym quirk"
-            )
-        rendered_setup = render_file(tpl.read_text(), p, plan=plan)
-        all_unresolved.update(find_unresolved(rendered_setup))
-        out_path = out_dir / "setup.sh"
-        out_path.write_text(rendered_setup)
-        out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    for name, text in verbatim.items():
+        out_path = out_dir / names[name]
+        out_path.write_text(text)
         print(f"  wrote {out_path}")
 
     if all_unresolved:
@@ -1047,35 +1018,39 @@ def _render_to_disk(repo: Path, p: Probe, plan: dict | None, force: bool) -> Non
         for ph in sorted(all_unresolved):
             print(f"  {ph}", file=sys.stderr)
 
-    _write_docker_env(out_dir, _slug(p.project_name))
-
 
 _DOCKER_ENV_MARKER = "# nautilus-managed defaults"
 _DOCKER_ENV_TEMPLATE = (
     "{marker} for docker compose.\n"
     "# To build under another tag, edit IMAGE only; leave the marker line.\n"
-    "IMAGE={slug}:local\n"
+    "IMAGE={image}\n"
 )
 
 
 def _write_docker_env(out_dir: Path, slug: str) -> None:
     """Write a default ``docker/.env`` so docker compose picks up ``IMAGE=`` automatically.
 
-    Idempotency: if the file already exists and was previously written by us
-    (first line contains ``_DOCKER_ENV_MARKER``), overwrite it with the fresh
-    default. If the file exists without the marker, leave it alone — the user
-    has their own .env we must not clobber.
+    If the file, or a link, exists without ``_DOCKER_ENV_MARKER`` on its first line,
+    leave it alone — the user has their own .env we must not clobber. With the marker,
+    rewrite it, keeping an IMAGE that was edited: one that is not the default in
+    the compose file of the previous render. Call this before overwriting that file.
     """
     env_path = out_dir / ".env"
-    if env_path.exists():
+    image = f"{slug}:local"
+    if os.path.lexists(env_path):
         try:
-            first_line = env_path.read_text().splitlines()[:1]
+            text = env_path.read_text()
         except OSError:
-            first_line = []
-        if not first_line or _DOCKER_ENV_MARKER not in first_line[0]:
+            text = ""
+        if _DOCKER_ENV_MARKER not in text.partition("\n")[0]:
             print(f"  kept user-owned {env_path} (no nautilus marker)")
             return
-    env_path.write_text(_DOCKER_ENV_TEMPLATE.format(marker=_DOCKER_ENV_MARKER, slug=slug))
+        compose = out_dir / "docker-compose.headless.yaml"
+        previous = compose.read_text() if compose.is_file() else ""
+        current = re.search(r"^IMAGE=(\S+)", text, re.MULTILINE)
+        if current and f"${{IMAGE:-{current[1]}}}" not in previous:
+            image = current[1]
+    env_path.write_text(_DOCKER_ENV_TEMPLATE.format(marker=_DOCKER_ENV_MARKER, image=image))
     print(f"  wrote {env_path}")
 
 
@@ -1109,6 +1084,19 @@ def do_render(args) -> None:
     _apply_cli_overrides(p, args)
 
     plan = read_install_plan_json(repo)
+    if (not (p.has_pyproject or p.has_uv_lock or p.has_requirements or p.has_setup_py)
+            and not (plan or {}).get("installation_steps")):
+        sys.exit(
+            f"error: {repo} has no dependency file, so install_plan.json must hold its\n"
+            f"       installation_steps, taken from its docs."
+        )
+    missing = {q: s for q, s in _find_quirks(repo).items() if q not in p.quirks}
+    if missing:
+        sys.exit(
+            f"error: probe.json lacks quirk(s) that the dependency files or the plan trigger:\n"
+            f"       {missing}\n"
+            f"       Run `probe` again with the same flags, then `render`."
+        )
     if plan is None:
         print(
             "note: no install_plan.json — falling back to the probe-only install block.",
@@ -1128,8 +1116,8 @@ def do_render(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="render_base.py", description=__doc__.split("\n")[0])
     parser.add_argument("cmd", choices=["probe", "render"])
-    parser.add_argument("repo", type=Path, help="Repo root (must contain pyproject.toml or requirements.txt)")
-    parser.add_argument("--force", action="store_true", help="Overwrite existing docker/")
+    parser.add_argument("repo", type=Path, help="Repo root")
+    parser.add_argument("--force", action="store_true", help="Overwrite an earlier render; never a file the repo ships")
     parser.add_argument("--python", help="Override Python version (e.g. 3.11)")
     parser.add_argument("--cuda", help="Override CUDA version (e.g. 12.1)")
     parser.add_argument("--cuda-variant", choices=["devel", "runtime"], help="Override CUDA base variant")

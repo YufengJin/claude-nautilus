@@ -32,7 +32,7 @@ def main():
         description="RL training dispatcher for {{PROJECT_NAME}}.",
         usage="python scripts/train_rl_policy.py --algo <name> [hydra_overrides...]",
     )
-    parser.add_argument("--algo", required=True, choices=list(ALGO_MAP.keys()),
+    parser.add_argument("--algo", choices=list(ALGO_MAP.keys()),
                         help="Algorithm selector")
     parser.add_argument("--list-algos", action="store_true", help="List supported algos and exit")
     args, hydra_overrides = parser.parse_known_args()
@@ -41,6 +41,8 @@ def main():
         for name, path in ALGO_MAP.items():
             print(f"  {name:<12} -> {path}")
         return
+    if args.algo is None:
+        parser.error("--algo is required")
 
     entry = REPO_ROOT / ALGO_MAP[args.algo]
     if not entry.is_file():

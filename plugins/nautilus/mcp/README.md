@@ -1,7 +1,7 @@
 # The nautilus registry
 
 A small, curated, read-only index of simulation benchmarks: for each one, a
-source pin, a published container image where there is one, and an
+source pin, a container image where there is one, and an
 observation/action spec precise enough for a policy to bind to without a
 hand-written adapter.
 
@@ -48,19 +48,23 @@ refused.
     …
 ```
 
-- `status: verified` means the image exists and the digest was read off it.
-  `image`, `image_id`, `image_digest`, `size` and `verified_at` are then all
-  required and non-empty. `list_benchmarks` shows only these by default.
-- `status: unverified` means there is no image yet. The source pin and any spec
-  are still usable, and packaging one is most of what is left.
+- `status: verified` means a maintainer built the image and verified it
+  locally. Whether it can be pulled is `image_pullable`'s answer alone.
+  A verified entry needs non-empty `image`, `image_id`, `image_digest`,
+  `size` and `verified_at`. `list_benchmarks` shows only these by default.
+- `status: unverified` means no maintainer has verified an image; a submitted
+  entry may already name one. The source pin and any spec are still usable.
 - `spec: <name>` points at `specs/benchmarks/<name>.json`, which must exist and
   validate. `spec: null` requires a `spec_absent_reason` that
   `get_benchmark_spec` returns verbatim.
-- `image_pullable: false` (with `pullability_checked_at`, and optionally a
-  `build` block recording a verified rebuild command) makes `lookup_benchmark`
-  return an `image_hint` to rebuild from the entry's own pin.
+- `image_pullable` is `true`, `false`, or absent when not checked. `false`
+  (with `pullability_checked_at`, and optionally a `build` block recording a
+  verified rebuild command) makes `lookup_benchmark` return an `image_hint` to
+  rebuild from the entry's own pin.
 - Dates are quoted. Unquoted `2026-05-03` is a `datetime.date` to PyYAML, and a
-  plain `json.dumps` of the entry then raises `TypeError`.
+  plain `json.dumps` of the entry then raises `TypeError`. `github`, `branch`,
+  `commit` and `user_id` must read back as strings, so a `1.10` or an all-digit
+  commit is quoted too.
 
 `lib/ci/validate_registry.py` enforces all of that, plus: no orphan spec files,
 every spec carries a `provenance` block, every spec's `benchmark_name` matches
@@ -92,7 +96,7 @@ python3 lib/registry/registry_submit.py --name <name> --user-id <gh-user> \
     --github <url> --branch <branch> --commit <sha> --category il \
     --docker-user <hub-user> --image-digest sha256:<...> \
     --spec <name>                        # or --spec-absent-reason "<why>"
-# once the image is pushed and pullable
+# once the image is built and verified locally
 python3 lib/registry/registry_verify.py --name <name>
 python3 lib/ci/validate_registry.py
 ```
@@ -148,13 +152,7 @@ passed through literally:
 }
 ```
 
-**OpenHands** is the awkward one. Its documented mechanism for an AgentSkills
-skill is a `.mcp.json` sibling to `SKILL.md`, and one is shipped: every skill
-directory carries a symlink to `mcp/nautilus/openhands.mcp.json`, which uses the
-`${SKILL_ROOT}` variable OpenHands expands. That declaration is parsed and
-validated on skill load — but on the SDK version tested here, `Skill.mcp_tools`
-is stored and never attached to the agent, so it does nothing yet. What works
-today is the CLI:
+**OpenHands** is registered through its CLI:
 
 ```bash
 openhands mcp add nautilus --transport stdio -- \
@@ -162,8 +160,10 @@ openhands mcp add nautilus --transport stdio -- \
 ```
 
 which writes `$OPENHANDS_PERSISTENCE_DIR/mcp.json` (default `~/.openhands/`).
-The shipped symlinks cost nothing and start working the moment the SDK honours
-them.
+The skills that query the registry also ship a `.mcp.json` beside `SKILL.md`,
+where OpenHands looks for a skill's own servers: a symlink to
+`mcp/nautilus/openhands.mcp.json`, which uses the `${SKILL_ROOT}` variable
+OpenHands expands. It does not replace the CLI registration.
 
 No skill requires the registry to finish its work. If the tools are absent, say
 so once and carry on.

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """A policy server built entirely out of the benchmark's own spec.
 
-It returns random actions, so it proves nothing about behaviour. What it proves
-is that the spec is true: it demands 224x224 top-down RGB from whatever the spec
-says the cameras really are, so the client's declared origin, layout and colour
-are all exercised by the conversion path, and it returns a chunk shaped by the
-spec's own action block. If `run_eval.py` cannot complete one episode against
-this, the spec and the environment disagree and no real policy would fare better.
+It returns random actions, so it proves nothing about behaviour. It demands
+224x224 top-down RGB (gray from a gray camera) from whatever the spec says the
+cameras really are, which runs the client's conversion path, and it returns a
+chunk shaped by the spec's own action block. references/smoke-tests.md in the
+package-benchmark skill (L3) says what a completed episode shows and what it
+cannot.
 
 Nothing benchmark-specific is hard-coded here. Copy it verbatim.
 
@@ -14,7 +14,7 @@ Nothing benchmark-specific is hard-coded here. Copy it verbatim.
 
 Then, in the same container:
 
-    python scripts/run_eval.py --policy-addr 127.0.0.1:8000 --episodes 1
+    python scripts/run_eval.py --policy-addr 127.0.0.1:8000 --max-tasks 1 --episodes 1
 
 Requires `policy-websocket` (installed by the benchmark's Dockerfile) and numpy.
 """
@@ -74,12 +74,13 @@ class SpecStubPolicy(BasePolicy):
                 continue
             # Deliberately different from what the client declared: this is what
             # drives the resize, the BGR conversion and the vertical flip.
+            gray = image["color"] == "gray"
             cameras[key] = CameraSpec(
                 source=name,
-                shape=(self.resize, self.resize, 3),
+                shape=(self.resize, self.resize, 1 if gray else 3),
                 dtype=np.dtype("uint8"),
                 layout="HWC",
-                color="rgb",
+                color="gray" if gray else "rgb",
                 origin="upper",
             )
 
@@ -112,10 +113,8 @@ class SpecStubPolicy(BasePolicy):
             dtype=np.dtype("<f4"),
             low=_bound(action["low"], dim, -1.0),
             high=_bound(action["high"], dim, 1.0),
-            # Never half the horizon: a client that hardcodes a 0.5 refetch
-            # threshold is indistinguishable from one that honours this
-            # field when the recommendation IS half. A fifth (pi05's real
-            # 5-of-50 cadence) keeps that bug class visible to stub runs.
+            # Well below the horizon: executing this many rows differs from
+            # executing half or all of a chunk.
             recommended_execute_horizon=max(1, self.horizon // 5),
             merge="weighted_average",
             layout=tuple(action.get("layout") or ()) or None,
@@ -126,9 +125,7 @@ class SpecStubPolicy(BasePolicy):
         return PolicyInfo(id=f"stub:{self.spec_doc['benchmark_name']}", checkpoint=None, version="1")
 
     def reset(self, request: Any = None) -> dict[str, Any]:
-        """Restart the walk. Without this, episode two begins from episode
-        one's terminal action -- possibly parked on an action-space boundary --
-        and L3 outcomes become order-dependent."""
+        """Restart the walk, so an episode does not depend on the one before."""
         self._position = None
         seed = getattr(request, "seed", None)
         if seed is not None:
@@ -141,13 +138,8 @@ class SpecStubPolicy(BasePolicy):
     def get_action(self, obs: Observation, **kwargs: Any) -> NDArray[np.float32]:
         """A bounded random walk inside the declared bounds.
 
-        Walking rather than re-sampling uniformly per row is deliberate: an
-        absolute-position action space fed fresh uniform targets at the control
-        rate slams the sim into instability (mujoco answers with BADQACC), and
-        a smoke test that crashes the physics tests nothing after step three.
-        The walk still exercises the bounds -- it drifts to the declared
-        extremes over an episode, so a wrong bound still shows -- and staying
-        inside `low`/`high` is still what makes one visible at all.
+        Consecutive rows differ by at most 5% of each dimension's span, except
+        a binary gripper, which takes its open or close value at random.
         """
         action = self.spec_doc["action"]
         dim = int(action["dim"])
@@ -174,7 +166,7 @@ class SpecStubPolicy(BasePolicy):
 
 
 def _bound(value: Any, dim: int, fallback: float) -> NDArray[np.float32]:
-    """`unbounded` becomes a finite sampling range; the contract still says nothing."""
+    """`unbounded` becomes a finite range, for sampling and for the stub's contract."""
     if isinstance(value, list):
         return np.asarray(value, dtype=np.float32)
     return np.full(dim, fallback, dtype=np.float32)

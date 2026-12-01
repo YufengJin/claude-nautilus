@@ -23,9 +23,12 @@ you cannot guess it — say so and stop. Everything else you re-derive from disk
 A short report, not a transcript. Include, each as a literal value:
 
 - the repository path and the training entry point the skill wrote;
-- which path it took, A or B, and why;
-- the dataset spec path and the key pairing the mapper resolved;
-- the smoke result: steps run, the loss at first and last step, and the exit code;
+- which path it took, A or B, and what settled each fact that decides it;
+- on Path A, the dataset spec path and the key pairing the mapper resolved;
+- the smoke result: the runner's JSON as printed, the `--max-steps` value, its exit code, and
+  the first and last loss of that run;
+- each acceptance criterion of that path: its outcome, with the evidence if met, and every
+  unreached tensor;
 - on failure, the stage name the smoke runner printed with its exit 2.
 
 A smoke run that ends in a NaN, an OOM or an unresolvable mapping is a result to report, not

@@ -31,5 +31,5 @@
   "captured_at": "2026-05-04T06:31:56+00:00",
   "captured_via": "/nautilus:train policy=diffusion_policy benchmark=libero",
   "gripper_convention": {"open": -1, "close": 1, "binary": true, "index": 6},
-  "extra_notes": "batch_schema overridden after capture to reflect reader runtime windowed shapes (horizon=4, n_obs_steps=1) instead of raw HDF5 file shape (T=148). Capture probe enhancement is a known follow-up."
+  "extra_notes": "batch_schema overridden after capture to reflect reader runtime windowed shapes (horizon=4, n_obs_steps=1) instead of raw HDF5 file shape (T=148)."
 }

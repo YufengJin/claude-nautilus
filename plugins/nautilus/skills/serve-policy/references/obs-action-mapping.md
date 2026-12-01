@@ -1,34 +1,32 @@
 # Mapping a checkpoint onto the contract
 
-The knowledge this skill exists to carry: what a policy actually consumes, what
-it actually emits, and which of the two ends fixes each discrepancy.
+What to establish about a checkpoint, which source decides it, and which end
+performs each conversion. How to check the result is in `SKILL.md`, *Acceptance
+criteria*; only the scoring for *Timing* is here.
 
 ## The division of labour
 
-There are exactly two places a conversion can live, and putting one in the wrong
-place is how a run becomes plausible instead of correct.
-
 | Conversion | Where it lives |
 |---|---|
-| Resize, transpose, BGR→RGB, vertical flip, dtype | **The contract.** Declare what the model needs; the client converts once, in tested library code, and the tag makes a mismatch an error |
-| The model's own output quirks: a `[0,1]` gripper, a reversed sign, a permuted action order, de-normalisation by dataset statistics | **`get_action`.** Undo them so what leaves the server really is the space named in `ActionSpec.space` |
-| Anything the client must do that the contract cannot express | **The client, and the record.** Say so under "Known deviations" in `serving.md` |
+| Letterboxed resize, transpose, colour, vertical flip, dtype | **The contract.** Declare what the model needs; the client converts once, in tested library code. Never repeat one in `get_action` |
+| The model's own output conventions: gripper range and sign, action order, unusual units, de-normalisation by dataset statistics | **`get_action`.** Convert them so what leaves the server really is what `ActionSpec` declares |
+| A state unit the model reads and the client does not send | **`get_action`**, and the record |
+| Anything the contract cannot express | **The client, and the record.** List it under "Known deviations" in `serving.md`, with the training source that shows it |
 
-The invariant: *what leaves `get_action` matches the declared `space`, in
-physical un-normalised units.* Everything upstream of that is the contract's job.
+The invariant: *what leaves `get_action` matches the declared `space` and
+`layout`, with the dataset normalisation undone.*
 
 ## Reading the repository
 
-Rank the sources, because they disagree:
+Rank the sources:
 
 1. **The training-time transform and the dataset statistics.** The resolution,
    the channel order, the normalisation and the action space the checkpoint was
    fitted to. This is the fact of record.
-2. **The dataset conversion script** (RLDS, LeRobot). It is where a flip or a
-   channel swap is silently baked in.
-3. **The repository's eval or demo script.** Written against one simulator, so
-   its preprocessing is that simulator's. Take the entry point and the checkpoint
-   id from it, not the shapes.
+2. **The dataset conversion script** (RLDS, LeRobot). Whatever it does to a frame
+   or an action is part of the training data.
+3. **The repository's eval or demo script.** Take the entry point and the
+   checkpoint id from it, not the shapes.
 4. **The model config.** `chunk_size`, `pred_horizon`, `n_action_steps`,
    `action_dim`, control frequency.
 
@@ -36,66 +34,28 @@ If (1) and (3) disagree, (1) wins and the difference goes in the record.
 
 ## Images
 
-**Shape.** The training resolution, not the simulator's. A 256 × 256 renderer
-feeding a 224 × 224 checkpoint is the normal case: declare 224 and let the
-client do the letterboxed resize.
-
-**Layout.** `HWC` for anything built on TensorFlow, RLDS, PIL or OpenCV; `CHW`
-for a torchvision or timm stem that was handed a tensor. Read the first
-`permute`/`transpose` in the preprocessing chain and declare what comes *out* of
-it. Nothing is ever inferred from shape: `(3,224,224)` and `(224,224,3)` are both
-"an image" to a codec, which is why the tag exists.
-
-**Colour.** `rgb` unless the pipeline goes through `cv2.imread` or
-`cv2.cvtColor`, which produce `bgr`. A BGR frame fed to an RGB-trained model is
-not an error at any layer; it is a few points of success rate.
-
-**Origin.** `upper` means row 0 is the top of the scene, the ordinary image
-convention and what almost every checkpoint was trained on. Anything rendering
-through OpenGL emits `lower`: robosuite, LIBERO, RoboCasa, MuJoCo's default
-renderer, Isaac. Declare `origin="upper"` in `CameraSpec` and the client flips —
-do not also flip inside `get_action`, which restores the bug.
-
-`origin` covers the **vertical** flip only. Some published LIBERO pipelines apply
-`img[::-1, ::-1]`, both axes, because the RLDS conversion did; if the training
-data was built that way the horizontal mirror is genuinely part of the model's
-expected input, it has no field in the contract, and it must be done by the
-client and written down as a known deviation.
-
-**Depth.** `color="depth16"`, `C == 1`, a 16-bit integer dtype, `units="mm"`
-unless the model was trained on something else. `codec` must be `raw` or `png`;
-JPEG on a depth buffer is refused in both directions because it is data
-corruption, not compression.
-
-**Calibration.** If the client declared `intrinsic_cv` and the contract demands a
-different size or origin, the library republishes a corrected matrix — the flip
-and the letterbox both move where a world point lands. Do not echo the client's
-matrix unchanged.
+- **Shape:** the training resolution, not the simulator's.
+- **Layout and colour:** what comes *out* of the preprocessing chain, read from
+  its code. Nothing is ever inferred from shape.
+- **Origin:** the row order of the frames the model was trained on; `upper` means
+  row 0 is the top of the scene. It covers the **vertical** flip only; any other
+  mirror in the training data has no field and is a known deviation.
+- **Depth:** `color="depth16"`, and `units="mm"` unless the model was trained on
+  something else.
+- **Calibration:** leave `intrinsic_cv` unset and the library publishes the
+  client's matrix corrected for the flip and the letterbox. A matrix the policy
+  sets itself is published as is, so it must describe the frame `spec()` demands.
 
 ## State
 
-Declare `dim`, `dtype` and — always — `layout`, an ordered tuple of
-`"<name>:<width>"` whose widths sum to `dim`. Common layouts:
+Declare `dim`, `dtype` and always `layout`, an ordered tuple of
+`"<name>:<width>"` whose widths sum to `dim`, for example
+`("eef_pos:3", "eef_axangle:3", "gripper:2")` or `("joint_pos:7", "gripper:1")`.
 
-| Stack | Typical `dim` | Layout |
-|---|---|---|
-| robosuite / LIBERO end-effector proprioception | 8 | `("eef_pos:3", "eef_axangle:3", "gripper:2")` |
-| Franka joint space | 8 | `("joint_pos:7", "gripper:1")` |
-| Franka joint space with velocities | 15 | `("joint_pos:7", "joint_vel:7", "gripper:1")` |
-| LeRobot `observation.state`, single arm | 6–7 | dataset-defined; read `info.json`, never guess |
-| Quaternion-carrying stacks | 9 | `("eef_pos:3", "eef_quat:4", "gripper:2")` |
-
-Three traps live in this vector:
-
-- **Axis-angle versus quaternion.** A 3-slot rotation is axis-angle, a 4-slot one
-  is a quaternion, and `w`-first versus `w`-last is not visible in the width.
-  Name it: `eef_quat_wxyz:4`.
-- **The two-element gripper.** robosuite reports both finger joints, so
-  `gripper:2`, while most policies consume one number. Slicing the wrong element
-  gives a value that moves in the right direction and the wrong range.
-- **Radians versus degrees, metres versus centimetres.** Neither is visible in
-  the array. If the checkpoint was trained on something unusual, convert in
-  `get_action` and say so in the record.
+Take slots, order, units and which gripper elements the model reads from the
+dataset's metadata and conversion code; none of them follows from the width. A
+slot name states its representation and component order, as in
+`eef_quat_wxyz:4`.
 
 ## Actions
 
@@ -106,80 +66,55 @@ that space. The identifiers in use:
 |---|---|
 | `osc_pose_delta` | robosuite OSC_POSE: `[dx, dy, dz, drx, dry, drz, gripper]`, each in `[-1, 1]`, gripper `-1` open and `+1` close |
 | `eef_delta_rpy` | Cartesian delta with roll/pitch/yaw instead of axis-angle |
-| `joint_position_abs` | absolute joint targets, radians |
+| `joint_position_abs` | absolute joint targets, revolute joints in radians |
 | `joint_velocity` | joint velocity targets |
 
-### Gripper conventions
+**Units.** The wire has no field for them, so `layout` always carries them: every
+slot name states its quantity and unit and, for a gripper, the values that mean
+open and closed, as in `("joint_pos_rad:6", "gripper_0closed_1open:1")`.
+Dimensions that differ in any of these go in separate slots. `space`, `low` and
+`high` agree with the slots; if no meaning above does, choose another identifier.
 
-The single most common silent inversion. Establish two facts, in this order:
+**Gripper.** Establish the model's raw output range, then which end is open, from
+the training data and not the eval script. Convert to the declared convention in
+`get_action`, and record both facts with their evidence. If the evidence does not
+settle it, leave `<UNKNOWN_GRIPPER>` in `get_action`, which
+`check_policy_server.py` refuses, rather than a no-op that claims the conventions
+match.
 
-1. **The model's raw output range.** `[0, 1]` (OpenVLA, most RLDS-trained VLAs)
-   or `[-1, 1]` (robosuite-native training, most diffusion and ACT policies).
-2. **Which end is open.** Read the training data, not the eval script.
+**De-normalisation.** `get_action` un-normalises before returning, and
+`unnorm_key` names *which* statistics it used (`"libero_object"`, a LeRobot
+dataset id, `None` for a model that emits physical units unconditionally).
 
-Then, inside `get_action`, convert to the declared space's convention:
+**Bounds.** `low` and `high` are advisory, in the slots' units, and no promise
+that the server clipped. Write them anyway, so that a client can check the scale
+of a chunk.
 
-```python
-g = chunk[:, -1]
-if model_range_is_unit:          # [0, 1] -> [-1, 1]
-    g = 2.0 * g - 1.0
-if model_open_sign != space_open_sign:
-    g = -g
-chunk[:, -1] = g
-```
+**Width.** When the environment's action is wider than the checkpoint's, the
+client places the slots. `get_action` never pads a row: no contract can check
+padding invented there.
 
-Worked cases:
+**Horizon and `dt`.** `horizon` is what the model predicts, and `dt` is the
+seconds between rows, `1 / control_hz`. `recommended_execute_horizon` is a
+different number: see `contract-fields.md`, `ActionSpec`. Return the chunk
+starting at the observation's own step; the client drops stale leading rows
+itself.
 
-| Checkpoint | Raw gripper | Declared space | Transform in `get_action` |
-|---|---|---|---|
-| OpenVLA on LIBERO | `[0,1]`, `1` = open | `osc_pose_delta` (`-1` open) | rescale, then negate |
-| Diffusion policy trained on robosuite | `[-1,1]`, `+1` = open | `osc_pose_delta` | negate |
-| LeRobot ACT trained on robosuite | `[-1,1]`, `-1` = open | `osc_pose_delta` | none |
-| pi0 / openpi | policy-specific; read the norm stats | as trained | de-normalise only |
+## Timing
 
-Record which of the four you concluded and from what evidence. A gripper that
-opens when it should close still produces motion, a finite loss and a plausible
-video. If the evidence does not settle it, leave `<UNKNOWN_GRIPPER>` in
-`get_action` — `check_policy_server.py` refuses it — rather than a no-op that
-claims the conventions match.
+Choose the steps before scoring any, spread over each of several recorded
+episodes. For each shift `s` from -5 to 5, compare row `i` served for step `t`
+with the recorded action at `t + i + s` of the same episode. Use only the
+`(t, i)` pairs for which it exists at all eleven shifts, so that every shift
+scores the same rows. The score is the mean absolute error over those rows, with
+each dimension that varies divided by its recorded standard deviation.
 
-### De-normalisation
+- **passed**: 0 scores strictly lowest on all episodes together, and again with
+  each one left out in turn.
+- **failed**: one other shift scores strictly lowest in every one of those.
+- Anything else, a single episode included, does not decide: score a larger
+  sample that contains this one. With no recorded data left to add, it is
+  **unverified**.
 
-If the model emits normalised actions, `get_action` must un-normalise them
-before returning, and `unnorm_key` names *which* statistics were used
-(`"libero_object"`, a LeRobot dataset id, `None` for a model that emits physical
-units unconditionally). The contract promises physical units; a normalised chunk
-that satisfies `low`/`high` by accident is exactly the failure this field exists
-to make visible.
-
-`low` and `high` are advisory bounds in the space's own units, not a promise that
-the server clipped. Write them anyway: they are what lets a client notice that a
-chunk is an order of magnitude out.
-
-### Padding a narrow action into a wide one
-
-A 7-D Franka OSC checkpoint driving RoboCasa's 12-D box needs six of those
-numbers in specific slots, and `space` alone says nothing about where. Declare
-`ActionSpec.layout`, e.g. `("eef_pos:3", "eef_axangle:3", "gripper:1")`, and let
-the client place them. Padding invented inside `get_action` is padding no
-contract can check.
-
-### Horizon and dt
-
-- `horizon` is what the model predicts; 1, 4, 8, 10, 16, 25, 50, 64 and 100 all
-  occur. `recommended_execute_horizon` is a different number: see
-  `contract-fields.md`, `ActionSpec`.
-- `dt` is seconds between rows, `1 / control_hz`. LIBERO and robosuite run at
-  20 Hz, so `dt = 0.05`.
-- Return the chunk starting at the current step; the client drops stale leading
-  rows itself.
-
-## Where each failure comes from
-
-| The run looks like | Read again |
-|---|---|
-| Motion mirrored, otherwise sensible | `origin`, then the dataset conversion for a second flip |
-| Reaches confidently to the wrong place | `layout`, or an axis-angle/quaternion mix-up in the state |
-| Grasps at the right moment, drops the object | gripper sign or range |
-| Motion an order of magnitude too small or too large | missing de-normalisation, or metres/centimetres |
-| Fine for a few steps, then drifts | execution horizon too long, or `merge` wrong |
+Record every sample scored: its episodes, steps and rows, and the score at each
+shift.

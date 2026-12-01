@@ -7,12 +7,9 @@ Three outcomes, not two:
   absent   the tree has no `.git`, so there is nothing to compare    exit 0, warns
   differ   the tree is a different remote or a different commit      exit 1
 
-The `absent` branch is the whole reason this is a script. An evaluation harness
-rsyncs the benchmark in and deletes `.git` on purpose, so `git rev-parse` fails
-on every run. A two-branch check reads that failure as "not a match" and invites
-a re-clone on every cell, overriding the harness's own instruction not to. Nothing here
-deletes, clones or fetches anything; on `differ` the answer is to report and let
-a human decide.
+The outcome is always on stdout. A tree without `.git` is not a mismatch. Nothing
+here deletes, clones or fetches anything; on `differ` the answer is to report and
+let a human decide.
 
     check_source_pin.py --repo /app_bench \\
         --expect-remote https://github.com/Lifelong-Robot-Learning/LIBERO \\
@@ -24,18 +21,20 @@ With neither `--expect-*`, the script prints what the tree says and exits 0.
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 MIN_SHA_PREFIX = 7
 
 
 def git(repo: Path, *args: str) -> str | None:
-    """Run a read-only git command, or return None if it cannot answer."""
+    """Run a read-only git command on this tree's own `.git`, or return None if it cannot answer."""
     try:
         done = subprocess.run(
-            ["git", "-C", str(repo), *args],
+            ["git", f"--git-dir={repo / '.git'}", *args],
             capture_output=True, text=True, timeout=15, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -48,22 +47,14 @@ def normalise_remote(url: str) -> str:
     """Compare remotes by host and path, ignoring how they were spelled.
 
     `git@github.com:Org/Repo.git`, `https://github.com/org/repo/` and
-    `ssh://git@github.com/org/repo` are the same place. Case is folded because
+    `ssh://git@github.com:22/org/repo` are the same place. Case is folded because
     GitHub treats owner and repository names case-insensitively.
     """
     text = url.strip().lower()
-    for prefix in ("git+", "ssh://", "https://", "http://", "git://"):
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-    if text.startswith("git@"):
-        text = text[len("git@") :]
-    text = text.replace(":", "/", 1) if "@" not in text and text.count(":") == 1 else text
-    if text.startswith("github.com:"):
-        text = "github.com/" + text[len("github.com:") :]
-    text = text.rstrip("/")
-    if text.endswith(".git"):
-        text = text[: -len(".git")]
-    return text
+    if "://" not in text:
+        text = "ssh://" + re.sub(r"^([^/:]+):", r"\1/", text)  # scp form: what follows ":" is the path
+    parts = urlsplit(text)
+    return f"{parts.hostname or ''}/{parts.path.strip('/')}".removesuffix(".git")
 
 
 def same_commit(local: str, expected: str) -> bool:
@@ -84,27 +75,26 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = args.repo
     if not repo.is_dir():
-        print(f"pin: error -- {repo} is not a directory", file=sys.stderr)
+        print(f"pin: error -- {repo} is not a directory")
         return 1
 
     # A worktree's `.git` is a file, not a directory, so test for existence.
     if not (repo / ".git").exists():
         print(
             f"pin: absent -- {repo} has no .git, so the source pin cannot be checked. "
-            "Proceeding with the tree as mounted; record this in history.md. "
-            "Do not clone anything.",
-            file=sys.stderr,
+            "Report this and use the tree as mounted. Do not clone anything."
         )
         return 0
 
     remote = git(repo, "remote", "get-url", "origin")
+    if remote:
+        remote = re.sub(r"(?<=://)[^/]*@", "", remote)  # it is printed below, so drop any credentials
     commit = git(repo, "rev-parse", "HEAD")
     if remote is None and commit is None:
         print(
             f"pin: absent -- {repo} has a .git entry but git cannot read it "
-            "(no origin, no HEAD, or git is unavailable). Proceeding with the tree "
-            "as mounted; record this in history.md. Do not clone anything.",
-            file=sys.stderr,
+            "(no origin, no HEAD, or git is unavailable). Report this and use the "
+            "tree as mounted. Do not clone anything."
         )
         return 0
 
@@ -126,12 +116,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if problems:
         for line in problems:
-            print(f"pin: differ -- {line}", file=sys.stderr)
+            print(f"pin: differ -- {line}")
         print(
             "Report this and stop. The registry image and spec describe a different "
             "tree than the one here, so neither can be trusted for it. Do not delete "
-            "or re-clone this checkout; ask which one is wanted.",
-            file=sys.stderr,
+            "or re-clone this checkout; ask which one is wanted."
         )
         return 1
 

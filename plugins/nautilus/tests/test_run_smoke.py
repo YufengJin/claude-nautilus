@@ -1,12 +1,15 @@
 """Section F — run_smoke unit tests (no container)."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+
+from cli_helpers import FakeBin, run_cli
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
@@ -52,6 +55,12 @@ def test_parse_loss_line_none():
     assert rs.parse_loss_lines("training started\nepoch 1 done") == []
 
 
+# F.6b loss parse — the number has to be on the same line as `loss`
+@pytest.mark.parametrize("text", ["building loss\n2026-11-30 start", "loss:\n8 workers", "loss\r 10%"])
+def test_parse_loss_line_never_spans_lines(text):
+    assert rs.parse_loss_lines(text) == []
+
+
 # F.7 loss parse — scientific notation
 def test_parse_loss_line_scientific():
     stdout = "loss=1.2e-3"
@@ -76,56 +85,47 @@ def test_assert_ckpt_saved_missing():
         assert exc_info.value.stage == "ckpt_save"
 
 
-# F.10 run_smoke — non-zero exit raises SmokeFailure
-def test_run_smoke_nonzero_exit():
-    fake = subprocess.CompletedProcess(args=[], returncode=1,
-                                       stdout="", stderr="Traceback\n  RuntimeError: shape mismatch")
-    with patch.object(subprocess, "run", return_value=fake):
-        with pytest.raises(rs.SmokeFailure) as exc_info:
-            rs.run_smoke(container="c", framework="pytorch",
-                         entry_script_in_container="x.py")
-        assert exc_info.value.stage == "forward"
+# F.10-F.13 the whole CLI: a real trainer process behind a fake `docker exec`
+SAVES = "pathlib.Path(sys.argv[-1], 'model.pt').write_bytes(b'x')"
+PRINTS = "print('step=0 loss=2.0'); print('step=1 loss=1.5'); print('a warning', file=sys.stderr)"
 
 
-#: `run_smoke` writes a freshness marker inside the container BEFORE the
-#: trainer starts, so a checkpoint left by an earlier run cannot satisfy the
-#: probe. That `subprocess.run` comes first.
-MARKER_PROC = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-
-
-# F.11 run_smoke — clean run returns SmokeResult
-def test_run_smoke_clean():
-    smoke_proc = subprocess.CompletedProcess(
-        args=[], returncode=0,
-        stdout="step 0 loss=2.0\nstep 1 loss=1.5", stderr="",
-    )
-    find_proc = subprocess.CompletedProcess(
-        args=[], returncode=0,
-        stdout="/tmp/nautilus-smoke/ckpt.pt\n", stderr="",
-    )
-    # Three subprocess.run calls: the freshness marker, the smoke itself,
-    # then the ckpt find.
-    with patch.object(subprocess, "run",
-                      side_effect=[MARKER_PROC, smoke_proc, find_proc]):
-        result = rs.run_smoke(container="c", framework="pytorch",
-                              entry_script_in_container="x.py")
-    assert result.exit_code == 0
-    assert result.losses == [2.0, 1.5]
-    assert result.ckpt_path == "/tmp/nautilus-smoke/ckpt.pt"
-
-
-# F.12 run_smoke — clean run but no loss line raises
-def test_run_smoke_no_loss_raises():
-    smoke_proc = subprocess.CompletedProcess(args=[], returncode=0,
-                                             stdout="training done", stderr="")
-    find_proc = subprocess.CompletedProcess(args=[], returncode=0,
-                                            stdout="/tmp/nautilus-smoke/ckpt.pt\n", stderr="")
-    with patch.object(subprocess, "run",
-                      side_effect=[MARKER_PROC, smoke_proc, find_proc]):
-        with pytest.raises(rs.SmokeFailure) as exc_info:
-            rs.run_smoke(container="c", framework="pytorch",
-                         entry_script_in_container="x.py")
-        assert exc_info.value.stage == "loss_parse"
+@pytest.mark.parametrize(("body", "stage", "stdout", "stderr"), [
+    pytest.param(f"{PRINTS}; {SAVES}", None,
+                 "step=0 loss=2.0\nstep=1 loss=1.5\n", "a warning\n", id="pass"),
+    pytest.param(f"{PRINTS}; raise RuntimeError('shape mismatch')", "forward",
+                 "loss=1.5\n", "RuntimeError: shape mismatch\n", id="forward"),
+    pytest.param(f"{PRINTS}; sys.exit(3)", "exit", "loss=1.5\n", "a warning\n", id="exit"),
+    pytest.param(PRINTS, "ckpt_save", "loss=1.5\n", "a warning\n", id="ckpt_save"),
+    pytest.param(f"print('done'); {SAVES}", "loss_parse", "done\n", "", id="loss_parse"),
+    pytest.param("print('step=0 loss=2.0', flush=True); import time; time.sleep(30)", "timeout",
+                 "step=0 loss=2.0\n", "", id="timeout"),
+    pytest.param(f"{PRINTS}; sys.stdout.flush(); sys.stdout.buffer.write(bytes([255])); {SAVES}",
+                 None, "loss=1.5\n\ufffd", "a warning\n", id="not-utf8"),
+    pytest.param(f"print('loss=2.0\\nloss=1.5', file=sys.stderr); {SAVES}", None,
+                 "", "loss=2.0\nloss=1.5\n", id="loss-on-stderr"),
+])
+def test_the_run_keeps_what_the_trainer_printed(tmp_path, body, stage, stdout, stderr):
+    fake = FakeBin(tmp_path)
+    fake.add("docker", 'shift 2; exec "$@"')
+    script = tmp_path / "train.py"
+    script.write_text(f"import pathlib, sys\n{body}\n")
+    logs = tmp_path / "new" / "logs"
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "earlier.pt").write_bytes(b"x")  # an earlier run's: never this run's evidence
+    proc = run_cli("lib/train-generator/run_smoke.py", "--container", "c",
+                   "--framework", "pytorch", "--entry-script", script,
+                   "--output-dir", tmp_path / "out", "--log-dir", logs,
+                   "--timeout-s", 2 if stage == "timeout" else 30, env=fake.env())
+    verdict = json.loads(proc.stdout)
+    assert (proc.returncode, verdict["ok"]) == ((2, False) if stage else (0, True)), proc.stderr
+    assert verdict.get("stage") == stage
+    if not stage:
+        assert (verdict["loss_count"], verdict["first_loss"]) == (2, 2.0)
+        assert verdict["ckpt_path"] == str(tmp_path / "out" / "model.pt")
+    assert Path(verdict["log_dir"]) == logs
+    assert (logs / "stdout.log").read_text(errors="replace").endswith(stdout)
+    assert (logs / "stderr.log").read_text().endswith(stderr)
 
 
 # F.14 output_dir is shell-quoted in assert_ckpt_saved
@@ -160,18 +160,6 @@ def test_assert_ckpt_saved_blocks_injection():
     # And the find still receives the quoted form (so unquoted `; rm` outside
     # the quotes is impossible).
     assert sh_c.startswith("find '/tmp; rm -rf /'")
-
-
-# F.13 run_smoke — timeout
-def test_run_smoke_timeout():
-    # The marker call succeeds; the TRAINER is what times out.
-    with patch.object(subprocess, "run",
-                      side_effect=[MARKER_PROC,
-                                   subprocess.TimeoutExpired(cmd="docker", timeout=1)]):
-        with pytest.raises(rs.SmokeFailure) as exc_info:
-            rs.run_smoke(container="c", framework="pytorch",
-                         entry_script_in_container="x.py", timeout_s=1)
-        assert exc_info.value.stage == "timeout"
 
 
 _REAL_RUN = subprocess.run

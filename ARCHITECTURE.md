@@ -8,16 +8,18 @@ Why this repo is shaped the way it is. `AGENTS.md` is the map of what lives wher
 1. **`plugins/nautilus/skills/` is the only source of truth.** Every other path that a host
    reads is a symlink to it or a manifest that names it. Nothing is generated, so nothing can
    drift out of date, and there is no build step to forget to run.
-2. **A behaviour is described exactly once.** Restating an instruction is not emphasis; it
-   is how a repo starts arguing with itself. Eleven "do not delegate" statements against four
-   that said the opposite produced an agent that delegated zero times.
+2. **A behaviour is described exactly once.** Two copies of an instruction can disagree, and
+   the agent has no way to tell which one is meant.
 3. **Hosts degrade, they do not break.** Hooks exist on two of the four hosts and
    `allowed-tools` is honoured on one. Nothing whose absence changes an outcome may live in
    either.
-4. **Every gate reports a fix, not just a failure.** A CI script that says a file is 11 KB
-   without saying what to move is a script someone will disable.
+4. **Every CI gate reports a fix, not just a failure.** Its hint tells a maintainer what this
+   repo's own contract requires.
 5. **Prompts are not changelogs.** No `P0-N fix`, no dated banners, no "used to" or "kept
    for back-compat". Git records history; a prompt records intent.
+6. **Skills give the workflow and the acceptance criteria; diagnosis belongs to the agent.**
+   What could pass while being wrong is held by a criterion that observes the outcome, never
+   by a description of the bug or its fix.
 
 ## One skills tree, two symlinks, four manifests
 
@@ -33,7 +35,7 @@ Agent Skills is an open standard, not a Claude Code feature. All four target hos
 | OpenHands | `.agents/skills/`, `.openhands/skills/` | `.plugin/marketplace.json` |
 
 The asymmetry that decides the layout: **Claude Code is the only host that does not read
-`.agents/skills/`, and OpenCode is the only one that reads `.claude/skills/`.** So one real
+`.agents/skills/`, and OpenCode is the only other one that reads `.claude/skills/`.** So one real
 tree covers Claude Code natively, and two committed symlinks cover the other three:
 
 ```
@@ -42,11 +44,11 @@ plugins/nautilus/.agents/skills  -> ../skills     Codex, OpenCode, OpenHands
 plugins/nautilus/.claude/skills  -> ../skills     Claude Code project scope, OpenCode
 ```
 
-Both are **relative** and both resolve **inside the plugin root**. That is not cosmetic.
-Claude Code preserves a symlink that resolves within the plugin's own directory as a relative
-symlink in its install cache; a symlink pointing anywhere else is dereferenced (marketplace
-install) or skipped entirely (`--plugin-dir` and local installs). An absolute symlink, or one
-reaching up past `plugins/nautilus/`, silently yields a plugin with no skills.
+Both are **relative** and both resolve **inside the plugin root**; `lib/ci/check_symlinks.py`
+holds them to it, so that an installed copy carries the skills a checkout does. Claude Code
+preserves a symlink that resolves within the plugin's own directory as a relative symlink in
+its install cache; a symlink pointing anywhere else is dereferenced (marketplace install) or
+skipped entirely (`--plugin-dir` and local installs).
 
 The four manifests (two marketplaces, two plugin manifests) are thin and each host ignores
 the keys it does not recognise. They are separate files rather than one superset because
@@ -60,9 +62,8 @@ errors.
 `marketplace.json` and `plugin.json` in `.claude-plugin/`, and marketplace validation does not
 descend into `commands/`, `agents/` or `skills/`. Keeping the marketplace at the repo root and
 `plugin.json` under `plugins/nautilus/` is what makes `claude plugin validate ./plugins/nautilus
---strict` parse every component's frontmatter. A command whose frontmatter fails to parse
-loads with *empty* metadata, so the model never selects it; `lib/ci/check_frontmatter.py`
-parses every frontmatter block in the repo, including the ones no vendor validator opens.
+--strict` parse every component's frontmatter; `lib/ci/check_frontmatter.py` parses every
+frontmatter block in the repo, including the ones no vendor validator opens.
 
 ## Manifest choices
 

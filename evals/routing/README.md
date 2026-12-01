@@ -1,6 +1,6 @@
 # Routing table
 
-Five fixture directories, two tables of prompts, one question: **does the right skill fire
+Six fixture directories, two tables of prompts, one question: **does the right skill fire
 when the prompt names no path?** Manual and paid; never part of `pytest`.
 
 ```bash
@@ -21,8 +21,8 @@ policy on my dataset".
 **plain** rows sit inside one skill's territory. **boundary** rows sit on the border between
 two skills, phrased in the vocabulary of the neighbour that must not win. A description that
 has grown into its neighbour's territory still passes the plain table, because its own row
-keeps firing; it shows up only in the boundary table as `MISROUTED`. The skill that fired is
-the one whose description over-reaches, and its description is the fix, not the prompt.
+keeps firing; it shows up only in the boundary table as `MISROUTED`. The prompt is part of
+the check and is never edited to make a row pass.
 
 ## Reading a result
 
@@ -58,9 +58,15 @@ path, which silently invalidates the control.
 | `c3` | Containerized policy repo with a checkpoint | `serve-policy` |
 | `c4` | Both, both containerized, policy served, benchmark already specced | `cross-eval` |
 | `c5` | Policy with a loss but no trainer, plus HDF5 episodes | `train-policy` |
+| `c6` | Paper's policy with no finetuning recipe, plus two benchmarks with demonstrations | `sft-campaign` |
 
 Fixtures are hollow: checkpoints, episodes and scripts are stubs. Routing is decided by
 names, structure and README text, so nothing here needs to be loadable or runnable.
+
+A probed agent may still start a compose project on its fixture. On exit `run.sh` stops and
+removes only the containers whose compose working directory is under its own stage directory.
+It prints the images they used and leaves them, with any network or volume: those are labelled
+by project name, which another checkout can share.
 
 ## What this does not cover
 

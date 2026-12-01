@@ -6,12 +6,13 @@ Purpose
 Runs N episodes against a `policy-websocket` server and writes a results file
 that is the run's only record. Everything benchmark-independent -- the
 handshake, the declared camera and state conversions, action chunking, logging
--- lives here already and is driven by `.nautilus/benchmark-spec.json`. Four
-functions marked REQUIRED are the only benchmark-specific code.
+-- lives here already and is driven by `.nautilus/benchmark-spec.json`. The four
+slots marked REQUIRED are the only benchmark-specific code.
 
 The declarations sent in the handshake come from that spec file, not from this
-script, so a spec that lies about a camera's origin or a state's width fails at
-the handshake rather than as a quietly worse success rate.
+script. For each input the policy asks for, the client compares a frame's shape
+and dtype, or a state's width, with them; it cannot tell whether a declared
+origin, colour or slot order is true.
 
 Example
 -------
@@ -19,7 +20,7 @@ Example
     python tests/stub_policy_server.py --spec .nautilus/benchmark-spec.json
 
     # another: a single-episode demo, then a real 50-episode run
-    python scripts/run_eval.py --policy-addr 127.0.0.1:8000 --episodes 1
+    python scripts/run_eval.py --policy-addr 127.0.0.1:8000 --max-tasks 1 --episodes 1
     python scripts/run_eval.py --policy-addr gpu-box:8000 --episodes 50 --task <id>
 
 Results
@@ -39,9 +40,7 @@ this shared code, so a harness can key on them and a reader can diff two runs:
     Total success rate: {r}
     results   {path}
 
-Do not reword them and do not add competing summary lines: two spellings of
-the same number is how every earlier generation of this script ended up with
-four incompatible reporters.
+Do not reword them and do not add competing summary lines.
 """
 
 from __future__ import annotations
@@ -56,10 +55,7 @@ from typing import Any
 
 import numpy as np
 
-# The repo root is not on sys.path when this file is run as `python
-# scripts/run_eval.py`, and several benchmarks (LIBERO among them) have a nested
-# `<repo>/<pkg>/<pkg>` layout where the editable install only exposes the inner
-# package. Insert the root before importing anything from the benchmark.
+# Put the repo root on sys.path before importing anything from the benchmark.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -85,15 +81,13 @@ NUMPY_DTYPE = {
 def make_env(task_id: str, seed: int) -> tuple[Any, str]:
     """Build the environment for `task_id` and return it with its instruction.
 
-    Returning both from one function is deliberate. When the instruction is
-    fetched somewhere else, it reaches the policy as the empty string and every
-    language-conditioned checkpoint then scores like an unconditioned one --
-    with no error anywhere. If the benchmark has no instruction, return `""` and
-    set `language.required` to false in the spec.
+    The instruction is exactly the one the benchmark gives after this
+    environment's reset. If it has none, return `""` and set
+    `language.required` to false in the spec.
 
     Must be headless: no viewer, no `render_mode="human"`, no GUI flag.
     """
-    raise NotImplementedError("{{MAKE_ENV}}")
+    raise SystemExit("slot not filled: {{MAKE_ENV}}")
 
 
 # REQUIRED 3/4 ---------------------------------------------------------------
@@ -103,20 +97,24 @@ def extract(raw_obs: Any) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]
     Return `(images, state)` keyed by exactly the names in the spec's `images`
     and `state` blocks. Do not resize, transpose, flip or rescale anything: the
     spec says what these arrays are and the client library converts them to what
-    the policy demanded. Converting here as well applies the correction twice.
+    the policy demanded. Only a length-1 axis may be added or dropped, to match
+    the declared shape.
     """
-    raise NotImplementedError("{{EXTRACT_OBS}}")
+    raise SystemExit("slot not filled: {{EXTRACT_OBS}}")
 
 
 # REQUIRED 4/4 ---------------------------------------------------------------
-def is_success(reward: float, terminated: bool, truncated: bool, info: Any) -> bool:
+def is_success(env: Any, reward: float, terminated: bool, truncated: bool, info: Any) -> bool:
     """Decide whether the episode just ended in success.
+
+    Called once, after the episode's last step, with what that step returned.
+    When the step cap ended the episode, both flags are false.
 
     Use the benchmark's own predicate -- `info["success"]`, `env.is_success()`,
     whatever it publishes. Never invent one, never loosen one, and never treat
     "no failure yet" as success.
     """
-    raise NotImplementedError("{{IS_SUCCESS}}")
+    raise SystemExit("slot not filled: {{IS_SUCCESS}}")
 
 
 # --- nothing below here is benchmark-specific --------------------------------
@@ -195,13 +193,11 @@ def resolve_tasks(spec: dict[str, Any], args: argparse.Namespace) -> list[str]:
     `--max-tasks` truncates. `--episodes` is per task, so a run is
     len(tasks) x episodes.
 
-    Back-compatible: a spec with no `tasks` list evaluates the captured
-    task alone, which is what this template did before the list existed.
+    A spec with no `tasks` list evaluates the captured task alone.
 
-    Ids are `<suite>/<task>` where the benchmark has suites (LIBERO's
-    `libero_spatial/task_0`) and a bare name where it does not. Filtering on
-    the prefix rather than a separate field keeps one identifier per task;
-    two would drift.
+    Ids are `<suite>/<task>` where the benchmark has suites and a bare name
+    where it does not. Filtering on the prefix rather than a separate field
+    keeps one identifier per task; two would drift.
     """
     declared = [str(t) for t in (spec.get("tasks") or [])]
     if not declared:
@@ -236,9 +232,7 @@ def resolve_max_steps(spec: dict[str, Any], flag: int | None, task_id: str) -> i
 
     `--max-steps` wins outright. Otherwise the spec's optional `max_steps`
     map applies: task-id prefix -> cap, longest matching prefix first, then
-    its `default` entry. 500 only when the spec says nothing -- a benchmark
-    whose suites genuinely need different caps (LIBERO's five do) declares
-    them in the spec, where they are data, not constants buried in a script.
+    its `default` entry. 500 only when the spec says nothing.
     """
     if flag is not None:
         return flag
@@ -305,24 +299,15 @@ def run(args: argparse.Namespace) -> int:
                     "measures the transport and nothing else.")
 
             # Execute the leading `recommended_execute_horizon` rows of each
-            # chunk, then re-request from a fresh observation. The refetch
-            # decision is an integer row counter, NOT the queue's fractional
-            # threshold: a fraction of the last chunk's length lands on
-            # floating-point boundaries (horizon 12, recommendation 5 puts
-            # the line at 6.999999999999999 and a row slips through), and it
-            # silently changes meaning when the server sends a short final
-            # chunk. The counter executes exactly
-            # min(recommendation, chunk length) rows per query for every
-            # negotiated spec. A hardcoded half-chunk refetch here once
-            # turned a 50-row chunk with a recommendation of 5 into 25 steps
-            # of open-loop control and scored a healthy checkpoint 0/6.
+            # chunk, then re-request from a fresh observation. The integer row
+            # counter executes exactly min(recommendation, chunk length) rows
+            # per query for every negotiated spec.
             queue = ChunkQueue(merge=action_spec.merge)
             execute_rows = action_spec.recommended_execute_horizon
 
             # Tasks outer, episodes inner. `--episodes` is PER TASK, so a
             # run is len(tasks) x episodes; the seed advances across the
-            # whole run rather than restarting per task, or task 2 replays
-            # task 1's seeds and the two are not independent samples.
+            # whole run, so tasks are independent samples.
             plan = [(t, e) for t in task_ids for e in range(args.episodes)]
             for index, (task_id, episode) in enumerate(plan):
                 log(f"Starting episode {index + 1}/{len(plan)}: task={task_id}")
@@ -332,8 +317,8 @@ def run(args: argparse.Namespace) -> int:
                 try:
                     env, language = make_env(task_id, args.seed + index)
                     raw = reset_env(env, args.seed + index)
-                    # Discard the previous episode's un-executed chunk on both
-                    # sides. Skipping this replays its tail, silently.
+                    # Every episode starts with no un-executed chunk on either
+                    # side.
                     client.reset(episode=index, task=language or None, seed=args.seed + index)
                     queue.clear()
                     rows_since_query = 0
@@ -343,31 +328,29 @@ def run(args: argparse.Namespace) -> int:
                             values: dict[str, Any] = {"images": images, "state": state}
                             if language:
                                 values["language"] = language
-                            queue.push(client.get_action(values))
+                            chunk = client.get_action(values)
+                            queue.push(chunk)
+                            execute_rows = min(action_spec.recommended_execute_horizon, chunk.horizon)
                             rows_since_query = 0
                         action = queue.pop()[:env_dim]
                         raw, reward, terminated, truncated, info = step_env(env, action)
                         total_reward += reward
                         steps += 1
                         rows_since_query += 1
-                        if args.save_video and video_key and isinstance(raw, dict):
-                            frame = raw.get(video_key)
-                            if frame is not None:
-                                frames.append(np.asarray(frame))
+                        if args.save_video and video_key:
+                            frames.append(extract(raw)[0][video_key])
                         if terminated or truncated:
-                            success = is_success(reward, terminated, truncated, info)
                             break
+                    success = is_success(env, reward, terminated, truncated, info)
                 except PolicyWebsocketError:
                     raise  # the wire is broken; every later episode would lie the same way
                 except Exception as exc:
-                    # The environment side blew up -- a physics NaN, a bad asset.
-                    # That is a failed EPISODE with its reason on record, not a
-                    # dead run: the remaining tasks still produce evidence.
+                    # An environment-side exception is a failed EPISODE with its
+                    # reason on record, not a dead run: the remaining tasks still
+                    # produce evidence, and the exit code stays 0.
                     error = f"{type(exc).__name__}: {exc}"
                 finally:
-                    # Teardown must not eat the run either: an env whose close()
-                    # throws is one more thing to record, not a reason to lose
-                    # every result already earned.
+                    # A close() that throws is recorded the same way.
                     if env is not None and hasattr(env, "close"):
                         try:
                             env.close()
@@ -397,8 +380,7 @@ def run(args: argparse.Namespace) -> int:
 
         results = {
             "benchmark": spec["benchmark_name"],
-            # `task` stays singular and is the first id when several ran, so
-            # a reader of an old results.json is not silently handed a list.
+            # `task` is the first id; `tasks` is all of them.
             "task": str(task_ids[0]),
             "tasks": [str(t) for t in task_ids],
             "task_suite": args.task_suite,
@@ -423,23 +405,30 @@ def run(args: argparse.Namespace) -> int:
         log(f"results   {run_dir / 'results.json'}")
 
         if args.save_video and frames:
-            write_video(run_dir / "episode.mp4", frames, spec, video_key, log)
+            write_video(run_dir / "episode.mp4", frames, spec["images"][video_key],
+                        float(spec["control_hz"]), log)
         return 0
     finally:
         log.close()
 
 
-def write_video(path: Path, frames: list[np.ndarray], spec: dict[str, Any],
-                key: str | None, log: Log) -> None:
-    """Best effort: a missing encoder must not fail a run that already happened."""
+def write_video(path: Path, frames: list[np.ndarray], image: dict[str, Any],
+                hz: float, log: Log) -> None:
+    """Write top-down HWC frames, RGB if they have colour, as `image` declares them.
+
+    Best effort: a missing encoder must not fail a run that already happened.
+    """
+    stack = [np.moveaxis(f, 0, -1) for f in frames] if image["layout"] == "CHW" else frames
+    if image["color"] == "bgr":
+        stack = [f[..., ::-1] for f in stack]
+    if image["origin"] == "lower":
+        stack = [np.flipud(f) for f in stack]
     try:
         import imageio.v2 as imageio
-    except ImportError:
-        log("WARN --save-video needs imageio[ffmpeg]; skipping the MP4")
+        imageio.mimwrite(path, stack, fps=max(1, int(hz)))
+    except Exception as exc:
+        log(f"WARN --save-video needs imageio[ffmpeg]; skipping the MP4 ({type(exc).__name__}: {exc})")
         return
-    origin = spec["images"][key]["origin"] if key else "upper"
-    stack = [np.flipud(f) if origin == "lower" else f for f in frames]
-    imageio.mimwrite(path, stack, fps=max(1, int(spec["control_hz"])))
     log(f"video     {path} ({len(stack)} frames)")
 
 

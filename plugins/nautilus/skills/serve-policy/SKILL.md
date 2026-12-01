@@ -16,52 +16,55 @@ description: >-
 
 One repository, one server: a `BasePolicy` subclass whose `spec()` declares what
 the checkpoint consumes and produces, and whose `get_action()` maps a validated
-observation onto a chunk of actions in physical units.
+observation onto a chunk of actions in the units it declares.
 
 `spec()` is the whole interface. The client declares what its environment really
-renders, the server answers with what the policy needs, and the library does the
-resize, transpose, BGR-to-RGB and vertical flip on the *client* side, once, in
-tested code. An observation that disagrees is refused by name before the model
-sees it. So **one server per policy, never one per benchmark**: the contract is
-the per-benchmark adapter.
+renders, the server answers with what the policy needs, and the library resizes,
+transposes, swaps BGR to RGB and flips vertically on the *client* side, once. An
+observation that disagrees is refused by name. So **one server per policy, never
+one per benchmark**: the contract is the per-benchmark adapter.
 
-## When to use
-
-Any repository holding a trained policy that must answer over a socket: a
-benchmark evaluation, a real robot, a second machine holding the GPU. Also when a
-server refuses observations, returns wrong-shaped actions, or drives motion that
-looks mirrored, inverted or rescaled. Not for a training-only repository with no
-`action = f(obs)` callable, and not for pointing a working server at one
-benchmark: that needs no new server.
+Not for a training-only repository with no `action = f(obs)` callable, nor for
+pointing a working server at one benchmark.
 
 ## Standing rules
 
-- **Never fabricate evidence.** Paste probe output verbatim; report a failure as
-  a failure.
+- **Never fabricate evidence.** Paste probe output verbatim; a failure reported
+  with its evidence is a result.
 - **Ignore the repository's own transport** (`openpi_client` and the like). Do
   not read it to judge compatibility: `policy-websocket` is mandatory on both
   ends, and its interoperability is tested in that package.
 - **Hands off containers you did not create.** Never exec into or remove one; on
   a name or port collision, pick another.
 - **Declare every spec field, ordinary values included.** A default is a value
-  nobody checked: openpi's undeclared CHW/HWC split was a silent bug.
-- **Source pin: three outcomes.** Match, continue; differ, warn and stop — the
-  user decides; no `.git`, skip and warn. Never re-clone or `rm -rf <repo>`.
+  nobody checked.
+- **Never clear an error by relaxing what it checked.** `spec()` states what the
+  model was trained on and the client what it renders. Never falsify or loosen
+  either, drop the API token, shorten the run or adjust the scoring.
+- Never re-clone or `rm -rf <repo>`. If the job uses a benchmark's tree, apply
+  *The source pin* in `nautilus-router` to that tree.
 
 ## Process
 
-**1. Confirm the ground.** A base image built by `dockerize-repo` must exist at
-`<repo>/docker/`, and `<repo>/docker/.classification` must read `policy`. If
-`docker/` is missing, stop and say so; do not build one here. Run
-`../package-benchmark/scripts/check_source_pin.py --repo <repo>`.
+**1. Confirm the ground.** `dockerize-repo` has finished with `<repo>`, as
+*Routing* in `nautilus-router` defines it; a `docker/` the repository shipped
+does not count. If not, do as *Routing* says, then start again here. If
+`<repo>/docker/.classification` is not `policy`, stop and report it. Before writing
+anything, save the listing the criteria compare with; a resumed job keeps
+the one it has:
+
+```bash
+find <repo>/ \( -name .git -o -name __pycache__ \) -prune -o ! -type d \
+  -printf '%P %s %C@ %l\n' | LC_ALL=C sort > <repo>/.nautilus/serve-base.txt
+```
 
 **2. Learn what the checkpoint reads.** The **training-time** image transform and
-dataset statistics are the fact of record; the repository's inference script was
-written against one simulator, so take the entry point and the checkpoint id from
-it and nothing else. Record the callable and its import path, the frame each
-camera was trained on, the state vector and what each slot means, and the action
-dimension, chunk length, `dt`, space and de-normalisation key, working through
-those choices with `references/obs-action-mapping.md` open.
+dataset statistics are the fact of record; take only the entry point and the
+checkpoint id from the repository's inference script. With
+`references/obs-action-mapping.md` open, record the callable and its import path,
+the frame each camera was trained on, what each state slot means, and the action
+dimension, slots with their units, chunk length, `dt`, space and de-normalisation
+key.
 
 **3. Write the server.** Copy `assets/policy_server.py` to
 `<repo>/scripts/policy_server.py` and fill every `TODO(nautilus)`; do not write
@@ -72,11 +75,11 @@ Then check it, fixing findings until it exits 0:
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/serve-policy/scripts/check_policy_server.py" <repo>/scripts/policy_server.py
 ```
 
-**4. Extend the container.** Two edits, no more. Append
-`assets/Dockerfile.serve.snippet` to `<repo>/docker/Dockerfile` (at the extension
-anchor if there is one) and install the wire library as it says: the
-benchmark side's vendored wheel, else a 40-character SHA, never a branch or
-PyPI. Write `<repo>/docker/docker-compose.serve.yaml` from
+**4. Extend the container.** Two edits, no more. Insert
+`assets/Dockerfile.serve.snippet` above the extension anchor in the file that
+`docker-compose.headless.yaml` names under `dockerfile:`, and install the wire
+library as it says: the benchmark side's vendored wheel, else a 40-character
+SHA, never a branch or PyPI. Write `<repo>/docker/docker-compose.serve.yaml` from
 `assets/docker-compose.serve.yaml`, copying its `volumes:` and `environment:`
 blocks verbatim from the base headless compose. Anything needing a deeper change
 to the base image is `dockerize-repo`'s territory: surface it and stop.
@@ -94,47 +97,64 @@ docker compose -p <name>-serve -f <repo>/docker/docker-compose.serve.yaml exec -
 The probe negotiates, prints the contract and drives one observation through, and
 nothing short of exit 0 is evidence: an import that succeeds is not an inference.
 The names are the **client-side** names the policy binds through `source`, so
-declaring a different shape and origin also exercises the conversion path. Read
-the printed contract against what step 2 recorded. On failure read
-`references/troubleshooting.md`, keyed by the literal error text. A repository
-that released no weights is verified the same way with `--random-weights`; record
-that the actions were noise and the contract was what was under test.
+declaring a different shape and origin also exercises the conversion path. A
+repository that released no weights is verified the same way with
+`--random-weights`; record that the actions were noise and the contract was what
+was under test.
 
-**6. Record it.** Write `<repo>/.nautilus/serving.md` from `assets/serving.md`:
-the contract, the pinned wire library, the probe output, whether the weights
-were real.
-English only. To publish the image, and only when asked, follow
-`references/registry-submit.md`.
+The probe sends zeros, so it proves the wire, not the mapping, which has its own
+*Acceptance criteria*. When a check fails, follow the failure rule in
+`nautilus-router`; `references/contract-fields.md` defines the error codes. The
+evidence is the printed output verbatim and the server's log for that attempt.
 
-## Failures that never raise
+**6. Record it.** Fill in `assets/serving.md` as `<repo>/.nautilus/serving.md`,
+with the evidence for each criterion below. English only. To publish the image,
+and only when asked, follow `references/registry-submit.md`.
 
-Each gives a plausible run and a quietly worse success rate; each is prevented by
-declaring the truth in `spec()`.
+## Acceptance criteria
 
-| Symptom | Cause |
-|---|---|
-| Motion mirrored top to bottom | OpenGL renderers (robosuite, LIBERO, RoboCasa) emit `origin="lower"`. Demand `origin="upper"` and let the client flip; do not flip again in `get_action` |
-| Success rate a few points low, no error | `layout` guessed: `(3,224,224)` and `(224,224,3)` are both "an image" to a codec |
-| Colours wrong to the model only | `bgr` frames declared `rgb` |
-| Gripper closes when it should open | Sign convention. Model-side conventions go in `get_action`, the environment's in the contract |
-| Episode 2 begins by finishing episode 1 | `reset()` left a chunk cache or history window intact |
-| Arm drives back through setpoints it passed | `actions[0]` is for the observation's step, not the step after inference |
-| The client cannot reach the server | `PolicyServer` binds loopback deliberately. That is reachable under `network_mode: host`; from a bridge network set `HOST=0.0.0.0` |
-| Imports, then the first request kills it | Wrong module path, often a hyphenated directory that is not importable |
+Check the mapping on recorded training steps sent through the running server,
+with their true shape, layout, colour and origin declared. A criterion that cannot
+be run (no weights, no training sample) is recorded as unverified with what was
+missing, never as passed.
 
-## Verification
+Build and wire:
 
-- [ ] `check_policy_server.py` exits 0, and the probe exits 0.
-- [ ] The probe's printed contract matches step 2. Quote both in the record.
-- [ ] Under `<repo>`, only `scripts/policy_server.py`, `docker/` and
-      `.nautilus/` changed.
+- [ ] `check_policy_server.py` exits 0; the probe exits 0 with dialect `v1`.
+- [ ] The probe's printed contract, `<-` bindings included, matches step 2, and
+      so do the action `layout`, `low` and `high`, which it does not print, in
+      a connected client's `contract.action_spec`. Quote them in the record.
+- [ ] The container's image ID is the serve image just built, and its
+      `scripts/policy_server.py` has the SHA-256 of `<repo>`'s copy.
+- [ ] The wire library is the benchmark side's wheel (same SHA-256) or, when this
+      host has none, a 40-character SHA.
+- [ ] Step 1's listing, repeated at the end, differs from the saved one only in
+      `scripts/policy_server.py`, `docker/`, `.nautilus/` and build output of the
+      installs in the image's entrypoint, which the record lists.
 
-## Reference files
+Mapping:
 
-- `references/contract-fields.md` — **before** filling `spec()`: every field, its
-  permitted values, and how to choose horizon, `dt` and the merge strategy.
-- `references/obs-action-mapping.md` — while deciding what the checkpoint
-  consumes, and again when the probe passes but the motion is wrong: layout,
-  channel order, origin, state slots, grippers, normalisation, worked examples.
-- `references/troubleshooting.md` — **only** when the probe or server fails.
-- `references/registry-submit.md` — **only** to publish the image.
+- [ ] **Images.** Each key is bound to the view it was trained on. The array the
+      model receives, saved beside the training pipeline's for the same frame,
+      has the same shape, axis and channel order, value range, framing, and
+      orientation on both axes: compare the values and look at both. Depth is in
+      the training unit. If intrinsics are used, a known 3D point projects onto
+      its pixel in that array.
+- [ ] **State.** The vector the model receives equals the training pipeline's for
+      the same step, slot by slot: value, unit and rotation convention.
+- [ ] **Language.** An instruction-conditioned model receives the client's
+      instruction; a client declaring `language: false` is refused.
+- [ ] **Actions.** Every served chunk has `horizon` rows. Un-normalised in the
+      declared `space`, they match the recorded actions per dimension in order,
+      sign and scale, as closely as the model called directly. Where the recorded
+      state or frames show a gripper opening and closing, the served values are
+      the ones its slot declares.
+- [ ] **Timing.** Row `i` served for step `t` matches the recorded action at
+      `t + i` better than at any other shift, scored as *Timing* in
+      `references/obs-action-mapping.md` says, and `dt` is the training interval
+      between rows. The execution horizon and `merge` each cite their source or
+      are recorded as the documented default.
+- [ ] **Reset.** With sampling seeded, an episode played after another and a
+      `reset` gets the chunks a fresh server returns. If several sessions are
+      allowed, interleaving them changes none of their chunks.
+- [ ] **RTC.** If `rtc=True`, changing `rtc.prefix_actions` changes the chunk.

@@ -1,74 +1,69 @@
-# Smoke failure stages
+# Smoke stages and the rendered script's arguments
 
-Read this when `lib/train-generator/run_smoke.py` exits 2. It prints
-`{"ok": false, "stage": ..., "detail": ...}`; `stage` says which of the four pass
-conditions broke, and `detail` carries the last 2 KB of the container's own
-output. Put both in the receipt exactly as printed.
+Read this when `lib/train-generator/run_smoke.py` exits 2, when a tensor fails
+*Updates*, or before changing what a trainer is launched with.
 
-## `forward`
+## What each stage asserts
 
-Non-zero exit with `Traceback` in stderr. The trainer started and the batch
-reached the model.
+It prints `{"ok": false, "stage": ..., "detail": ..., "log_dir": ...}`. On every
+outcome, pass included, `log_dir` holds what `docker exec` relayed of the trainer's
+two streams, as `stdout.log` and `stderr.log`. A re-run into it replaces both, so
+each run gets its own. The checks run in the order below and the first one to fail
+is the stage, so later conditions are unknown. Put the JSON in the receipt exactly
+as printed, and never relax a check: the loss line and the fresh checkpoint are its
+only evidence that the trainer computed and saved anything.
 
-Almost always the mapper: a dtype the model does not accept, a shape one axis off,
-or a key that arrived with the right name and the wrong contents. Read the
-traceback first — it names the tensor. Then compare that tensor's entry in the two
-`batch_schema` blocks. The fix is in a spec or in `loader.options`
-(`references/mapping-rules.md` says which); re-render afterwards.
+| `stage` | Asserts | `detail` |
+|---|---|---|
+| `timeout` | still running after `--timeout-s` (default 1800) | the command and the limit |
+| `forward` | non-zero exit with `Traceback` on stderr, whatever raised it | last 2000 characters of stderr |
+| `exit` | non-zero exit with no `Traceback` on stderr | last 2000 characters of stderr, or of stdout when stderr is empty |
+| `ckpt_save` | exit 0, but no file matching `CKPT_PATTERNS`, newer than the run's start, within `CKPT_MAX_DEPTH` levels of the output directory | a fixed message |
+| `loss_parse` | exit 0 and a checkpoint, but no line on either stream with `loss` followed by a number | a fixed message |
 
-The one case that is not the mapper: a keyword argument the trainer expects and
-did not get, because the policy's own config was doing more than build a loader.
-`training.pre_instantiate_argv` in the policy spec exists for exactly that — argv
-the trainer needs before it constructs the model.
+A failure report also carries the command, and for `timeout` whether the trainer
+is still alive in the container, with its stack if one can be taken. A timeout
+ends the host's `docker exec`, not necessarily the process inside.
 
-## `exit`
+`--max-steps` defaults to 8. It is not a convergence signal and the smoke
+deliberately does not assert one.
 
-Non-zero exit, no traceback recognised. Two usual causes:
+## What the rendered script passes on
 
-- The trainer's argument parser rejected `--max-steps` or `--output-dir`. Read its
-  parser and map the flags in the rendered script's `main()`, or, on Path B, in
-  the entry script you wrote.
-- The OOM killer. There is no Python trace because the process was killed.
-  `dmesg | tail` or `docker inspect --format '{{.State.OOMKilled}}' <c>` confirms
-  it. Reduce batch size before anything else — see the memory table in
-  `references/finetune-library.md`.
+It parses `--max-steps` and `--output-dir`, exports them as `NAUTILUS_MAX_STEPS`
+and `NAUTILUS_OUTPUT_DIR`, and passes every other argument through to the trainer.
+The output directory reaches the trainer only as that variable.
 
-## `loss_parse`
+- **Default mode** appends `--max-steps <n>` to the trainer's argv, then
+  `training.pre_instantiate_argv`: argv the trainer needs before it builds the
+  model. The replacement factory ignores the arguments the trainer calls it with.
+  For PyTorch it returns a shuffled `DataLoader` sized by `NAUTILUS_BATCH_SIZE`
+  (default 4) and `NAUTILUS_NUM_WORKERS` (default 0); for JAX, the mapped dataset,
+  unbatched.
+- **Hydra mode** appends `++training.max_steps=<n>` after the dataset override.
+  `training.pre_instantiate_argv` joins the script's own argv before it is parsed.
 
-Exit 0, a checkpoint was written, but no line matched `loss` followed by a number
-on either stream. The trainer is logging to Weights & Biases or TensorBoard only.
+## Unreached tensors
 
-Set `WANDB_MODE=disabled` (this also stops the smoke from creating a run) and add
-one stdout line per logging interval. Do not relax the check: a smoke that cannot
-see a loss cannot tell a working backward pass from a silent no-op.
+A trainable tensor that fails *Updates* is unmet, unless the policy's own loss does
+not depend on it. It is then *unreached*, and the receipt splits *Updates* into two
+rows: the other tensors, and the unreached ones, by name, as not applicable. Test all
+the failing tensors together:
 
-## `ckpt_save`
+1. Build the model and loss with the repo's unmodified code and its own training
+   config, using nothing from the entry script, the library or the rendered script.
+   Load the smoke's checkpoint, in fp32 and train mode.
+2. Make a batch of every input that its training code passes, with random valid
+   values and nothing masked, padded or zeroed. Add normal noise of standard
+   deviation 0.1 to every parameter, frozen ones included. Compute the loss under
+   three seeds, each set just before the forward pass.
+3. Give all the failing tensors new values at once, first normal ones of standard
+   deviation 1, then NaN, and recompute under the same seeds each time. Every loss
+   is finite and bit-identical to its seed's in step 2.
+4. Restore them, give one tensor that passed *Updates* new normal values, and
+   recompute. Every loss differs from its seed's in step 2.
 
-Exit 0, loss lines seen, no file matching `CKPT_PATTERNS` (`run_smoke.py`) newer than the
-run's start anywhere under the output directory within `CKPT_MAX_DEPTH` levels. If the
-trainer did save, its format is missing from that list: add it there. The usual
-cause is the other one: saving is gated on `step % save_every == 0` and eight steps did
-not reach it.
-
-Raise `--max-steps` to just past the trainer's save interval, or pass whatever
-flag sets that interval to 1. Prefer the second: it keeps the smoke short.
-
-## `timeout`
-
-The wall clock ran out — 1800 s unless `--timeout-s` says otherwise. Legitimate
-causes: JAX tracing and compiling the first step on a cold cache; a dataset whose
-first `__getitem__` reads and decodes an entire episode; a model that simply does
-not fit the GPU and is thrashing.
-
-Raise `--timeout-s` once to find out which. If the second run is fast, it was
-compilation and the number is not interesting. If it times out again at the same
-point, take the stack: `docker exec <c> py-spy dump --pid <pid>` if py-spy is
-present, otherwise a `SIGQUIT`.
-
-## Why eight steps
-
-One step exercises forward, backward and the optimiser step, but lands before most
-checkpoint intervals, so it cannot prove the save path. Eight is the smallest
-count that reliably clears a save interval of 1–5 while still finishing inside
-half an hour on a consumer GPU for the policies tracked here. It is not a
-convergence signal and the smoke deliberately does not assert one.
+Run steps 2-4 at least ten times, each from the loaded weights with a new batch,
+noise and values. Over the runs, each input that selects a branch (a task, an
+embodiment, an expert) takes every valid value. With any other result, or a step
+that cannot be done, every failing tensor is unmet.

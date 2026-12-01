@@ -42,6 +42,7 @@ class QuatToAxisangleMismatch:
 
 @dataclass(frozen=True)
 class GripperInvertMismatch:
+    """B's (open, close) values differ from P's; mapped linearly onto them."""
     p_key: str
     b_key: str
     gripper_index: int
@@ -99,6 +100,14 @@ def _strip_leading_null(shape: Sequence[Any]) -> tuple[int, ...]:
         leading = False
         out.append(-1 if d is None else int(d))
     return tuple(out)
+
+
+def _column(index: int, meta: dict) -> int | None:
+    """When the last dim is known: `index` counted from the front, None if out of range."""
+    width = (_strip_leading_null(meta["shape"]) or (-1,))[-1]
+    if width < 0:
+        return index
+    return index % width if -width <= index < width else None
 
 
 def _kind_compatible(p_kind: str | None, b_kind: str | None) -> bool:
@@ -263,13 +272,13 @@ def compute_diff(
             diff_report=_format_diff(p_batch_schema, b_batch_schema, pairs),
         )
 
-    # 3. Gripper invert
+    # 3. Gripper convention
     if p_gripper and b_gripper:
         po = p_gripper.get("open")
         bo = b_gripper.get("open")
         pc = p_gripper.get("close")
         bc = b_gripper.get("close")
-        if all(isinstance(v, (int, float)) for v in (po, bo, pc, bc)) and po != bo:
+        if all(isinstance(v, (int, float)) for v in (po, bo, pc, bc)) and (bo, bc) != (po, pc):
             action_pair = next(
                 ((p, b) for p, b in pairs
                  if p_batch_schema[p].get("kind") == "action"),
@@ -277,12 +286,23 @@ def compute_diff(
             )
             if action_pair is not None:
                 p_action_key, b_action_key = action_pair
-                # One rule cannot both move a column and flip its convention.
+                if bo == bc:
+                    raise MapperUnsolvable(
+                        f"the dataset's gripper open and close are both {bo}",
+                        diff_report=_format_diff(p_batch_schema, b_batch_schema, pairs),
+                    )
+                # One rule cannot both move a column and change its convention,
+                # so both indices are resolved to the column they have in `out`.
                 p_idx = p_gripper.get("index", -1)
                 b_idx = b_gripper.get("index", p_idx)
-                if p_idx != b_idx:
+                p_col = _column(p_idx, p_batch_schema[p_action_key])
+                b_col = _column(b_idx, b_batch_schema[b_action_key])
+                if (b_col or 0) >= 3 and any(isinstance(m, QuatToAxisangleMismatch)
+                                             and m.p_key == p_action_key for m in mismatches):
+                    b_col = b_col - 1 if b_col >= 7 else None
+                if b_col is None or p_col != b_col:
                     raise MapperUnsolvable(
-                        f"gripper convention flip needed but index differs "
+                        f"gripper convention flip needed but index differs or is out of range "
                         f"(P[{p_action_key}].gripper_index={p_idx} vs "
                         f"B[{b_action_key}].gripper_index={b_idx}); the mapper "
                         f"cannot move a column AND flip its convention in one rule. "
@@ -310,29 +330,31 @@ def render_dim_slice(m: DimSliceMismatch) -> str:
 
 
 def render_quat_to_axisangle(m: QuatToAxisangleMismatch) -> str:
-    """Convert B record's action[..., 3:7] (xyz_quat layout) into P[..., 3:6] axisangle."""
+    """Convert B's action[..., 3:7] (xyz_quat layout) into P[..., 3:6] axisangle;
+    the other columns and the dtype are kept."""
     layout = m.quat_layout
     if layout == "xyzw":
-        quat_expr = "_quat[..., :]"  # scipy expects xyzw by default
+        quat_expr = "_a[..., 3:7]"  # scipy expects xyzw by default
     else:  # wxyz
-        quat_expr = "_quat[..., [1,2,3,0]]"
+        quat_expr = "_a[..., 3:7][..., [1,2,3,0]]"
     return (
         f'    # quat({layout}) -> axisangle on {m.p_key}\n'
-        f'    _xyz = out["{m.p_key}"][..., :3]\n'
-        f'    _quat = out["{m.p_key}"][..., 3:7]\n'
-        f'    _rotvec = Rotation.from_quat({quat_expr}).as_rotvec()\n'
-        f'    out["{m.p_key}"] = np.concatenate([_xyz, _rotvec], axis=-1)'
+        f'    _a = np.asarray(out["{m.p_key}"])\n'
+        f'    _rotvec = Rotation.from_quat({quat_expr}.reshape(-1, 4)).as_rotvec()\n'
+        f'    _rotvec = _rotvec.reshape(*_a.shape[:-1], 3).astype(_a.dtype)\n'
+        f'    out["{m.p_key}"] = np.concatenate([_a[..., :3], _rotvec, _a[..., 7:]], axis=-1)'
     )
 
 
 def render_gripper_invert(m: GripperInvertMismatch) -> str:
-    """Emit `out[action][..., idx] = b_open + b_close - out[action][..., idx]` to flip convention."""
-    constant = m.b_open + m.b_close
+    """Emit the line that takes b_open to p_open and b_close to p_close."""
+    scale = (m.p_open - m.p_close) / (m.b_close - m.b_open)
+    offset = m.p_open + scale * m.b_open
     return (
         f'    # gripper convention: B(open={m.b_open}, close={m.b_close}) -> '
         f'P(open={m.p_open}, close={m.p_close})\n'
         f'    out["{m.p_key}"][..., {m.gripper_index}] = '
-        f'{constant} - out["{m.p_key}"][..., {m.gripper_index}]'
+        f'{offset} - {scale} * out["{m.p_key}"][..., {m.gripper_index}]'
     )
 
 
@@ -367,8 +389,11 @@ def render_full(
     b_batch_schema: dict,
     p_gripper: dict | None = None,
     b_gripper: dict | None = None,
+    nested: bool = False,
 ) -> str:
-    """Render the entire `map_to_p_batch(record) -> dict` function as a Python source string."""
+    """Render the entire `map_to_p_batch(record) -> dict` function as a Python source string.
+
+    `nested`: the trainer's batch is a nested dict, whose paths are P's dotted keys."""
     mismatches = compute_diff(p_batch_schema, b_batch_schema, p_gripper, b_gripper)
 
     needs_numpy = any(isinstance(m, (QuatToAxisangleMismatch, GripperInvertMismatch))
@@ -407,6 +432,17 @@ def render_full(
         if type(m) in renderers:
             body_lines.append(renderers[type(m)](m))
 
-    body_lines.append("    return out")
+    if nested:
+        body_lines.append("""\
+    nested = {}
+    for key, value in out.items():
+        *parents, leaf = key.split(".")
+        node = nested
+        for parent in parents:
+            node = node.setdefault(parent, {})
+        node[leaf] = value
+    return nested""")
+    else:
+        body_lines.append("    return out")
     return header + "\n".join(body_lines) + "\n"
 

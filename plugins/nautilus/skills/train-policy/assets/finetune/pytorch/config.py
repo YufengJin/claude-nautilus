@@ -15,7 +15,7 @@ class AdamWCfg:
     eps: float = 1e-8
     weight_decay: float = 1e-4
     clip_grad_norm: float = 1.0
-    fused: bool = True   # PyTorch 2.0+, big speedup on A100/H100/4090
+    fused: bool = True   # PyTorch 2.0+
 
 
 @dataclasses.dataclass(frozen=True)

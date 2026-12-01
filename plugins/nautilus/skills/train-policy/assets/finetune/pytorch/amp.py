@@ -1,8 +1,4 @@
-"""Mixed precision: bf16 (no GradScaler), fp16 (with GradScaler), or fp32 (off).
-
-Key rule: bf16 has fp32 dynamic range -> gradients don't underflow -> NO GradScaler.
-Combining bf16 + GradScaler is a common bug that causes Inf gradients.
-"""
+"""Mixed precision: bf16 (no GradScaler), fp16 (with GradScaler), or fp32 (off)."""
 from contextlib import nullcontext
 
 import torch

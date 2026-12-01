@@ -10,6 +10,3 @@ Resolve `$ARGUMENTS` from disk as `nautilus-router` says; an argument that is no
 expected shape is never a reason to stop.
 
 Then load the `package-benchmark` skill and work it end to end against that path.
-
-This assumes the repo already has a working container image. If it does not, run
-`/nautilus:dockerize` on it first — that is what decides the repo is a benchmark at all.

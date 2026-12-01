@@ -32,9 +32,9 @@ goal not observable through the interface) is a finding to return, not a reason 
 ## What you return
 
 A short report, not a transcript. Per pair, each as a literal value read from a file: the
-success-rate line with its `results.json` path, step cap, episode count and protocol deltas;
-the three eval-match checks, pass or fail, with the PNG and open-loop paths; the training
-receipt — steps, first and last loss, checkpoint path, adapter key count if LoRA; the
-measurement and diff table paths; the problems log path and its entry count. Then what was
-left undone and why. A pair whose job is still running is reported with its start evidence,
-log path, completion marker and next step; wait for it only when the result is minutes away.
+status, success rate and evidence line with their `cross-eval-result.json` path, the
+source-pin outcome, step cap, episode count and protocol deltas; the three eval-match checks,
+pass or fail, with the PNG and open-loop paths; the training receipt — first and last step,
+first and last loss beside the loss floor, checkpoint path, adapter key count if LoRA; the
+measurement and diff table paths; the problems log path and entry count. Then what was left undone and why, with each failed criterion's evidence. Report
+a running job by start evidence, log, completion marker and next step; wait only for minutes.

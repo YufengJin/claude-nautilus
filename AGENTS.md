@@ -51,13 +51,14 @@ create. If a name collides, pick another name.
 
 **Declare normal values, not just exceptions.** Every spec field is required and has no
 default: per image key, `layout`, `dtype`, `range`, `color` and `origin`; per state key, an
-ordered component layout; per action, a space id, bounds and units. Annotating only the
-unusual case is how openpi's undeclared CHW/HWC split became a silent bug that survived
-months of passing runs.
+ordered component layout; per action, a space id, bounds and units. A default is a value
+nobody checked. A benchmark spec passes `package-benchmark`'s `validate_spec.py`; a policy
+server passes `serve-policy`'s `check_policy_server.py`.
 
 **A source-pin check has three outcomes, not two.** Local pin matches the registry, local pin
-differs, or the repo has no `.git` — in which case skip the check and warn. Never re-clone to
-resolve a mismatch. `rm -rf <repo>` appears in no automatically executed path.
+differs — stop and ask — or the repo has no `.git` — skip the check and warn. The rule is
+*The source pin* in `nautilus-router`; other skills point to it. Never re-clone to resolve a
+mismatch. `rm -rf <repo>` appears in no automatically executed path.
 
 ## Where things live
 

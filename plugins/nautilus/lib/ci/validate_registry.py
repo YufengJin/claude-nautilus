@@ -48,7 +48,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 #: An unquoted YAML date becomes a `datetime.date`, which a plain json.dumps of
 #: the entry then refuses to serialise. The loader coerces it, but the file is
 #: what people edit, so the file is what gets checked.
-UNQUOTED_DATE_LINE = re.compile(r"^\s+\w*_at:\s*\d{4}-\d{2}-\d{2}\s*$")
+UNQUOTED_DATE_LINE = re.compile(r"^\s+\w*_at:\s*\d{4}-\d{2}-\d{2}")
 
 
 def _load_module(name: str, path: Path):
@@ -91,6 +91,8 @@ def check_entry(entry: dict, report: Report) -> None:
     for field in ("status", "category", "github", "branch", "commit", "user_id"):
         if not entry.get(field):
             report.error(where, f"missing {field}")
+        elif not isinstance(entry[field], str):
+            report.error(where, f"{field} {entry[field]!r} is not a string; quote it in the file")
     if "spec" not in entry:
         report.error(where, "missing spec (use `spec: null` plus spec_absent_reason if there is none)")
 
@@ -107,7 +109,9 @@ def check_entry(entry: dict, report: Report) -> None:
     if commit and not COMMIT_RE.match(commit):
         report.error(where, f"commit {commit!r} is not a hex SHA")
 
-    for field in ("submitted_at", "verified_at"):
+    if entry.get("image_pullable") is False and not entry.get("pullability_checked_at"):
+        report.error(where, "image_pullable is false with no pullability_checked_at")
+    for field in ("submitted_at", "verified_at", "pullability_checked_at"):
         value = entry.get(field)
         if value and not DATE_RE.match(str(value)):
             report.error(where, f"{field} {value!r} is not YYYY-MM-DD")
@@ -175,8 +179,6 @@ def check_spec(entry: dict, spec_dir: Path, schema: dict, validate_spec: Any, re
         return
     if prov.get("method") != "captured":
         report.warn(where, f"provenance.method is {prov.get('method')!r}, not a fresh capture")
-    if not prov.get("cross_task_verified"):
-        report.warn(where, "provenance says the verify task was never run")
     for item in prov.get("derived") or []:
         report.warn(where, f"derived: {item.get('field')} -- {item.get('rule', '')[:90]}")
 
@@ -211,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     for line in data_path.read_text(encoding="utf-8").splitlines():
         if UNQUOTED_DATE_LINE.match(line):
             report.error("benchmarks.yaml", f"unquoted date will parse as a datetime.date: {line.strip()}")
+
+    if not entries:
+        report.error("benchmarks.yaml", "holds no entries")
 
     seen: set[str] = set()
     for entry in entries:
@@ -258,9 +263,9 @@ def main(argv: list[str] | None = None) -> int:
         if stem:
             spec_path = spec_dir / f"{stem}.json"
             if spec_path.exists():
-                block = json.loads(spec_path.read_text(encoding="utf-8")).get("provenance") or {}
-                verified = "cross-task verified" if block.get("cross_task_verified") else "unverified across tasks"
-                prov = f"{block.get('method', '?')}, {verified}"
+                spec = json.loads(spec_path.read_text(encoding="utf-8"))
+                method = (spec.get("provenance") or {}).get("method", "?")
+                prov = f"{method}, cross-task check {validate_spec.validate(spec, schema).cross_task}"
         report.note(
             f"{entry.get('name', '?'):<16}{entry.get('status', '?'):<12}"
             f"{entry.get('category', '?'):<10}{str(stem or 'none'):<12}{prov}"

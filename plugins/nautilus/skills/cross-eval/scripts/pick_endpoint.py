@@ -7,27 +7,33 @@ removes, or execs into anything.
 
 Exit codes:
     0  a free endpoint was chosen; JSON on stdout
+    2  invalid arguments, an address this machine cannot bind, or no free port in the scan
     4  a specific --port was requested and something already holds it
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
+import itertools
 import json
 import socket
 import subprocess
 import sys
 
 MAX_PORT_SCAN = 200
-MAX_NAME_SCAN = 100
+MAX_PORT = 65535
 
 
 def port_is_free(host: str, port: int) -> bool:
+    """False only when the port is held; any other bind error is raised."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind((host, port))
-        except OSError:
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
             return False
     return True
 
@@ -59,44 +65,33 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", default=None, help="preferred container name")
     args = p.parse_args(argv)
 
-    out: dict = {"host": args.host}
-
-    if args.port is not None:
-        if not port_is_free(args.host, args.port):
-            print(
-                f"error: port {args.port} on {args.host} is already in use. It was requested "
-                f"explicitly, so it will not be silently changed. Free it, or re-run asking "
-                f"for a different port.",
-                file=sys.stderr,
-            )
-            return 4
-        out["port"] = args.port
-        out["port_requested"] = True
-    else:
-        chosen = None
-        for candidate in range(args.start_port, args.start_port + MAX_PORT_SCAN):
-            if port_is_free(args.host, candidate):
-                chosen = candidate
-                break
-        if chosen is None:
-            print(f"error: no free port in {args.start_port}..{args.start_port + MAX_PORT_SCAN - 1}",
-                  file=sys.stderr)
-            return 4
-        out["port"] = chosen
-        out["port_requested"] = False
+    first = args.start_port if args.port is None else args.port
+    if not 1 <= first <= MAX_PORT:
+        p.error(f"port {first} is not in 1..{MAX_PORT}")
+    last = min(first + MAX_PORT_SCAN - 1, MAX_PORT) if args.port is None else first
+    try:
+        chosen = next((n for n in range(first, last + 1) if port_is_free(args.host, n)), None)
+    except OSError as exc:
+        p.error(f"cannot bind {args.host}: {exc}")
+    if chosen is None:
+        if args.port is None:
+            p.error(f"no free port in {first}..{last}")
+        print(
+            f"error: port {args.port} on {args.host} is already in use. It was requested "
+            f"explicitly, so it will not be silently changed. Free it, or re-run asking "
+            f"for a different port.",
+            file=sys.stderr,
+        )
+        return 4
+    out: dict = {"host": args.host, "port": chosen, "port_requested": args.port is not None}
 
     if args.name:
         taken, why_not = existing_container_names()
-        out["container_name"] = args.name
-        if args.name in taken:
-            for n in range(2, MAX_NAME_SCAN):
-                candidate = f"{args.name}-{n}"
-                if candidate not in taken:
-                    out["container_name"] = candidate
-                    break
-            out["container_name_collided"] = True
-        else:
-            out["container_name_collided"] = False
+        numbered = (f"{args.name}-{n}" for n in itertools.count(2))
+        out["container_name"] = next(
+            name for name in itertools.chain([args.name], numbered) if name not in taken)
+        # null when the names could not be checked
+        out["container_name_collided"] = None if why_not else args.name in taken
         if why_not:
             out["container_name_note"] = why_not
 

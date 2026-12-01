@@ -21,32 +21,56 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-# Commands whose output is routinely thousands of lines of progress noise. A
-# deliberate `cat`/`sed -n`/`grep` is never folded: the model asked for those
-# bytes, and second-guessing that is how a hook starts costing turns.
+# Commands whose output is routinely thousands of lines of progress noise. Matched
+# where a program name stands, never in its arguments: a deliberate `cat setup.py`
+# is not folded below the hard cap, because the model asked for those bytes.
 NOISY = re.compile(
     r"""
-    \b(?:
+    (?:(?:python[\d.]*|(?:ba|da|z)?sh)\s+(?:-\S+\s+)*)?
+    (?:[\w.]+\.)?
+    (?:
         docker\s+(?:build|buildx|compose|pull|push)
       | docker-compose
       | pytest
       | uv\s+(?:sync|pip|run|build)
-      | pip\d?\s+install
+      | pip[\d.]*\s+install
       | conda\s+(?:install|create|env)
       | apt(?:-get)?\s+(?:install|update|upgrade)
-      | (?:python\d?[\w./]*\s+)?setup\.py
-      | c?make\b
-      | ninja\b
+      | c?make
+      | ninja
       | git\s+clone
-      | run_eval | run_smoke | run_train | train\.py
-    )\b
+      | (?:setup|train)\.py
+      | run_(?:eval|smoke|train)(?:\.\w+)?
+    )(?!\S)
     """,
     re.VERBOSE,
 )
+# Programs that run another command given in their arguments, and programs whose
+# arguments are never a command, which end the search for one.
+LAUNCHER = re.compile(
+    r"(?:docker\s+(?:container\s+)?(?:exec|run)|(?:apptainer|singularity)\s+exec|"
+    r"(?:conda|mamba|poetry|pixi)\s+run|accelerate\s+launch|torchrun|uvx|srun|ssh|sudo|env|"
+    r"timeout|nohup|setsid|time|nice|stdbuf|xargs|exec|command|eval|flock|(?:ba|da|z)?sh)(?!\S)"
+)
+NOT_A_LAUNCHER = re.compile(
+    r"(?:cat|sed|head|tail|grep|rg|awk|less|nl|find|ls|diff|jq|wc|cp|tee|echo|git|"
+    r"python[\d.]*|\S+\.(?:py|sh))(?!\S)"
+)
+PREFIX_WORD = re.compile(r"(\w+)=(.*)|export|do|then|else|elif|if|while|until|!|\{", re.DOTALL)
+HEREDOC = re.compile(
+    r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?\n)?[ \t]*\2[ \t]*(?=\n|\Z)", re.DOTALL
+)
+TOKEN = re.compile(
+    r"""(?<!\S)\#[^\n]* | (?P<end>[\n;&|()`])
+      | (?P<word>(?:'[^']*' | "(?:\\.|[^"\\])*" | \\. | [^\s;&|()`'"\\])+)""",
+    re.VERBOSE | re.DOTALL,
+)
+QUOTED = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)""", re.DOTALL)
 
 # A matched command is folded above this. Anything is folded above the hard cap:
 # a `find /` that returns a million paths burns the window just as effectively
@@ -71,6 +95,49 @@ INTERESTING = re.compile(
 
 PREFIX = "nautilus output-folding hook: "
 TEXT_KEYS = ("stdout", "output", "content", "text", "result")
+
+
+def simple_commands(command: str) -> list[list[str]]:
+    """The words of each simple command, unquoted and each path cut to its last part.
+
+    A heredoc's body becomes one word. A variable the command sets becomes its value."""
+    command = HEREDOC.sub(lambda m: f"<<< {shlex.quote(m[4] or '')}{m[3]}", command)
+    command = re.sub(r'"(\$\([^"]*\))"', r"\1", command)
+    values: dict[str, str] = {}
+    commands: list[list[str]] = [[]]
+    for token in TOKEN.finditer(command.replace("\\\n", " ")):
+        if token["end"]:
+            commands.append([])
+        elif token["word"]:
+            word = QUOTED.sub(lambda m: m[1] or m[2] or m[3] or "", token["word"])
+            prefix = None if commands[-1] else PREFIX_WORD.fullmatch(word)
+            variable = re.fullmatch(r"\$\{?(\w+)\}?", word)
+            if prefix:
+                if prefix[1]:
+                    values[prefix[1]] = prefix[2]
+            elif variable and variable[1] in values:
+                commands[-1] += [w.rsplit("/", 1)[-1] for w in values[variable[1]].split()]
+            else:
+                script = re.search(r"\s", word)
+                commands[-1].append(word if script else word.rsplit("/", 1)[-1])
+    return commands
+
+
+def runs_noisy(command: str) -> bool:
+    """Whether a program `command` runs, directly or through a launcher, is noisy."""
+    for words in simple_commands(command):
+        for i, word in enumerate(words):
+            # A script given to a launched shell: `bash -c '...'` or its heredoc.
+            if i and re.search(r"\s", word):
+                if runs_noisy(word):
+                    return True
+                continue
+            rest = " ".join(words[i:])
+            if NOISY.match(rest):
+                return True
+            if NOT_A_LAUNCHER.match(rest) or (i == 0 and not LAUNCHER.match(rest)):
+                break
+    return False
 
 
 def emit(obj: dict) -> None:
@@ -217,10 +284,9 @@ def main() -> int:
     if isinstance(tool_input, dict) and isinstance(tool_input.get("command"), str):
         command = tool_input["command"]
 
-    noisy = bool(command) and bool(NOISY.search(command))
     over_soft = line_count > SOFT_LINES or len(text) > SOFT_CHARS
     over_hard = line_count > HARD_LINES or len(text) > HARD_CHARS
-    if not ((noisy and over_soft) or over_hard):
+    if not (over_hard or (over_soft and runs_noisy(command))):
         return 0
 
     saved_at, save_error = save(

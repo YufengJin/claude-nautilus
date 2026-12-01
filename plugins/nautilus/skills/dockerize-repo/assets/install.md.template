@@ -44,7 +44,7 @@ Run only one of the two profiles at a time.
 
 ```bash
 nvidia-smi
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+{{GPU_FRAMEWORK_CHECK}}
 python -c "import {{PYTHON_IMPORT_NAME}}; print({{PYTHON_IMPORT_NAME}}.__file__)"
 ```
 
@@ -69,3 +69,7 @@ docker compose -p {{PROJECT_NAME}} -f docker/docker-compose.headless.yaml down
 ```json
 {{SMOKE_JSON}}
 ```
+
+## Acceptance checks
+
+{{ACCEPTANCE_RESULTS}}

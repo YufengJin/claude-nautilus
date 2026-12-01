@@ -35,14 +35,13 @@ ENV VIRTUAL_ENV="/opt/venv"
 
 {{TORCH_CUDA_ARCH_BLOCK}}
 
-# Extra ENV lines (e.g. LD_LIBRARY_PATH for JAX nvidia libs) go here, between
-# `# nautilus-preserve-begin` / `# nautilus-preserve-end` so `render --force` keeps them.
+# To keep a hand edit across `render --force`, see references/rendered-layout.md in
+# the dockerize-repo skill.
 
 # -----------------------------------------------------------------------------
 # 4. Install block — from <repo>/.nautilus/install_plan.json, or from the probe
-#    alone when there is no plan. Every uv line carries
-#    `--index-strategy unsafe-best-match` (uv's default first-index-wins breaks
-#    ordinary pins once a CUDA wheel index is configured).
+#    alone when there is no plan. Every uv line the renderer writes carries
+#    `--index-strategy unsafe-best-match`: any configured index may supply a version.
 # -----------------------------------------------------------------------------
 {{INSTALL_BLOCK}}
 

@@ -3,16 +3,16 @@
 `<repo>/.nautilus/install_plan.json` is the structured digest of every install-relevant
 instruction found in the repo's README, its other markdown, and any Dockerfile it ships.
 `render_base.py render` turns it into the Dockerfile's install block. Without a plan the
-renderer falls back to a crude heuristic — `uv sync --frozen` when `uv.lock` exists, otherwise
-`uv pip install .` — which is right for perhaps a quarter of real repos.
+renderer falls back to the probe alone: `uv sync --frozen` with a `uv.lock`, else
+`uv pip install .` with a `pyproject.toml`, else `uv pip install -r requirements.txt`. A repo
+with none of these nor a `setup.py` renders only from a plan that has `installation_steps`.
 
 - [Top-level fields](#top-level-fields)
 - [Install steps](#install-steps)
 - [Third-party clones, post-install hooks, runtime mounts and env vars](#third-party-clones-post-install-hooks-runtime-mounts-and-env-vars)
 - [Evidence](#evidence)
-- [Quirk to step](#quirk-to-step)
+- [Quirks and their criteria](#quirks-and-their-criteria)
 - [What must never be an install step](#what-must-never-be-an-install-step)
-- [Worked examples](#worked-examples)
 
 ## Top-level fields
 
@@ -22,7 +22,7 @@ renderer falls back to a crude heuristic — `uv sync --frozen` when `uv.lock` e
 | `installation_steps` | list | yes | Ordered Dockerfile `RUN` lines. **Order is preserved verbatim.** |
 | `system_apt_packages` | list[str] | no | Extra apt packages folded into the base image's single `apt-get install`. An `apt_install` step whose packages are all listed here is skipped, so nothing installs twice. |
 | `third_party_clones` | list | no | Repos cloned to `/opt/third_party/<name>` at build time, rendered *before* `installation_steps`. |
-| `post_install_hooks` | list | no | Commands appended to `entrypoint.sh`, i.e. run at container start against the mounted source. |
+| `post_install_hooks` | list | no | Commands added to `entrypoint.sh` after its editable install, i.e. run at container start against the mounted source. |
 | `runtime_mounts` | list | no | Compose volumes inserted above the `EXTENSION_VOLUME_INSERT_ABOVE` anchor. |
 | `runtime_env_vars` | list | no | Compose environment entries inserted above `EXTENSION_ENV_INSERT_ABOVE`. |
 | `evidence` | object | yes | Quotes and ambiguities. This is what makes the plan auditable. |
@@ -31,180 +31,135 @@ renderer falls back to a crude heuristic — `uv sync --frozen` when `uv.lock` e
 
 ```json
 {"kind": "uv_sync", "args": ["--frozen", "--no-install-project"]}
-{"kind": "uv_pip_install", "args": ["--no-build-isolation", "flash-attn==2.5.6"]}
-{"kind": "apt_install", "pkgs": ["libegl1", "libosmesa6"]}
+{"kind": "uv_pip_install", "args": ["<package>==<version>"]}
+{"kind": "apt_install", "pkgs": ["<package>"]}
 {"kind": "git_clone", "url": "https://...", "dest": "/opt/third_party/X", "commit": "abc123"}
 {"kind": "shell", "cmd": "cd /opt/third_party/X && uv pip install -e ."}
 ```
 
 | kind | Renders to |
 |---|---|
-| `uv_sync` | `RUN uv sync <args>` — the renderer inserts `--active` if absent |
+| `uv_sync` | `RUN uv sync <args>`, with `--active` and `--index-strategy unsafe-best-match` added if absent |
 | `uv_pip_install` | `RUN uv pip install <args> --index-strategy unsafe-best-match` |
 | `apt_install` | `RUN apt-get update && apt-get install -y <pkgs> && rm -rf /var/lib/apt/lists/*` |
 | `git_clone` | `RUN git clone <url> <dest> && (cd <dest> && git checkout <commit>)` |
 | `shell` | `RUN <cmd>` verbatim — you own the shell semantics, including any `&&` chaining |
 
-Two renderer behaviours you can rely on and should not duplicate:
+Do not duplicate or remove what the renderer adds:
 
-- **`--active` on every `uv sync`.** Without it uv creates `/build/.venv` instead of writing
-  into the `/opt/venv` the Dockerfile already made, and every torch import fails at smoke
-  tier 1 with no obvious cause.
-- **`shlex.quote` on `uv_pip_install` args and `apt_install` packages.** Write
-  `"setuptools>=62.3,<81"` as a plain string; the renderer stops `sh` reading `<` as a
-  redirection. Do not pre-escape it yourself.
+- **`--active`** makes `uv sync` install into `/opt/venv`, the environment the image runs.
+- **`--index-strategy unsafe-best-match`** lets a version come from any configured index. Put
+  it on every uv command written by hand: in `shell`, `post_clone`, a hook or the Dockerfile.
+- **`shlex.quote`** covers `uv_pip_install` args, `apt_install` packages and
+  `system_apt_packages`. Write each as one plain string; do not pre-escape it.
 
 If any `uv_sync` or `uv_pip_install` step exists, the renderer prepends `WORKDIR /build` and a
 `COPY` of whichever of `pyproject.toml`, `uv.lock`, `requirements.txt`, `setup.py` the probe
-actually found. Nothing else from the repo is present at build time.
+actually found. Nothing else of the repo's source is present at build time.
 
 **The install happens in two phases, and the plan owns only the first.** At build time, in
 `/build`, you install the repo's *dependencies* — `uv sync --frozen --no-install-project`, or
 `uv pip install .` when there is no lockfile. At container start, `entrypoint.sh` runs
 `uv pip install -e .` against the real mounted source. So write `["."]`, never `["-e", "."]`:
-an editable install of `/build` pins the package to a directory holding one `pyproject.toml`,
-and the real source never becomes importable.
+the interpreter must import the mounted source, not `/build`.
 
 ## Third-party clones, post-install hooks, runtime mounts and env vars
 
 ```json
-{"url": "https://github.com/haosulab/SAPIEN.git", "commit": "v3.0.0.dev",
- "dest": "/opt/third_party/SAPIEN", "post_clone": "cd /opt/third_party/SAPIEN && uv pip install -e ."}
+{"url": "https://github.com/<org>/<repo>.git", "commit": "<commit>",
+ "dest": "/opt/third_party/<repo>",
+ "post_clone": "cd /opt/third_party/<repo> && uv pip install . --index-strategy unsafe-best-match"}
 
 {"kind": "shell", "cmd": "huggingface-cli download org/model --local-dir /workspace/ckpt",
  "when": "first_run"}
 
-{"host": "../../isaacgym", "container": "/workspace/isaacgym", "ro": false,
- "evidence": "README: extract IsaacGym next to the repo"}
+{"host": "../../<sibling>", "container": "/workspace/<sibling>", "ro": false,
+ "evidence": "README: extract <sibling> next to the repo"}
 
-{"key": "MUJOCO_GL", "value": "egl", "evidence": "needs_render_libs quirk; headless profile renders with EGL"}
+{"key": "<NAME>", "value": "<value>", "evidence": "README: ..."}
 ```
 
 `post_install_hooks` with `when: "first_run"` are wrapped in a `/tmp/.nautilus.first-run`
 sentinel guard; `when: "every_run"` are unconditional. This is the only place an install
 command may legitimately reference `/workspace/<project>`, because by then the source is
-mounted.
+mounted. `entrypoint.sh` runs under `set -e`. A hook that needs a sibling mount must, when the
+mount is absent, print a warning and still let the container start.
 
 `runtime_mounts` `host` paths are written into compose verbatim and resolved relative to the
-compose file's directory, so `../../isaacgym` is a sibling of the repo. Use a runtime mount
-only for dependencies that *cannot* be cloned — IsaacGym Preview 4 (closed source),
-CoppeliaSim (binary tarball), a local dataset directory. Anything cloneable belongs in
-`third_party_clones`, so the image stays self-contained. The renderer injects the IsaacGym
-sibling mount automatically when the `is_isaacgym` quirk fires; an explicit duplicate is
-skipped.
+compose file's directory, so `../../<sibling>` is a sibling of the repo. Use a runtime mount
+only for dependencies that *cannot* be cloned: a closed-source or binary-only download, a local
+dataset directory, a download cache. Anything cloneable belongs in `third_party_clones`, so the image stays
+self-contained. A repo that loads models or datasets from the Hugging Face Hub gets its cache
+as a runtime mount: `container` is `/root/.cache/huggingface`, and `host` is the directory the
+user names, else `${HOME}/.cache/huggingface`. The renderer injects the IsaacGym sibling mount
+automatically when the `is_isaacgym` quirk fires; an explicit entry with the same `host`
+replaces it.
+
+A setting that varies by host, such as the rendering backend, goes in `runtime_env_vars` rather
+than a Dockerfile `ENV`, so that changing it needs no rebuild.
 
 ## Evidence
 
 ```json
 "evidence": {
-  "readme_quotes": ["## Installation\n```\npip install --no-build-isolation flash-attn==2.5.6\n```"],
-  "dockerfile_quotes": ["RUN pip install torch==2.3.0+cu121 --index-url https://download.pytorch.org/whl/cu121"],
-  "ambiguities": ["README says 'install pytorch matching your CUDA' with no version — used cu121 from the probe"]
+  "readme_quotes": ["## Installation\n```\npip install -r requirements.txt\n```"],
+  "dockerfile_quotes": ["RUN pip install <package> --index-url <url>"],
+  "ambiguities": ["README says 'install pytorch matching your CUDA' with no version — used the probe's CUDA version"]
 }
 ```
 
 Every step that came from prose rather than from a dependency file needs at least one quote in
 `readme_quotes` or `dockerfile_quotes`. A step with neither is a guess, and a guess belongs in
 `ambiguities` with the default you picked, so that whoever reads the receipt can see which
-decisions were yours rather than the repo's.
+decisions were yours rather than the repo's. So does every departure from the repo's own pins.
 
-When the README and a shipped Dockerfile disagree, prefer the Dockerfile — it is executable and
-therefore was true at least once — and quote the line.
+When the README and a shipped Dockerfile disagree, prefer the Dockerfile and quote the line.
 
-## Quirk to step
+## Quirks and their criteria
 
-`probe.json:quirks` is computed by regex over the concatenation of `pyproject.toml`,
-`requirements.txt`, `uv.lock`, `setup.py` and `setup.cfg`. Emit the step below **unless** the
-README or a shipped Dockerfile already prescribes the same fix; in that case use their exact
-command and record the quote, so nothing installs twice.
+`probe.json:quirks` is computed by regex over `pyproject.toml`, `requirements.txt`, `uv.lock`,
+`setup.py` and `setup.cfg`, comments excluded, and over the commands in the plan, once there is
+one. `quirk_sources` gives the file and the text that triggered each. `render` stops when the
+plan or these files trigger a quirk that `probe.json` lacks: run `probe` again with the same
+flags, and make the plan meet the new criterion.
 
-| quirk | trigger | plan entry |
-|---|---|---|
-| `needs_setuptools_pin` | sapien, mujoco-py, robosuite, rl-games, isaacgym | `uv_pip_install ["--no-deps", "setuptools>=62.3,<81"]`, **before every other step** |
-| `has_flash_attn` | `flash-attn` in deps | `uv_pip_install ["--no-build-isolation", "flash-attn==<version from deps>"]` |
-| `needs_render_libs` | mujoco, robosuite, gymnasium, panda3d | `apt_install ["libegl1", "libosmesa6", "libgl1", "libglib2.0-0"]` |
-| `needs_devel_base` | flash-attn, apex, mamba-ssm | none — the base image variant flips to `devel` |
-| `needs_torch_cuda_arch` | implied by `needs_devel_base` | none — the Dockerfile gains `CUDA_HOME` and `TORCH_CUDA_ARCH_LIST` |
-| `needs_vulkan_icd` | sapien, mani_skill | none — the Dockerfile gains the libvulkan apt block and copies `nvidia_icd.json` / `nvidia_layers.json` |
-| `is_isaacgym` | `isaacgym` in deps | none — see `isaacgym.md`; the probe locks Python 3.8 / CUDA 11.8 / Ubuntu 20.04 and adds the sibling mount |
-| `has_third_party_sim` | a `<sim>@<rev>` dependency | informational — decide between `runtime_mounts` and `third_party_clones` |
-| `is_jax_repo` | jax in deps | none — but expect `LD_LIBRARY_PATH` work; see `build-and-smoke-failures.md` |
+Where the third column says "nothing", meeting the criterion is the plan's job. When the README
+or a shipped Dockerfile prescribes a command for it, use that exact command once and record the
+quote. Check each criterion in the running container, after `/tmp/entrypoint_done` exists.
 
-`needs_setuptools_pin` exists because those packages import `pkg_resources`, which setuptools
-81 removed. It has to be the first install step: once a later resolve pulls setuptools 81 in as
-a transitive dependency, pinning afterwards does not undo the import failure.
+A criterion is `not applicable` only if every entry in the quirk's `quirk_sources` names a
+package for which all of these hold, and `install.md` shows the output or lines that say so:
+
+- `uv pip show <package>` in the container does not find it;
+- in the plan's commands and the files above except `uv.lock`, every line that names it is no
+  requirement, or one that the repo's documented install in the container does not select (an
+  extra, a group or a marker);
+- with a `uv.lock`, every branch that this prints, for the container's Python version, ends in
+  an unselected extra or group: `uv tree --frozen --all-groups --python-platform linux
+  --python-version <x.y> --invert --package <package>`.
+
+| quirk | trigger | what the renderer does | criterion |
+|---|---|---|---|
+| `needs_setuptools_pin` | sapien, mujoco-py, robosuite, rl-games, isaacgym: packages that import `pkg_resources` | nothing when there is a plan | `import pkg_resources` succeeds |
+| `has_flash_attn` | `flash-attn` in deps | nothing beyond `needs_devel_base` | `import flash_attn` succeeds, at the version the repo names |
+| `needs_render_libs` | mujoco, robosuite, gymnasium, panda3d | nothing | the skill's **Frame** check, for each renderer the repo uses |
+| `needs_devel_base` | flash-attn, apex, mamba-ssm, or `--cuda-variant devel` | uses the `devel` base image | `nvcc --version` succeeds; each CUDA extension built imports |
+| `needs_torch_cuda_arch` | set with `needs_devel_base` | sets `CUDA_HOME` and `TORCH_CUDA_ARCH_LIST` | each CUDA extension built runs one operation on this GPU |
+| `needs_vulkan_icd` | sapien, mani_skill | installs a Vulkan apt block, copies `nvidia_icd.json` and `nvidia_layers.json` into the image | Vulkan lists the NVIDIA GPU (`vulkaninfo`), and the **Frame** check holds |
+| `is_isaacgym` | `isaacgym` in deps | see `isaacgym.md` | see `isaacgym.md` |
+| `has_third_party_sim` | a `<sim> @ <ref>` dependency: robosuite, gymnasium-robotics, coppeliasim, robocasa | nothing; choose `runtime_mounts` or `third_party_clones` | the simulator imported is the `<ref>` the repo names |
+| `is_jax_repo` | flax or optax in deps, or jax without torch | nothing; smoke tier 1 probes jax instead of torch | tier 1 reports `gpu_runtime: jax` and `jax_cuda: pass` |
 
 ## What must never be an install step
 
 `installation_steps` become build-time `RUN` lines. At build time `/workspace/<project>` is
-**empty** — the repo is mounted by compose at container start, not copied into the image.
-These all fail:
+**empty** — the repo is mounted by compose at container start, not copied into the image. No
+step may reference it, for example:
 
 ```json
-{"kind": "shell", "cmd": "cd /workspace/robocasa && uv pip install -e ."}
-{"kind": "shell", "cmd": "cd /workspace/<repo> && python setup.py develop"}
-{"kind": "shell", "cmd": "cd /workspace/<repo> && pre-commit install"}
+{"kind": "shell", "cmd": "cd /workspace/<project> && uv pip install -e ."}
 ```
 
-The rendered `entrypoint.sh` already runs `uv pip install -e .` against the mounted source on
-first start. Putting it in the plan is both redundant and fatal.
-
-If the editable install needs special flags (`--no-deps`, `--no-build-isolation`), add a
-`post_install_hooks` entry that re-runs it with those flags after first-run. If an install step
-needs a sibling-mounted dependency, it must be a post-install hook with an existence guard;
-`isaacgym.md` has the exact step for the IsaacGym mount.
-
-## Worked examples
-
-**flash-attn plus render libs plus a checkpoint download (an OpenVLA-shaped repo).**
-
-```json
-{
-  "primary_install_strategy": "mixed",
-  "system_apt_packages": ["libegl1", "libosmesa6"],
-  "installation_steps": [
-    {"kind": "uv_pip_install", "args": ["--no-deps", "setuptools>=62.3,<81"]},
-    {"kind": "uv_sync", "args": ["--frozen", "--no-install-project"]},
-    {"kind": "uv_pip_install", "args": ["--no-build-isolation", "flash-attn==2.5.6"]}
-  ],
-  "post_install_hooks": [
-    {"kind": "shell", "when": "first_run",
-     "cmd": "huggingface-cli download openvla/openvla-7b --local-dir /workspace/ckpt"}
-  ],
-  "evidence": {
-    "readme_quotes": [
-      "pip install --no-build-isolation flash-attn==2.5.6",
-      "Download the checkpoint: huggingface-cli download openvla/openvla-7b ..."
-    ],
-    "dockerfile_quotes": [],
-    "ambiguities": ["README pins flash-attn 2.5.6, pyproject leaves it unpinned — used the README pin"]
-  }
-}
-```
-
-`needs_setuptools_pin` fired and the README was silent, so the step was synthesised.
-`has_flash_attn` fired and the README named a version, so the README's command was used and
-quoted instead.
-
-**A third-party C++ build (a SAPIEN/ManiSkill-shaped repo).**
-
-```json
-{
-  "primary_install_strategy": "uv-pip-editable",
-  "system_apt_packages": ["libvulkan1", "libvulkan-dev", "vulkan-tools"],
-  "third_party_clones": [
-    {"url": "https://github.com/haosulab/SAPIEN.git", "commit": "v3.0.0.dev",
-     "dest": "/opt/third_party/SAPIEN",
-     "post_clone": "cd /opt/third_party/SAPIEN && uv pip install -e . --index-strategy unsafe-best-match"}
-  ],
-  "installation_steps": [
-    {"kind": "uv_pip_install", "args": ["--no-deps", "setuptools>=62.3,<81"]},
-    {"kind": "uv_pip_install", "args": ["."]}
-  ],
-  "evidence": {
-    "readme_quotes": ["Clone SAPIEN, checkout v3.0.0.dev, then `pip install -e .`"],
-    "dockerfile_quotes": [],
-    "ambiguities": []
-  }
-}
-```
+`entrypoint.sh` already runs the editable install on every container start. A different
+editable-install command goes in a `post_install_hooks` entry, which runs after it. An install
+that needs a sibling mount is a hook too.

@@ -44,7 +44,7 @@
         "init_callables": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "Names of constructor helpers (get_vla / get_processor / get_action_head / ...). Generator imports these alongside `callable` and calls them in __init__ to populate self.<name>."
+          "description": "Names of constructor helpers (get_vla / get_processor / get_action_head / ...)."
         },
         "init_kwargs": {
           "type": "object",
@@ -54,7 +54,7 @@
     },
     "expected_obs": {
       "type": "object",
-      "description": "Map obs-dict key -> ObsKey descriptor. These are what the generated prepare_obs blocks must produce.",
+      "description": "Map obs-dict key -> ObsKey descriptor.",
       "additionalProperties": {
         "type": "object",
         "required": ["dtype", "required"],
@@ -134,11 +134,11 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9_]*$"
       },
-      "description": "Historical fact: which benchmarks the policy was trained on. Distinct from compatible_benchmarks (runtime serving capability) — a model may be trained on libero alone yet compatible with libero+robocasa via shared OSC interface. Lowercase identifiers, matching benchmark-generator/registry/<name>.json filename stems where applicable. Auto-extracted from BENCH.md anchor docs (LIBERO.md / ALOHA.md / DROID.md / etc.) at repo root + checkpoint URL infix matching."
+      "description": "Historical fact: which benchmarks the policy was trained on. Distinct from compatible_benchmarks (runtime serving capability) — a model may be trained on libero alone yet compatible with libero+robocasa via shared OSC interface. Lowercase identifiers, matching benchmark registry names where applicable."
     },
     "released_checkpoints": {
       "type": "array",
-      "description": "Checkpoints the upstream repo has publicly released (HuggingFace org/model, gs:// URI, http URL with .zip/.tar/.pt/.ckpt/.safetensors suffix, or local path). Useful so a re-reader can set --pretrained_checkpoint without grepping the repo themselves. Auto-extracted from README.md + per-benchmark .md files; benchmark inferred from URL infix when possible.",
+      "description": "Checkpoints the upstream repo has publicly released (HuggingFace org/model, gs:// URI, http URL with .zip/.tar/.pt/.ckpt/.safetensors suffix, or local path). Useful so a re-reader can set --pretrained_checkpoint without grepping the repo themselves.",
       "items": {
         "type": "object",
         "required": ["name", "url"],
@@ -155,7 +155,7 @@
           "action_dim": {
             "type": "integer",
             "minimum": 1,
-            "description": "Optional: action dimension this specific checkpoint emits. For multi-head policies (e.g. OpenVLA-OFT releases libero-7d and aloha-14d ckpts), this enables per-ckpt classification: a 14-dim ALOHA-trained ckpt classifies the 14-dim 'act' benchmark as `native` even though the spec's global action_output.shape is 7 (LIBERO default). When omitted, the classifier falls back to the spec's global action_output.shape[-1]."
+            "description": "Optional: action dimension this specific checkpoint emits. When omitted, it is the spec's global action_output.shape[-1]."
           }
         }
       }
@@ -228,16 +228,16 @@
         "sys_paths": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "Extra paths to prepend to sys.path inside the container before importing policy_class. For repos with internal subpackages on a non-standard path (e.g. ACT's detr/util at <repo>/detr). Paths are CONTAINER paths."
+          "description": "Extra paths to prepend to sys.path inside the container before importing policy_class. Paths are CONTAINER paths."
         },
         "pre_instantiate_argv": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "sys.argv tokens injected before instantiating policy_class. Some trainers call argparse.parse_args() from inside model construction with required args; the wrapper must pre-set sys.argv. Renderer emits `sys.argv = [sys.argv[0], *tokens]` before the policy import."
+          "description": "argv tokens the trainer needs before it builds the model; the rendered script appends them to sys.argv."
         },
         "batch_structure": {
           "enum": ["flat", "nested"],
-          "description": "Whether compute_loss expects flat-dotted batch (default 'flat') or nested {'obs': dict, 'action': T} (DP-style 'nested')."
+          "description": "Whether the trainer's batch is a flat dict (default) or a nested dict whose paths are the dotted keys of batch_schema. Written by write_training_block.py; the mapper rebuilds the nesting."
         }
       }
     },

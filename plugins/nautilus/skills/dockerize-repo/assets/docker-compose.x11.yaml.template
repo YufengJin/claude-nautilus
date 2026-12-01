@@ -1,4 +1,4 @@
-# X11 mode: supports GUI display (MuJoCo, matplotlib, etc.).
+# X11 mode: supports GUI display (simulator viewers).
 #
 # Pre-requisite on host:  xhost +local:docker
 #
@@ -23,15 +23,16 @@ services:
       - DISPLAY=${DISPLAY}
       - QT_X11_NO_MITSHM=1
       - PYTHONUNBUFFERED=1
+      # Keeps root-owned __pycache__ directories out of the mounted source.
+      - PYTHONPYCACHEPREFIX=/tmp/pycache
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
-      # With DISPLAY set, matplotlib would pick TkAgg (python3-tk is not installed).
+      # matplotlib draws to files, not to windows.
       - MPLBACKEND=Agg
       # <<<EXTENSION_ENV_INSERT_ABOVE>>> — sub-skills insert env vars above this line
 
     volumes:
       - ..:/workspace/{{PROJECT_NAME}}
-      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       - ${HOME}/.Xauthority:/root/.Xauthority:rw
       # <<<EXTENSION_VOLUME_INSERT_ABOVE>>> — sub-skills insert mounts above this line

@@ -1,7 +1,8 @@
 # @package _global_
 # SAC defaults for stable-baselines3.
 algo: sac
-env_id: {{SMOKE_ENV_ID}}
+env_id: {{SMOKE_ENV_ID}}  # the task to train, as the spec's `tasks` names it
+seed: 0  # worker i uses seed + i
 total_timesteps: 1_000_000
 n_envs: 1  # SAC is off-policy, single env is standard
 

@@ -6,11 +6,11 @@
 # into commands/, agents/ and skills/, parsing every frontmatter block. That
 # descent is why the marketplace manifest lives at the repo root.
 #
-# Usage: validate_manifests.sh [repo-root]   (default: the current directory)
+# Usage: validate_manifests.sh [repo-root]   (default: the repo this script is in)
 
 set -uo pipefail
 
-REPO_ROOT="${1:-$(pwd)}"
+REPO_ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}"
 PLUGIN_DIR="$REPO_ROOT/plugins/nautilus"
 
 if ! command -v claude >/dev/null 2>&1; then

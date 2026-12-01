@@ -14,6 +14,9 @@ and the success rate would be quietly wrong.
 
     validate_spec.py <repo>/.nautilus/benchmark-spec.json
 
+No environment is built here. A valid spec also gets a `cross-task check:` line
+with what it records: `recorded as done`, `NOT DONE`, or `not applicable`.
+
 Exit status 0 when the spec is usable, 1 otherwise. Warnings do not fail.
 """
 
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -49,6 +53,7 @@ class Report:
     def __init__(self) -> None:
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        self.cross_task = "NOT DONE"
 
     def error(self, where: str, message: str) -> None:
         self.errors.append(f"{where}: {message}")
@@ -170,20 +175,21 @@ def slots(entries: list[str]) -> list[tuple[str, int]]:
 def find_sentinels(value: Any, where: str, report: Report) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
+            find_sentinels(key, where, report)
             find_sentinels(item, f"{where}.{key}", report)
     elif isinstance(value, list):
         for i, item in enumerate(value):
             find_sentinels(item, f"{where}[{i}]", report)
     elif isinstance(value, str) and any(s in value for s in SENTINELS):
         report.error(where, f"capture left a placeholder behind: {value!r}")
+    elif isinstance(value, float) and not math.isfinite(value):
+        report.error(where, f"{value} is not a JSON number")
 
 
 def check_images(images: dict, report: Report) -> None:
     roles = []
     for name, image in images.items():
         where = f"images.{name}"
-        if not isinstance(image, dict):
-            continue
         roles.append(image.get("role"))
         shape, layout = image.get("shape"), image.get("layout")
         color, dtype, rng = image.get("color"), image.get("dtype"), image.get("range")
@@ -217,8 +223,6 @@ def check_images(images: dict, report: Report) -> None:
 def check_state(state: dict, report: Report) -> None:
     for name, entry in state.items():
         where = f"state.{name}"
-        if not isinstance(entry, dict):
-            continue
         layout, dim = entry.get("layout"), entry.get("dim")
         if isinstance(layout, list) and isinstance(dim, int):
             parsed = slots(layout)
@@ -227,7 +231,10 @@ def check_state(state: dict, report: Report) -> None:
                 if total != dim:
                     report.error(where, f"layout widths sum to {total} but dim is {dim}")
         for slot_name, _ in slots(layout or []):
-            if "quat" in slot_name and slot_name not in ("quat_xyzw", "quat_wxyz") and not slot_name.endswith(("_xyzw", "_wxyz")):
+            if slot_name.startswith("task_"):
+                if not re.search(rf"\b{slot_name}\b", entry.get("notes", "")):
+                    report.error(where, f"notes must name slot {slot_name!r} and say what it holds on which tasks")
+            elif "quat" in slot_name and slot_name not in ("quat_xyzw", "quat_wxyz") and not slot_name.endswith(("_xyzw", "_wxyz")):
                 report.warn(where, f"slot {slot_name!r} is a quaternion with no component order; name it *_xyzw or *_wxyz")
 
 
@@ -274,21 +281,46 @@ def check_action(action: dict, report: Report) -> None:
                 report.warn(f"{where}.gripper.index", f"dimension {index} falls in slot {covering!r}, which is not named as a gripper")
 
 
+def check_cross_task(spec: dict, report: Report) -> None:
+    """A second task, or null when the inventory has only one; sets `report.cross_task`."""
+    captured, tasks = spec["captured_from"], spec.get("tasks")
+    env_id, second = captured["env_id"], captured["verify_env_id"]
+    recorded = spec.get("provenance", {}).get("cross_task_verified", False)
+    where = "captured_from.verify_env_id"
+
+    if (second is None) != (captured["verify_make_expr"] is None):
+        report.error("captured_from", "verify_env_id and verify_make_expr are null together or not at all")
+    if second is None:
+        if tasks != [env_id]:
+            report.error(where, "null means `tasks` lists env_id and nothing else, and it does not")
+        if recorded:
+            report.error("provenance.cross_task_verified", "true, but verify_env_id is null: there was no second task")
+        report.cross_task = "not applicable, `tasks` lists one task"
+    elif second == env_id:
+        report.error(where, "is the same task as env_id; the cross-check proves nothing")
+    elif (captured["verify_make_expr"] or "").strip() in ("", captured["make_expr"].strip()):
+        report.error("captured_from.verify_make_expr", "is empty or the same as make_expr, so it builds no second task")
+    elif tasks is not None and second not in tasks:
+        report.error(where, f"{second!r} is not in `tasks`")
+    elif tasks is not None and recorded:
+        report.cross_task = f"recorded as done, on {env_id} and {second}"
+    else:
+        report.warn(
+            "provenance.cross_task_verified",
+            "the cross-task check is not recorded as done between two entries of `tasks`",
+        )
+
+
 def validate(spec: dict, schema: dict) -> Report:
     report = Report()
     check_against_schema(schema, schema, spec, "spec", report)
     find_sentinels(spec, "spec", report)
-    if isinstance(spec.get("images"), dict):
-        check_images(spec["images"], report)
-    if isinstance(spec.get("state"), dict):
-        check_state(spec["state"], report)
-    if isinstance(spec.get("action"), dict):
-        check_action(spec["action"], report)
-
-    captured = spec.get("captured_from")
-    if isinstance(captured, dict):
-        if captured.get("env_id") and captured.get("env_id") == captured.get("verify_env_id"):
-            report.error("captured_from", "verify_env_id is the same task as env_id; the cross-check proves nothing")
+    if report.errors:
+        return report  # the checks below rely on the structure the schema guarantees
+    check_images(spec["images"], report)
+    check_state(spec["state"], report)
+    check_action(spec["action"], report)
+    check_cross_task(spec, report)
 
     # `tasks` -- optional, but wrong is worse than absent.
     #
@@ -299,23 +331,16 @@ def validate(spec: dict, schema: dict) -> Report:
     # the default run evaluates something the spec never described.
     tasks = spec.get("tasks")
     if tasks is not None:
-        if not isinstance(tasks, list) or not tasks:
-            report.error("tasks", "must be a non-empty list of task ids, or absent")
-        elif not all(isinstance(x, str) and x for x in tasks):
-            report.error("tasks", "every entry must be a non-empty string")
-        elif len(set(tasks)) != len(tasks):
+        env_id = spec["captured_from"]["env_id"]
+        if len(set(tasks)) != len(tasks):
             dupes = sorted({x for x in tasks if tasks.count(x) > 1})
             report.error("tasks", f"duplicate ids {dupes}; a repeated task is counted twice")
-        else:
-            env_id = (spec.get("captured_from") or {}).get("env_id")
-            if env_id and env_id not in tasks:
-                report.error(
-                    "tasks",
-                    f"does not contain captured_from.env_id ({env_id!r}); the task the "
-                    "spec was captured on is the one every field in it describes",
-                )
-            if any("<UNKNOWN>" in x for x in tasks):
-                report.error("tasks", "contains <UNKNOWN>")
+        elif env_id and env_id not in tasks:
+            report.error(
+                "tasks",
+                f"does not contain captured_from.env_id ({env_id!r}); the task the "
+                "spec was captured on is the one every field in it describes",
+            )
     else:
         report.warn(
             "tasks",
@@ -382,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(spec.get('state', {}))} state key(s), "
         f"{action.get('dim')}-D action in {action.get('space')!r}"
     )
+    print(f"cross-task check: {report.cross_task}")
     return 0
 
 

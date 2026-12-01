@@ -13,6 +13,3 @@ If no dataset is named and none is on disk, ask for the data source alone, witho
 re-asking for the repo.
 
 Then load the `train-policy` skill and work it end to end.
-
-This assumes the policy repo already has a working container image; if it does not, run
-`/nautilus:dockerize` on it first.

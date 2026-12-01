@@ -12,8 +12,43 @@ OUT="$HERE/out"; mkdir -p "$OUT"
 
 # Staged outside the repo: a fixture in-tree lets a NONE run find the plugin
 # through an ancestor path and invalidates the control.
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/nautilus-routing-XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/nautilus-routing-XXXXXX")" || exit 1
+STAGE="$(cd "$STAGE" && pwd -P)" || exit 1   # compose labels carry the physical path
+
+# Probed agents start compose projects on the fixtures. A container is removed only when
+# it was started from inside $STAGE, a path this run just created. Nothing is selected by
+# project name, which the user's checkouts may share, so images, networks and volumes,
+# which carry no path, are left alone.
+staged_containers() { # read-only: prints container ids
+  [[ "$STAGE" == */nautilus-routing-?????? ]] || return 0
+  local label=com.docker.compose.project.working_dir id dir
+  while read -r id dir; do
+    [[ "$dir" == "$STAGE"/?* ]] && echo "$id"
+  done < <(docker ps -a --no-trunc --filter "label=$label" \
+    --format "{{.ID}} {{.Label \"$label\"}}" 2>/dev/null)
+}
+
+# A probe can end while commands it started in the background still run, and those can
+# still start containers. They are found by working directory, under this run's $STAGE.
+stop_staged_processes() {
+  [[ "$STAGE" == */nautilus-routing-?????? ]] || return 0
+  local proc
+  for proc in /proc/[0-9]*; do
+    [[ "$(readlink "$proc/cwd" 2>/dev/null)" == "$STAGE"/?* ]] && kill -TERM "${proc#/proc/}" 2>/dev/null
+  done
+  return 0
+}
+
+remove_staged_containers() {
+  local containers
+  mapfile -t containers < <(staged_containers)
+  (( ${#containers[@]} )) || return 0
+  docker container inspect -f 'image left in place: {{.Config.Image}} {{.Image}}' \
+    "${containers[@]}" | sort -u
+  docker stop "${containers[@]}"
+  docker rm "${containers[@]}"
+}
+trap 'stop_staged_processes; remove_staged_containers >&2; rm -rf "$STAGE"' EXIT
 cp -r "$HERE/fixtures/." "$STAGE/"
 
 # $BAND keeps the two tables' output files apart; both reuse the same fixtures.
@@ -36,12 +71,13 @@ case "${TABLE:-both}" in
     row c3 serve-policy      "Serve this checkpoint so a simulator can query it."
     row c4 cross-eval        "Evaluate this policy on that benchmark."
     row c5 train-policy      "Fine-tune this policy on my dataset."
+    row c6 sft-campaign      "Reproduce this policy and finetune it on these benchmarks."
     ;;
 esac
 
 # The boundary table: each prompt sits on a border, phrased in the vocabulary
-# of the neighbour that must NOT win. A MISROUTED row means the skill that fired
-# over-reaches; fix its description, not the prompt.
+# of the neighbour that must NOT win. The prompts are part of the check; never
+# edit one to make a row pass.
 case "${TABLE:-both}" in
   boundary|both)
     BAND=boundary
@@ -51,6 +87,7 @@ case "${TABLE:-both}" in
     row c3 serve-policy      "Expose this checkpoint on a port."               # cross-eval
     row c4 cross-eval        "Tell me how well this policy does on that benchmark."  # package-benchmark
     row c5 train-policy      "This policy has no loader for my data. Make it fit."   # serve-policy
+    row c6 sft-campaign      "Train this paper's policy on each benchmark's demonstrations and score it there."  # train-policy
     ;;
 esac
 wait

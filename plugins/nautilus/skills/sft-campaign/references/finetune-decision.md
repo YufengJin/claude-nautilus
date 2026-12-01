@@ -1,114 +1,98 @@
-# Full-parameter vs LoRA — ask first; inputs and recipe for when they are needed
+# Full-parameter vs LoRA — ask first; inputs and steps for when they are needed
 
-Read this at step 1, after the user has been asked (SKILL step 1). The table below is for
-the user who says "you tell me"; do not gather inputs before asking.
+Read this at step 1, after the user has been asked (SKILL step 1). The decision table is for
+the user who says "you tell me"; do not gather inputs before asking. The sample budget
+applies to every mode, the rest to LoRA.
 
 **Once a mode is chosen, check what the repo ships before injecting anything.** Grep the
 training config and model builder for `use_lora`, `lora_rank`, `peft`, `freeze`,
-`trainable_modules` (OpenDM's `build_model(use_lora=...)` is such a path). The injection
-recipe below applies only when the repo has none.
+`trainable_modules`. The injection steps below apply only when the repo has none.
 
 ## Decision inputs (only when the user asks for a recommendation)
 
-Start from what the repo ships: academic VLA repos overwhelmingly ship **full-param only**
-(both campaign policies did; neither had a LoRA flag). Using the repo's own recipe keeps its
-loss/schedule/checkpoint machinery — that argument usually wins. LoRA is an injection you
-own, so it must earn its place:
+Start from what the repo ships: its own recipe keeps its loss, schedule and checkpoint
+machinery, and that argument usually wins. LoRA by injection is code the campaign owns, so
+it must earn its place:
 
 | situation | choice | why |
 |---|---|---|
 | official finetune recipe exists for this pair | full, their recipe | schedules, EMA, ckpt format come for free |
-| demos ≲ a few thousand, benchmark-scale SFT | either works; full ≈ LoRA on success | measured: DM0.5 on RoboCasa, full 76.7% vs LoRA 73.3% over 60 eps — inside noise; full's loss was 25% lower without a success gap |
-| GPU budget is one workstation card | LoRA (or freeze-backbone) | full-param on a ~3–7B VLA needs cluster memory; batch=1 does not save you when the cost is params+grads+optimizer |
-| stack is plain HF transformers | LoRA arm is cheap | PEFT composes; see recipe |
-| stack is a bespoke DiT/DeepSpeed/JAX pipeline | skip LoRA unless the comparison is the goal | injection cost and risk exceed the information gained |
-| many pairs share one base | LoRA per pair | adapters are ~100s of MB; full ckpts are 10s of GB each |
+| demos ≲ a few thousand, benchmark-scale SFT | either | compute and storage decide, not expected success |
+| GPU budget is one workstation card | LoRA (or freeze-backbone) | params + grads + optimizer state set the cost, not batch size |
+| stack is plain HF transformers | LoRA arm is cheap | PEFT composes |
+| stack is a bespoke DiT/DeepSpeed/JAX pipeline | full, unless the comparison is the goal | injection costs more than the information gained |
+| many pairs share one base | LoRA per pair | adapters are far smaller than full checkpoints |
 
-LoRA learning rate: ≈ **10× the full-FT LR** of the same recipe (2.5e-5 → 2.5e-4 held on a
-3.5B PaliGemma2-family model; 5e-4 vs 2.5e-5 held on DM0.5). Expect LoRA loss to track full
-slightly above at matched steps (campaign: 0.136 vs 0.127 @ step 500, converging trend). A
-LoRA run stuck ~2× above full at matched steps usually means a dense action-side module was
-left frozen — revisit `modules_to_save`.
-
-## The third input: the recipe's sample budget, and its learning rate
+## The sample budget and the learning rate (every mode)
 
 VRAM decides whether a step *runs*; the sample budget decides whether the run *means*
-anything. At step 1, put beside the VRAM estimate: the recipe's steps × effective batch,
-what fraction of it the user's budget buys, and the lr rescaled for the batch you can afford
-(sqrt-scaling worked) — and compute the constant-predictor loss of the normalized actions
-before training, so "the loss went down" has a floor. Evidence, OpenVLA-OFT LoRA on
-LIBERO-spatial, batch 2: the recipe's lr 5e-4 (tuned for effective batch 64) held the loss
-at the constant-predictor L1 (0.34 vs 0.336) for 15,500 steps and scored 0.0%; lr 1e-4, same
-data and batch, fewer steps, scored 82.4% (released checkpoint: 98.8%).
+anything. At step 1, record beside the VRAM estimate in `campaign.md`:
 
-## Injection recipe (PyTorch / PEFT), zero source edits
+- the recipe's steps × effective batch, and the fraction of it the user's budget buys;
+- the learning rate, and how it was derived from the recipe's for this mode and for the
+  effective batch you can afford.
 
-1. **Dry-run the module tree** (meta device is fine): print `named_modules()`, decide
-   targets. Typical VLA split: LoRA on every attention/MLP Linear of the LLM *and* the
-   action expert *and* the vision tower; `modules_to_save` (dense, trained fully, saved with
-   the adapter) for everything action-specific and newly-initialized: state/proprio
-   projections, action in/out projections, time-embedding MLPs, per-layer adaRMS/modulation
-   norms on the expert path, embodiment-specific linears.
-2. **Match precisely.** PEFT's `modules_to_save` matches by bare `endswith` with no dot
-   boundary — a suffix like `norms.1` swallows every `*_layernorms.1`; use full paths for
-   ambiguous tails. String-list `target_modules` can hit a `ModuleList` container and error —
-   use one fullmatch regex aimed at leaf Linears. Re-run the dry-run and count hits before
-   training.
+Before training, compute the **loss floor**: the loss of the best constant predictor of the
+trainer's own target (normalized actions, or whatever it derives from them), under its own
+loss. A run whose final loss is not below that floor is reported as one that did not learn,
+whatever its slope.
+
+## Injection steps (PyTorch / PEFT), zero source edits
+
+1. **Dry-run the module tree** (meta device is fine): print `named_modules()` and write down
+   the modules meant to carry LoRA and those meant to be trained densely and saved with the
+   adapter (`modules_to_save`). LoRA covers the attention and MLP Linears of the language
+   model, action expert and vision tower; anything left out is listed with its reason.
+2. **Match and compare** the modules PEFT selects with that list.
 3. **Wrap without forking the trainer.** Subclass the repo's trainer in a *new* file,
-   override only model construction to apply `get_peft_model` after pretrained load, print
-   the trainable-parameter count (expect low single-digit %, plus modules_to_save).
-   Check how the repo builds optimizer param groups: grouping by module path silently
-   re-arms every parameter LoRA just froze by `requires_grad` — filter each group on
-   `requires_grad` or the "frozen" backbone gets a full AdamW state and a full update.
-4. **Distributed**: try the existing FSDP config first. FSDP2 TRANSFORMER_BASED_WRAP matches
-   class names, and PEFT replaces modules in place without renaming the wrapped classes —
-   the campaign ran FSDP2+PEFT with the full run's config untouched (activation
-   checkpointing, compile, EMA included). Fall back to DDP only on actual failure; with
-   LoRA's small trainable set DDP wins at any model size anyway (finetune-library result).
-5. **Verify the adapter is saved.** Open the first checkpoint and count
-   `lora_A`/`lora_B`/`modules_to_save` keys; check the EMA copy separately. The optimizer
-   file size is a cross-check (LoRA: ~GB, not ~10s of GB).
-6. **Smoke on the prod path**: a single-GPU smoke skips the launcher/FSDP path entirely in
-   some trainers; add a multi-GPU smoke phase before the real chain.
+   override only model construction to apply `get_peft_model` after the pretrained load, and
+   print the trainable-parameter count.
+4. **Distributed**: start from the repo's existing distributed config, unchanged.
+5. **Smoke on the prod path**, multi-GPU whenever the real run is, then open its checkpoint.
 
-## Resuming a LoRA run: verify the adapter by tensor, not by "resume ran"
+Accept the injection when, read from the instantiated model and the smoke's files:
 
-A resume can restore the step, the optimizer moments and the scheduler and still hand you a
-fresh adapter: lerobot 0.4.4's native PEFT path restores the adapter **frozen**
-(`inference_mode: true`) and then calls `wrap_with_peft` again, re-initialising it in place
-(every `lora_B` back to norm 0) — the run continues with a zero-effect adapter and never
-crashes.
+- the modules matched by LoRA and by `modules_to_save` equal the written list exactly, none
+  missing and none extra, and counted before training;
+- every action-specific, embodiment-specific or newly initialized module is trainable: state
+  and action projections, time embeddings, expert-path modulation norms, and every tensor
+  absent from the base checkpoint;
+- the trainable count is a low single-digit percentage plus `modules_to_save`;
+- the parameters across all optimizer groups are exactly those with `requires_grad`, and
+  after one optimizer step every frozen tensor is bit-identical to before;
+- the first checkpoint holds the expected count of `lora_A` / `lora_B` / `modules_to_save`
+  keys, its EMA copy (checked separately, if any) does too, and the optimizer file is sized
+  for the trainable parameters, not the whole model.
 
-Before relying on any resume path for a LoRA run: load the checkpoint the way the trainer
-does, then compare a handful of `lora_A` / `lora_B` tensors against the saved
-`adapter_model.safetensors` **after** every wrapping step the trainer performs, and check
-`trainable > 0`. Fixing it means patching the trainer (guard the second wrap, load with
-`is_trainable=True`) — a semantics change that is the campaign's decision to record, not the
-probe's to make silently. Until then, size `save_freq` so a crash costs a restart, not a resume.
+## Resuming a LoRA run
+
+A resume that ran is not evidence. Before relying on any resume path, load the checkpoint
+the way the trainer does and compare a handful of `lora_A` / `lora_B` tensors with the saved
+adapter **after** every wrapping step the trainer performs: they are equal, and the
+trainable count equals the original run's, which is above 0. Until that passes, no chain or
+save interval may assume the run can resume. Changing the trainer's semantics is the
+campaign's decision to record, not the probe's to make silently.
 
 ## Comparison hygiene
 
 A full-vs-LoRA claim needs matched data, steps, global batch, schedule shape and eval
-protocol — vary only the finetuning method (and LR per the ×10 rule). Evaluate both on the
-identical benchmark subset and seed; report Wilson CIs, and expect ≲200-episode evals to be
-unable to separate a few points of success rate.
+protocol — vary only the finetuning method, and the learning rate stated per arm with its
+derivation. Report the gap between the two loss curves at matched steps. Evaluate both on the
+identical benchmark subset and seed and report Wilson CIs; overlapping intervals support no
+ranking.
 
 ## Serving a LoRA checkpoint
 
-A PEFT-wrapped model's EMA checkpoint is not loadable by the plain `from_pretrained` path:
-its state dict carries `base_model.model.` prefixes and holds base + adapters + wrapped
-originals (the campaign's: 2243 keys = 526 lora_A + 526 lora_B + 58 modules_to_save
-wrappers). Merge offline once, with three checks that all must pass, then serve the merged
-weights through the unmodified full-checkpoint path:
-1. Rebuild the PEFT wrapping exactly as the training runner did, `load_state_dict(strict=False)`,
-   assert **missing=0 and unexpected=0**;
-2. `merge_and_unload()`, assert **zero residual PEFT keys**;
-3. Assert the merged key set and shapes **equal the full-SFT checkpoint's** (the strongest
-   equivalence check available without a reference output).
+Merge offline once, then serve the merged weights through the unmodified full-checkpoint
+path. All of these must hold; the merge script refuses to write its output otherwise:
 
-Adapter-only checkpoints (trainers that save adapters + configs, no base weights) add the
-inverse hazard: serving one directly silently serves the *base* model and reports its score
-as the finetune's. Make "the adapter did nothing" an **error at merge time**, not a row in a
-results table: refuse to write the merge unless `lora_B` tensors are non-zero and the merged
-weights differ from base, and have the server refuse any checkpoint directory still
-containing `adapter_config.json`.
+1. with the PEFT wrapping rebuilt exactly as the training runner did,
+   `load_state_dict(strict=False)` reports **missing=0 and unexpected=0** (for an
+   adapter-only checkpoint, over the adapter keys);
+2. after `merge_and_unload()`, **zero residual PEFT keys**;
+3. the merged key set and shapes **equal the full-parameter checkpoint's** (with no full
+   finetune, the unwrapped training model's);
+4. the `lora_B` tensors are non-zero and the merged weights differ from base, so the base
+   model's score can never be reported as the finetune's.
+
+The server refuses any checkpoint directory still containing `adapter_config.json`.

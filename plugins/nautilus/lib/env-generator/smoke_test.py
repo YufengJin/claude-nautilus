@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """Two-tier smoke probe for the docker/ that render_base.py wrote.
 
-Tier 1 — basic env (repo-agnostic):
-    nvidia-smi + torch.cuda.is_available() + torch.cuda.device_count()
-    (jax's GPU backend instead, when probe.json:quirks has is_jax_repo)
+Neither tier runs before /tmp/entrypoint_done exists in the container.
 
-Tier 2 — project imports (repo-specific):
-    AST-scan the repo's top-level "important" Python files
-    (main package __init__.py + entry scripts + examples/demos), collect
-    module-level imports, dedupe to top-level module names, run them inside
-    the container in a single batched python -c. On batch failure, fall back
-    to per-import probing to identify which one(s) failed.
+Tier 1 — basic env:
+    `nvidia-smi -L` lists a GPU, and one framework sees one. gpu_runtime names
+    the framework probed, from those that the container has
+    (installed_frameworks) or that the default install, without extras, or the
+    install plan declares (declared_frameworks). With both it is jax if
+    probe.json:quirks has is_jax_repo, else torch.
+      torch: torch.cuda.is_available() and device_count() >= 1
+      jax:   jax.default_backend() == 'gpu' and device_count() >= 1
+      none:  neither is declared or installed. Both probes are
+             "not_applicable", which is not a pass: the tier then shows only
+             that nvidia-smi sees the GPUs that device_count counts.
 
-Tier 2 doubles as an editable-install verifier: if `import <project_name>`
-succeeds AND was found in a top-level scan, the editable install is working.
+Tier 2 — project imports:
+    Takes the module-level imports of the repo's 12 most informative Python
+    files that have third-party ones (tested_files), and imports their root
+    modules in one process. On failure it records that error, then tries each
+    module alone to name the ones that fail (imports_failed); only the batch
+    can pass, so the tier is then at most "partial". A module imported only
+    inside a block or function is not tested. unlocked_sim_deps lists simulator
+    packages the source imports but no dependency file declares.
 
 Usage:
     python smoke_test.py <repo_path> [--container <name>] [--build] [--up]
@@ -29,17 +38,22 @@ import json
 import re
 import subprocess
 import sys
-import textwrap
+import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
+
+from repo_deps import declared_requirements, plan_commands
 
 # Stdlib top-level names, filtered out of tier 2 (always "pass", they only inflate
 # imports_total). A literal, not sys.stdlib_module_names: this runs on the host's
 # python3, which may predate 3.10.
 STDLIB_MODULES = {
-    "abc", "argparse", "ast", "asyncio", "atexit", "base64", "binascii",
-    "bisect", "builtins", "bz2", "cmath", "code", "codecs", "collections",
-    "concurrent", "configparser", "contextlib", "contextvars", "copy",
+    "abc", "argparse", "array", "ast", "asyncio", "atexit", "base64", "binascii",
+    "bdb", "bisect", "builtins", "bz2", "cProfile", "calendar", "cmath", "cmd",
+    "code", "codecs", "codeop", "collections", "colorsys", "compileall",
+    "concurrent", "configparser", "contextlib", "contextvars", "copy", "curses",
+    "dbm", "ensurepip", "ftplib", "grp", "opcode", "poplib", "pyexpat",
+    "readline", "rlcompleter",
     "copyreg", "csv", "ctypes", "dataclasses", "datetime", "decimal",
     "difflib", "dis", "doctest", "email", "encodings", "enum", "errno",
     "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch", "fractions",
@@ -70,15 +84,26 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv",
              ".pytest_cache", ".mypy_cache", ".ruff_cache", "site-packages",
              ".nautilus", "tests", "test", "docs", "doc"}
 
+READY_SENTINEL = "/tmp/entrypoint_done"  # touched by entrypoint.sh when it succeeds
+READY_TIMEOUT_S = 600
+
+# {framework: the packages that need it}
+FRAMEWORKS = {
+    "torch": r"\b(?:torch|torchvision|torchaudio)\b",
+    "jax": r"\b(?:jax|jaxlib|flax|optax)\b",
+}
+
 
 @dataclass
 class Tier1Result:
     verdict: str = "skipped"           # pass | fail | skipped
     nvidia_smi: str = "skipped"        # pass | fail
-    torch_cuda: str = "skipped"        # pass | fail | skipped (skipped on JAX-only)
-    jax_cuda: str = "skipped"          # pass | fail | skipped (skipped on torch repos)
-    gpu_runtime: str = "torch"         # torch | jax — which probe ran
-    device_count: int = 0
+    torch_cuda: str = "skipped"        # pass | fail | skipped (jax probed) | not_applicable
+    jax_cuda: str = "skipped"          # pass | fail | skipped (torch probed) | not_applicable
+    gpu_runtime: str = ""              # torch | jax | none; "" when that was not determined
+    declared_frameworks: list = field(default_factory=list)   # by the default install or the plan
+    installed_frameworks: list = field(default_factory=list)  # in the container
+    device_count: int = 0              # as the framework counts; as nvidia-smi does for "none"
     error: str = ""
 
 
@@ -161,13 +186,11 @@ def _entry_script_score(path: Path) -> int:
     return score
 
 
-def _find_top_level_files(repo: Path, max_files: int = 12) -> list[Path]:
-    """Pick the most informative top-level Python files for AST scan.
+def _rank_top_level_files(repo: Path) -> list[Path]:
+    """The repo's Python files, the most informative for the AST scan first.
 
-    Strategy:
-      1. Main package's __init__.py (forces evaluation of the whole package).
-      2. Top-scoring entry scripts (have main + __main__, prefer scripts/bin/examples/demos).
-      3. Stop at max_files.
+    1. Main package's __init__.py (forces evaluation of the whole package).
+    2. Entry scripts by score (have main + __main__, prefer scripts/bin/examples/demos).
     """
     chosen: list[Path] = []
 
@@ -188,7 +211,7 @@ def _find_top_level_files(repo: Path, max_files: int = 12) -> list[Path]:
             if len(chosen) >= 3:  # cap multi-package repos to top 3
                 break
 
-    # Entry scripts: rglob for *.py, score, take top N
+    # Entry scripts: rglob for *.py, score
     candidates: list[tuple[int, Path]] = []
     for p in repo.rglob("*.py"):
         if any(part in SKIP_DIRS or part.startswith(".") for part in p.relative_to(repo).parts):
@@ -199,12 +222,7 @@ def _find_top_level_files(repo: Path, max_files: int = 12) -> list[Path]:
             continue
         candidates.append((_entry_script_score(p), p))
     candidates.sort(key=lambda x: x[0], reverse=True)
-    for _, p in candidates:
-        if len(chosen) >= max_files:
-            break
-        chosen.append(p)
-
-    return chosen
+    return chosen + [p for _, p in candidates]
 
 
 def _collect_module_level_imports(path: Path) -> set[str]:
@@ -267,43 +285,68 @@ def _filter_local_to_file_imports(file: Path, repo: Path, roots: set[str]) -> se
     return out
 
 
-def _collect_imports_for_repo(repo: Path) -> tuple[list[Path], set[str]]:
-    files = _find_top_level_files(repo)
-    all_imports: set[str] = set()
-    for f in files:
-        roots = _collect_module_level_imports(f)
-        all_imports |= _filter_local_to_file_imports(f, repo, roots)
-    # Drop stdlib + the project itself's relative-style root (we test it via
-    # __init__.py evaluation already)
-    filtered = {m for m in all_imports if m not in STDLIB_MODULES}
-    return files, filtered
+def _collect_imports_for_repo(repo: Path, max_files: int = 12) -> tuple[list[Path], set[str]]:
+    """The imports to test, from the `max_files` best-ranked files that have any."""
+    files: list[Path] = []
+    imports: set[str] = set()
+    for f in _rank_top_level_files(repo):
+        roots = _filter_local_to_file_imports(f, repo, _collect_module_level_imports(f))
+        if roots := roots - STDLIB_MODULES:
+            files.append(f)
+            imports |= roots
+            if len(files) == max_files:
+                break
+    return files, imports
 
 
 # ---------------------------------------------------------------------------
 # Container execution
 # ---------------------------------------------------------------------------
 
-def _docker_exec(container: str, py_code: str, timeout: int = 60) -> tuple[int, str, str]:
-    """Run python code inside the container. Returns (returncode, stdout, stderr)."""
-    cmd = ["docker", "exec", "-i", container, "python", "-c", py_code]
+def _run(cmd: list[str], timeout: int, cwd: Path | None = None) -> tuple[int, str, str]:
+    """Run a host command. Returns (returncode, stdout, stderr), also when it
+    times out: an exception would exit 1, which means "partial"."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
         return 124, "", f"timeout after {timeout}s"
     except FileNotFoundError:
-        return 127, "", "docker: command not found on host"
+        return 127, "", f"{cmd[0]}: command not found on host"
+
+
+def _docker_exec(container: str, py_code: str, timeout: int = 60) -> tuple[int, str, str]:
+    """Run python code inside the container. Returns (returncode, stdout, stderr)."""
+    return _run(["docker", "exec", "-i", container, "python", "-c", py_code], timeout)
+
+
+def _container_state(container: str) -> str:
+    """`<status> <restart count>` of the container with exactly this name, or ""."""
+    return _run(["docker", "container", "inspect", "-f",
+                 "{{.State.Status}} {{.RestartCount}}", container], 10)[1].strip()
 
 
 def _container_running(container: str) -> bool:
-    try:
-        r = subprocess.run(
-            ["docker", "ps", "-q", "-f", f"name={container}"],
-            capture_output=True, text=True, timeout=10,
-        )
-        return bool(r.stdout.strip())
-    except Exception:
-        return False
+    return _container_state(container).startswith("running ")
+
+
+def _is_ready(container: str) -> bool:
+    return _run(["docker", "exec", container, "test", "-f", READY_SENTINEL], 30)[0] == 0
+
+
+def wait_until_ready(container: str) -> str:
+    """Wait for entrypoint.sh to finish. Returns "", or why it did not."""
+    first = _container_state(container)
+    deadline = time.monotonic() + READY_TIMEOUT_S
+    while time.monotonic() < deadline:
+        time.sleep(2)
+        state = _container_state(container)
+        if state != first or not state.startswith("running "):
+            return (f"container {container!r} exited or restarted before {READY_SENTINEL} existed: "
+                    f"status and restart count went from {first!r} to {state!r}; see `docker logs`")
+        if _is_ready(container):
+            return ""
+    return f"container {container!r} has no {READY_SENTINEL} after {READY_TIMEOUT_S}s; see `docker logs`"
 
 
 # ---------------------------------------------------------------------------
@@ -317,7 +360,7 @@ SIM_DEPS_TO_CHECK = ("pytorch3d", "kaolin", "nvdiffrast", "warp", "curobo", "cuR
 
 
 def _read_locked_packages(repo: Path) -> set[str]:
-    """Lowercase set of declared package names from any lockfile present."""
+    """Lowercase set of the package names that any dependency file declares."""
     locked: set[str] = set()
     uv_lock = repo / "uv.lock"
     if uv_lock.is_file():
@@ -326,35 +369,8 @@ def _read_locked_packages(repo: Path) -> set[str]:
                 locked.add(m.group(1).lower())
         except OSError:
             pass
-    req = repo / "requirements.txt"
-    if req.is_file():
-        try:
-            for ln in req.read_text().splitlines():
-                ln = ln.strip()
-                if ln and not ln.startswith("#"):
-                    pkg = re.split(r"[<>=!~ \[]", ln, 1)[0]
-                    if pkg:
-                        locked.add(pkg.lower())
-        except OSError:
-            pass
-    pp = repo / "pyproject.toml"
-    if pp.is_file():
-        try:
-            text = pp.read_text()
-            in_block = False
-            for ln in text.splitlines():
-                if re.match(r"^\s*(dependencies|optional-dependencies)\s*=", ln):
-                    in_block = True
-                    continue
-                if in_block:
-                    if re.match(r"^\s*\]", ln):
-                        in_block = False
-                        continue
-                    m = re.match(r'^\s*"([^<>=!~ "\[]+)', ln)
-                    if m:
-                        locked.add(m.group(1).lower())
-        except OSError:
-            pass
+    for requirement in set().union(*declared_requirements(repo)):
+        locked.add(re.split(r"[<>=!~ \[;@]", requirement)[0].lower())
     return locked
 
 
@@ -407,46 +423,56 @@ def _read_quirks(repo: Path) -> list[str]:
         return []
 
 
-def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
-    r = Tier1Result()
+def _declared_frameworks(repo: Path) -> set[str]:
+    """Frameworks that the default install, without extras, or the install plan needs."""
+    text = "\n".join([*declared_requirements(repo)[0], plan_commands(repo)])
+    return {name for name, packages in FRAMEWORKS.items() if re.search(packages, text, re.IGNORECASE)}
+
+
+def _installed_frameworks(container: str) -> list[str] | None:
+    """Frameworks the container's python can find, or None when it gave no answer."""
+    # `python -c` starts in the repo, whose own directories are not installed packages.
+    code = ("import sys; sys.path = [p for p in sys.path if p]; "
+            "from importlib.util import find_spec; "
+            f"print('installed=', *[m for m in {tuple(FRAMEWORKS)} if find_spec(m)])")
+    rc, out, _ = _docker_exec(container, code)
+    m = re.search(r"^installed=(.*)$", out, re.MULTILINE)
+    return m[1].split() if rc == 0 and m else None
+
+
+def run_tier1(container: str, quirks: list[str] | None = None,
+              declared: set[str] | None = None) -> Tier1Result:
+    r = Tier1Result(declared_frameworks=sorted(declared or ()))
     if not _container_running(container):
         r.verdict = "skipped"
         r.error = f"container {container!r} is not running"
         return r
 
-    quirks = quirks or []
-    is_jax = "is_jax_repo" in quirks
+    # Count the GPUs it lists: the exit status alone does not say that there is one.
+    rc, out, err = _run(["docker", "exec", "-i", container, "nvidia-smi", "-L"], 30)
+    gpus = len(re.findall(r"^GPU \d+:", out, re.MULTILINE))
+    r.nvidia_smi = "pass" if rc == 0 and gpus else "fail"
+    if r.nvidia_smi == "fail":
+        r.error = ((err or out).strip().splitlines() or ["nvidia-smi listed no GPU"])[-1]
 
-    # nvidia-smi
-    rc = subprocess.run(
-        ["docker", "exec", "-i", container, "nvidia-smi"],
-        capture_output=True, text=True, timeout=30,
-    ).returncode
-    r.nvidia_smi = "pass" if rc == 0 else "fail"
+    installed = _installed_frameworks(container)
+    if installed is None:
+        r.verdict = "fail"
+        r.error = r.error or "the container's python did not say which frameworks it has"
+        return r
+    r.installed_frameworks = installed
+    needed = {*r.declared_frameworks, *installed}
 
-    if is_jax:
-        # JAX-primary repo: skip the torch probe, check jax's GPU backend
+    if "jax" in needed and ("is_jax_repo" in (quirks or []) or "torch" not in needed):
         r.gpu_runtime = "jax"
         code = (
             "import jax, sys; "
-            "from jax.lib import xla_bridge; "
-            "be = xla_bridge.get_backend(); "
-            "print('platform=', be.platform); "
-            "print('device_count=', be.device_count()); "
-            "sys.exit(0 if be.platform == 'gpu' else 1)"
+            "print('platform=', jax.default_backend()); "
+            "print('device_count=', jax.device_count()); "
+            "sys.exit(0 if jax.default_backend() == 'gpu' else 1)"
         )
-        rc, out, err = _docker_exec(container, code, timeout=60)
-        r.jax_cuda = "pass" if rc == 0 else "fail"
-        m = re.search(r"device_count=\s*(\d+)", out)
-        if m:
-            r.device_count = int(m.group(1))
-        if rc != 0 and not err:
-            err = out
-        if rc != 0:
-            r.error = err.strip().splitlines()[-1] if err.strip() else "jax xla_bridge platform != 'gpu'"
-        gpu_probe_pass = r.jax_cuda == "pass"
-    else:
-        # torch.cuda (default path)
+        refusal = "jax.default_backend() != 'gpu'"
+    elif "torch" in needed:
         r.gpu_runtime = "torch"
         code = (
             "import torch, sys; "
@@ -454,18 +480,27 @@ def run_tier1(container: str, quirks: list[str] | None = None) -> Tier1Result:
             "print('device_count=', torch.cuda.device_count()); "
             "sys.exit(0 if torch.cuda.is_available() else 1)"
         )
-        rc, out, err = _docker_exec(container, code, timeout=60)
-        r.torch_cuda = "pass" if rc == 0 else "fail"
-        m = re.search(r"device_count=\s*(\d+)", out)
-        if m:
-            r.device_count = int(m.group(1))
-        if rc != 0 and not err:
-            err = out
-        if rc != 0:
-            r.error = err.strip().splitlines()[-1] if err.strip() else "torch.cuda.is_available() returned False"
-        gpu_probe_pass = r.torch_cuda == "pass"
+        refusal = "torch.cuda.is_available() returned False"
+    else:
+        r.gpu_runtime = "none"
+        r.torch_cuda = r.jax_cuda = "not_applicable"
+        r.device_count = gpus
+        r.verdict = r.nvidia_smi
+        return r
 
-    if r.nvidia_smi == "pass" and gpu_probe_pass and r.device_count >= 1:
+    rc, out, err = _docker_exec(container, code, timeout=60)
+    probe = "pass" if rc == 0 else "fail"
+    if r.gpu_runtime == "jax":
+        r.jax_cuda = probe
+    else:
+        r.torch_cuda = probe
+    m = re.search(r"device_count=\s*(\d+)", out)
+    if m:
+        r.device_count = int(m.group(1))
+    if rc != 0:
+        r.error = ((err or out).strip().splitlines() or [refusal])[-1]
+
+    if r.nvidia_smi == "pass" and probe == "pass" and r.device_count >= 1:
         r.verdict = "pass"
     else:
         r.verdict = "fail"
@@ -504,6 +539,8 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
         r.imports_passed = len(sorted_imports)
         return r
 
+    r.error = ((err or out).strip().splitlines() or ["unknown error"])[-1]
+
     # Batched failed → run individual probes to diagnose
     for mod in sorted_imports:
         irc, iout, ierr = _docker_exec(container, f"import {mod}", timeout=60)
@@ -514,9 +551,7 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
             err_line = err_msg[-1] if err_msg else "unknown error"
             r.imports_failed.append(asdict(FailedImport(module=mod, error=err_line)))
 
-    if r.imports_passed == r.imports_total:
-        r.verdict = "pass"
-    elif r.imports_passed > 0:
+    if r.imports_passed > 0:
         r.verdict = "partial"
     else:
         r.verdict = "fail"
@@ -537,7 +572,7 @@ def run_host_prereq(repo: Path) -> str:
     script = repo / "docker" / "check_prereqs.sh"
     if not script.is_file():
         return "missing"
-    rc = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=60).returncode
+    rc, _, _ = _run(["bash", str(script)], 60)
     return "pass" if rc == 0 else "fail"
 
 
@@ -555,18 +590,18 @@ def run_build(repo: Path, compose_file: Path) -> tuple[str, str]:
     """Returns (verdict, build_log_tail). Tail is last 50 lines on failure."""
     cmd = ["docker", "compose", "-p", compose_project(repo, compose_file),
            "-f", str(compose_file), "build"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, cwd=repo)
-    if r.returncode == 0:
+    rc, out, err = _run(cmd, 3600, cwd=repo)
+    if rc == 0:
         return "pass", ""
-    log = (r.stdout + "\n" + r.stderr).strip().splitlines()
+    log = (out + "\n" + err).strip().splitlines()
     return "fail", "\n".join(log[-50:])
 
 
 def run_up(repo: Path, compose_file: Path) -> str:
     cmd = ["docker", "compose", "-p", compose_project(repo, compose_file),
            "-f", str(compose_file), "up", "-d"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180, cwd=repo)
-    return "pass" if r.returncode == 0 else "fail"
+    rc, _, _ = _run(cmd, 180, cwd=repo)
+    return "pass" if rc == 0 else "fail"
 
 
 # ---------------------------------------------------------------------------
@@ -630,7 +665,7 @@ def main() -> int:
         help="Container name (default: the compose file's own container_name)",
     )
     p.add_argument("--build", action="store_true", help="Run docker compose build first")
-    p.add_argument("--up", action="store_true", help="Run docker compose up -d first")
+    p.add_argument("--up", action="store_true", help="Run docker compose up -d first and wait for the entrypoint")
     p.add_argument("--check-prereqs", action="store_true", help="Run host check_prereqs.sh first")
     p.add_argument("--compose-file", help="Compose file to use (default: docker/docker-compose.headless.yaml)")
     args = p.parse_args()
@@ -662,6 +697,10 @@ def main() -> int:
 
     if args.up:
         s.container_up = run_up(repo, compose)
+        if s.container_up == "pass":
+            s.tier1_basic_env.error = wait_until_ready(container)
+            if s.tier1_basic_env.error:
+                s.container_up = "fail"
         if s.container_up == "fail":
             s.overall = compute_overall(s)
             print(json.dumps({"smoke": _to_dict(s)}, indent=2))
@@ -674,8 +713,14 @@ def main() -> int:
             s.tier1_basic_env.error = f"container {container!r} not running; pass --up or `docker compose -p <slug> up -d` first"
             print(json.dumps({"smoke": _to_dict(s)}, indent=2))
             return 2
+        # Until then, a package that is still to be installed looks like an absent one.
+        if not _is_ready(container):
+            s.container_up = "fail"
+            s.tier1_basic_env.error = f"container {container!r} has no {READY_SENTINEL} yet; see `docker logs`"
+            print(json.dumps({"smoke": _to_dict(s)}, indent=2))
+            return 2
 
-    s.tier1_basic_env = run_tier1(container, quirks=_read_quirks(repo))
+    s.tier1_basic_env = run_tier1(container, _read_quirks(repo), _declared_frameworks(repo))
     s.tier2_project_imports = run_tier2(container, repo)
     s.overall = compute_overall(s)
 

@@ -59,17 +59,20 @@ def train(model: torch.nn.Module, train_loader, cfg: TrainCfg, loss_fn):
         model.gradient_checkpointing_enable()
 
     # === Distributed wrap (after all model modifications) ===
+    use_fsdp2 = cfg.distributed == "fsdp2" and use_dist
     if cfg.distributed == "ddp" and use_dist:
         model = wrap_ddp(model, device, world_size)
-    elif cfg.distributed == "fsdp2" and use_dist:
-        model = wrap_fsdp2(model, mp_dtype=torch.bfloat16)
+    elif use_fsdp2:
+        model = wrap_fsdp2(
+            model, mp_dtype=torch.float32 if cfg.precision == "fp32" else torch.bfloat16
+        )
 
     # === Optim + LR + AMP ===
     # When FSDP2 is on, MixedPrecisionPolicy handles dtype. Disable autocast.
     optim = build_optimizer(model, dataclasses.replace(cfg.optimizer, lr=cfg.lr_schedule.peak_lr))
     lr_at = make_lr_fn(cfg.lr_schedule)
     autocast_ctx, scaler = make_amp_context(
-        "fp32" if cfg.distributed == "fsdp2" else cfg.precision
+        "fp32" if use_fsdp2 else cfg.precision
     )
 
     # === Resume ===
@@ -119,6 +122,8 @@ def train(model: torch.nn.Module, train_loader, cfg: TrainCfg, loss_fn):
                     model.parameters(), cfg.optimizer.clip_grad_norm
                 )
                 optim.step()
+            if use_fsdp2:
+                gn = gn.full_tensor()    # collective, so on every rank
 
             optim.zero_grad(set_to_none=True)
 
@@ -131,7 +136,7 @@ def train(model: torch.nn.Module, train_loader, cfg: TrainCfg, loss_fn):
                 })
                 if step % cfg.log_interval == 0 and window:
                     avg = {k: sum(w[k] for w in window)/len(window) for k in window[0]}
-                    print(f"step={step} " + " ".join(f"{k}={v:.4f}" for k, v in avg.items()))
+                    print(f"step={step} " + " ".join(f"{k}={v:.4g}" for k, v in avg.items()))
                     if cfg.wandb_enabled:
                         import wandb
                         wandb.log(avg, step=step)

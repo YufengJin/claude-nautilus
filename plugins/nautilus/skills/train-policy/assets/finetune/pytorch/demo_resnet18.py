@@ -1,4 +1,4 @@
-"""End-to-end smoke test: LoRA-finetune torchvision ResNet18 on synthetic data.
+"""End-to-end smoke test: finetune part of torchvision ResNet18 on synthetic data.
 
 Run:
     python -m train_lib.demo_resnet18
@@ -6,7 +6,7 @@ Run:
 For DDP:
     torchrun --standalone --nproc_per_node=2 -m train_lib.demo_resnet18
 
-This trains 200 steps and saves a checkpoint. Verifies all 8 modules wire together.
+This trains 200 steps and saves checkpoints. Verifies that the modules wire together (no LoRA).
 """
 import torch
 import torch.nn as nn
@@ -16,6 +16,7 @@ from torch.utils.data.distributed import DistributedSampler
 from torchvision import models
 
 from .config import TrainCfg
+from .distributed import setup_distributed
 from .train import train
 
 
@@ -43,17 +44,17 @@ def loss_fn(model, batch):
 
 if __name__ == "__main__":
     cfg = TrainCfg(
-        exp_name="resnet18_lora_demo",
+        exp_name="resnet18_freeze_demo",
         batch_size=32,
         num_train_steps=200,
         log_interval=20,
         save_interval=100,
-        # Try LoRA on the conv1 + fc Linear layers
         finetune_mode="freeze_backbone",
-        freeze_patterns=("layer1", "layer2", "layer3"),   # only train layer4 + fc
+        freeze_patterns=("layer1", "layer2", "layer3"),   # train conv1, bn1, layer4 + fc
         distributed="ddp",      # auto-falls back to single GPU if WORLD_SIZE=1
         precision="bf16",
         wandb_enabled=False,
     )
+    setup_distributed(cfg.distributed)    # before make_loader, which shards by rank
     model = build_model()
     train(model, make_loader(cfg.batch_size), cfg, loss_fn)

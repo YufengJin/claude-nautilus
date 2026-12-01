@@ -6,18 +6,17 @@
 #     EXTRA_ARGS=--random-weights docker compose -p <name>-serve -f docker/docker-compose.serve.yaml up -d
 #
 # Copy `environment:` and `volumes:` from the base headless compose verbatim
-# rather than inventing them here. That file is the one that was tested, and the
-# two must agree on where the repository and the model cache are mounted — a
-# bind mount written relative to this file resolves against the *daemon's*
-# filesystem, which is not this container's when the agent itself runs in one.
+# rather than inventing them here: the two must agree on where the repository
+# and the model cache are mounted.
 
 services:
   TODO(nautilus)-serve:
     build:
       context: ..
-      dockerfile: docker/Dockerfile
-    # `SERVE_IMAGE` is deliberately not `IMAGE`: the headless profile's .env sets
-    # `IMAGE`, and sharing the name would silently serve the base image.
+      # TODO(nautilus): the same file as `dockerfile:` in docker-compose.headless.yaml
+      dockerfile: TODO(nautilus)
+    # `SERVE_IMAGE`, not the `IMAGE` that docker/.env sets to the base image: this
+    # service runs the image built here.
     image: ${SERVE_IMAGE:-TODO(nautilus)-serve:local}
     container_name: TODO(nautilus)-serve
     network_mode: host
@@ -37,9 +36,8 @@ services:
       # TODO(nautilus): the rest, copied from docker-compose.headless.yaml
 
     # TODO(nautilus): replace with the list copied verbatim from
-    # docker-compose.headless.yaml. Left empty rather than guessed: an empty
-    # mount set fails at once with "no such file: scripts/policy_server.py",
-    # while a guessed one mounts the wrong directory and looks like it worked.
+    # docker-compose.headless.yaml. `scripts/policy_server.py` in the container
+    # must be byte-identical to the repository's copy.
     volumes: []
 
     deploy:
@@ -54,8 +52,8 @@ services:
       memlock: -1
       stack: 67108864
 
-    # Shell form so the variables above expand at container start. `exec` makes
-    # python PID 1, so `docker compose stop` reaches it instead of timing out.
+    # `sh -c` expands the variables above at container start; `exec` makes python
+    # PID 1, so it receives the stop signal.
     command:
       - sh
       - -c

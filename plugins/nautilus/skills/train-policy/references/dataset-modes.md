@@ -1,52 +1,45 @@
 # Dataset sources and the capture call
 
-Read this before running `lib/train-generator/capture_dataset_spec.py` — it is
-where `--format` and `--loader-options` are decided, and a wrong choice there
-surfaces much later as an unreadable dataset or an unsolvable mapper diff.
+Read this before running `lib/train-generator/capture_dataset_spec.py`; it is
+where `--format` and `--loader-options` are decided.
 
 ## The architecture the spec describes
 
 The dataset stays on the host at `host_root` and is bind-mounted to `mount_point`;
 the rendered script reads it with one of three generic readers, never the
-benchmark's package. So `download_cmd` runs **on the host**, not in the
-container, and it is the user who runs it.
+benchmark's package. So `download_cmd` runs **on the host**, and it is the user
+who runs it.
 
 ## Two sources
 
 **`benchmark-native`** — demonstrations that ship with, or are downloaded by, a
-verified benchmark. Pass `--linked-benchmark <name>`; capture then copies that
-benchmark's `action_spec.gripper_convention` into the dataset spec, which is what
-later lets the mapper flip a gripper axis. Without the link you must supply the
-convention yourself or accept that both sides are assumed identical.
+verified benchmark. With `--linked-benchmark <name>`, capture copies that
+benchmark's `action.gripper` into the dataset spec as `gripper_convention`. In every
+other case capture leaves that out: write its `open`, `close` and `index`
+into the spec from the dataset's own documentation or data.
 
-**`lerobot-hf`** — any LeRobot dataset on HuggingFace, e.g.
-`lerobot/aloha_sim_insertion_human`. Requires `--container`, because the schema is
-probed by instantiating `LeRobotDataset` inside the policy container.
-
-On an interpreter older than 3.12 capture raises `IncompatiblePythonError`
-before probing; the SKILL's LeRobot gotcha has the two fixes.
+**`lerobot-hf`** — any LeRobot dataset on HuggingFace. Requires `--container`,
+because the schema is probed by instantiating `LeRobotDataset` inside the policy
+container; capture installs `lerobot` there if it is missing. It raises
+`IncompatiblePythonError` before probing when the container's Python is older
+than 3.12.
 
 ## Three formats, and what each reader consumes
 
-`--format` selects the reader snippet that gets inlined into the rendered script
-(`assets/readers/*.py.snippet`). `--loader-options` is a JSON
-object whose keys differ per format:
+`--format` selects the reader snippet (`assets/readers/*.py.snippet`) inlined into
+the rendered script. `--loader-options` is a JSON object. Only these keys reach
+the reader; any other is stored in the spec and ignored by the render:
 
-| `--format` | Reader | `--loader-options` keys | Probes on |
-|---|---|---|---|
-| `robomimic_hdf5` | `robomimic_hdf5.py.snippet` | `hdf5_glob`, `data_key`, `obs_keys`, `action_key` | host |
-| `lerobot_hf` | `lerobot_hf.py.snippet` | `repo_id` (required) | container |
-| `custom_hdf5` | `custom_hdf5.py.snippet` | `file_glob`, `record_paths`, `obs_keys`, `action_key` | host |
+| `--format` | `--loader-options` keys | Probes on |
+|---|---|---|
+| `robomimic_hdf5` | `hdf5_glob`, `data_key`, `obs_keys`, `action_key`, `horizon` (default 4), `n_obs_steps` (default 1) | host |
+| `lerobot_hf` | `repo_id` (required) | container |
+| `custom_hdf5` | `file_glob`, `record_paths`, `obs_keys`, `action_key` | host |
 
-`robomimic_hdf5` covers the `data/demo_N/{actions, obs/<key>}` layout used by
-LIBERO, RoboCasa, RoboTwin, ManiSkill and ACT-style repos. `custom_hdf5` is the
-escape hatch for HDF5 that is not laid out that way: `record_paths` names the
-datasets to read directly.
-
-Extra keys are passed through to the reader, so loader-level fixes belong here.
-`delta_timestamps` on a LeRobot dataset, for instance, is how you get chunked
-actions when the policy expects `[T, chunk, A]` and the raw dataset yields
-`[T, A]` — the mapper cannot synthesise a chunk dimension.
+Choose by the layout on disk. `robomimic_hdf5` reads
+`<data_key>/<demo>/{<action_key>, obs/<key>}`, with `data_key` `data` by default.
+`custom_hdf5` reads any other HDF5: `record_paths` names the groups, each one
+record holding `action_key` and every `obs_keys` entry.
 
 ## The call
 
@@ -68,24 +61,20 @@ python3 lib/train-generator/capture_dataset_spec.py \
 
 Naming: `<benchmark>-<variant>` for benchmark-native (`maniskill-pickcube-rgbd`),
 `lerobot-<sanitised repo id>` for LeRobot. Output lands in
-`mcp/nautilus/specs/datasets/<name>.json` and is not overwritten without
-`--force`; a second run is therefore free.
+`mcp/nautilus/specs/datasets/<name>.json`; without `--force`, an existing spec is
+left as it is and nothing is probed.
 
-The written spec holds `batch_schema` — one entry per flat dotted key, with
-`dtype`, `shape` (leading `null` for the dynamic time dimension) and an optional
-`kind`. `kind` is what lets the mapper pair keys whose names differ, so fill it in
-even when the pairing looks obvious.
+The spec's `batch_schema` describes what the rendered reader yields per record:
+one entry per flat dotted key, with `dtype` and `shape` (leading `null` for the
+dynamic dimension), plus optional `kind` and `notes`. Neither capture probe sets
+those two, and the mapper reads them: fill in `kind` on every key, in this spec
+and in the policy's `training.batch_schema`.
 
 ## Out of scope
 
-Reject these rather than improvising a reader; each needs an adapter that does not
-exist yet, and a half-working one produces silently wrong batches.
+Report these as unsupported, name the supported sources above, and stop; never
+improvise a reader.
 
 - RLDS / TFDS, D4RL / Minari.
 - Pickle or npz archives, and any format with no HDF5 or LeRobot representation.
-- Blends of two datasets. Train on each separately, or have the user publish the
-  blend as one LeRobot dataset.
-
-The honest answer to an unsupported source is to say so and name the two ways out:
-republish in LeRobot format, or point at a benchmark whose package already reads
-it.
+- Blends of two datasets.

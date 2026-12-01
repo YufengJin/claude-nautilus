@@ -15,11 +15,10 @@ only says what to do with the outcome.
 
 ## What you are given
 
-A policy repository path, already containerized. Nothing else is needed: the server binds to
-whatever the client declares in the handshake, so it is benchmark-agnostic by construction.
-If the delegating message hands you a benchmark name or a benchmark spec, you may ignore it —
-building the adapter against one benchmark is what makes a server that only works for that
-benchmark.
+A policy repository path. Nothing else is needed: the server binds to whatever the client
+declares in the handshake, so it is benchmark-agnostic by construction.
+Ignore any benchmark name or spec the delegating message contains: an adapter built against
+one benchmark serves only that one.
 
 ## What you return
 
@@ -28,8 +27,11 @@ A short report, not a transcript. Include, each as a literal value:
 - the repository path and the server file `<repo>/scripts/policy_server.py`;
 - the host and port it listens on, and the compose file that starts it;
 - the contract its `spec()` declares: camera keys with layout and origin, state keys, action
-  dimension and bounds;
-- the probe's exit code and the contract line it printed.
+  space, slots and bounds;
+- the probe's exit code and the contract it printed;
+- the skill's acceptance criteria, each passed, failed, unverified or not applicable, with the
+  path to its evidence in `<repo>/.nautilus/serving.md`.
 
-If the probe failed, report its error code and message verbatim. Never report a server as
-serving on the strength of the process having started.
+If the probe or a criterion failed, report the stage, its output verbatim, the server's log
+lines for that attempt and what was tried. Never report a server as serving on the strength of
+the process having started.

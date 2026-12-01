@@ -7,9 +7,10 @@ contract that is silently permissive:
 
   * a `TODO(nautilus)` or template placeholder that was never filled in;
   * a spec field left to its library default, when the default is a *guess*
-    (`StateSpec.layout`, `ActionSpec.merge`, `unnorm_key`, bounds, the execution
-    horizon). Fields the library already forces, such as a camera's layout and
-    origin, are checked here too so the finding arrives before the model loads;
+    (either `layout` of slots, `ActionSpec.merge`, `unnorm_key`, bounds, the
+    execution horizon). `layout=None` names no slot, so it counts as left out.
+    Fields the library already forces, such as a camera's layout and origin, are
+    checked here too so the finding arrives before the model loads;
   * a `StateSpec(required=False)`: a missing proprio key must be refused, not
     zero-filled;
   * the repository's own websocket client leaking into the server.
@@ -49,28 +50,37 @@ REQUIRED_FIELDS = {
     "StateSpec": ["source", "dim", "dtype", "layout"],
     "ActionSpec": [
         "dim", "horizon", "dt", "space", "unnorm_key", "low", "high",
-        "recommended_execute_horizon", "merge",
+        "recommended_execute_horizon", "merge", "layout",
     ],
 }
 
 FIX_HINT = {
     "CameraSpec": "state the frame the checkpoint was trained on; see references/obs-action-mapping.md",
     "StateSpec": "name every slot as '<name>:<width>', widths summing to dim",
-    "ActionSpec": "pass every field explicitly, None included; see references/contract-fields.md",
+    "ActionSpec": "pass every field explicitly, and name every slot with its unit; "
+                  "see references/contract-fields.md",
 }
 
 PLACEHOLDER = re.compile(r"TODO\(nautilus\)|\{\{[A-Z_]+\}\}|<UNKNOWN[A-Z_]*>")
 FOREIGN_TRANSPORT = re.compile(r"openpi_client|websocket_client_policy|WebsocketClientPolicy")
 
 
-def supplied_fields(call: ast.Call, name: str) -> set[str] | None:
-    """Field names this call passes, or None when `**kwargs` makes it unknowable."""
-    order = FIELD_ORDER[name]
-    given = set(order[: len(call.args)])
+def last_name(node: ast.expr) -> str:
+    """`StateSpec` for both `StateSpec` and `policy_websocket.StateSpec`."""
+    return getattr(node, "id", "") or getattr(node, "attr", "")
+
+
+def is_literal(node: ast.expr | None, value: object) -> bool:
+    return isinstance(node, ast.Constant) and node.value is value
+
+
+def supplied_fields(call: ast.Call, name: str) -> dict[str, ast.expr] | None:
+    """The fields this call passes, or None when `**kwargs` makes it unknowable."""
+    given = dict(zip(FIELD_ORDER[name], call.args))
     for keyword in call.keywords:
         if keyword.arg is None:
             return None
-        given.add(keyword.arg)
+        given[keyword.arg] = keyword.value
     return given
 
 
@@ -100,7 +110,7 @@ def check(path: Path) -> tuple[list[str], list[str]]:
         node
         for node in ast.walk(tree)
         if isinstance(node, ast.ClassDef)
-        and any(isinstance(b, ast.Name) and b.id == "BasePolicy" for b in node.bases)
+        and any(last_name(b) == "BasePolicy" for b in node.bases)
     ]
     if not policies:
         errors.append(f"{path}:1: no class subclasses BasePolicy")
@@ -115,33 +125,31 @@ def check(path: Path) -> tuple[list[str], list[str]]:
                 errors.append(f"{path}:{cls.lineno}: {cls.name} does not define {method}() — {why}")
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+        if not isinstance(node, ast.Call):
             continue
-        name = node.func.id
+        name = last_name(node.func)
         if name not in REQUIRED_FIELDS:
             continue
         given = supplied_fields(node, name)
         if given is None:
             warnings.append(f"{path}:{node.lineno}: {name}(**kwargs) — cannot check its fields")
             continue
+        if is_literal(given.get("layout"), None):
+            del given["layout"]
         missing = [f for f in REQUIRED_FIELDS[name] if f not in given]
         if missing:
             errors.append(
                 f"{path}:{node.lineno}: {name} does not state {', '.join(missing)} — "
                 f"{FIX_HINT[name]}"
             )
-        if name == "StateSpec" and any(
-            k.arg == "required" and isinstance(k.value, ast.Constant) and k.value.value is False
-            for k in node.keywords
-        ):
+        if name == "StateSpec" and is_literal(given.get("required"), False):
             errors.append(
                 f"{path}:{node.lineno}: StateSpec(required=False) — a missing state key "
                 "must be refused (SCHEMA_MISMATCH), never zero-filled"
             )
 
     if not any(
-        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "PolicyServer"
-        for n in ast.walk(tree)
+        isinstance(n, ast.Call) and last_name(n.func) == "PolicyServer" for n in ast.walk(tree)
     ):
         errors.append(f"{path}:1: never constructs a PolicyServer")
 

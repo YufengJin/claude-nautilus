@@ -35,6 +35,8 @@ BENCH_SPECS = SPECS_DIR / "benchmarks"
 
 STATUSES = ("verified", "unverified")
 CATEGORIES = ("il", "rl", "mixed")
+#: Highest confidence first.
+MATCH_TYPES = ("exact_name", "exact_url", "fuzzy_basename", "fuzzy_normalized")
 
 TABLE_HEADERS = (
     "name",
@@ -103,6 +105,9 @@ def load_benchmarks(path: Path | None = None) -> list[dict]:
         raise RegistryError(f"{path}: no `benchmarks:` key")
     if not isinstance(items, list):
         raise RegistryError(f"{path}: `benchmarks:` is not a list")
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise RegistryError(f"{path}: not a mapping with a string `name`: {item!r}")
     return [_jsonable(item) for item in items]
 
 
@@ -133,10 +138,7 @@ def normalize(s: str) -> str:
 
 
 def match_entry(entry: dict, query: str) -> str | None:
-    """Match type, highest confidence first, or None.
-
-    Returns 'exact_name' | 'exact_url' | 'fuzzy_basename' | 'fuzzy_normalized'.
-    """
+    """The entry's best match type, one of MATCH_TYPES, or None."""
     name = entry.get("name") or ""
     github = entry.get("github") or ""
 
@@ -184,17 +186,17 @@ def list_benchmarks(status: str | None = "verified", category: str | None = None
     ]
     headers = list(TABLE_HEADERS)
     rows = [[b.get(h, "") for h in headers] for b in keep]
-    return {"count": len(keep), "benchmarks": keep, "formatted_table": format_table(headers, rows)}
+    # The table's fields only; `lookup_benchmark` returns the full entry.
+    short = [{h: b[h] for h in headers if h in b} for b in keep]
+    return {"count": len(keep), "benchmarks": short, "formatted_table": format_table(headers, rows)}
 
 
 def _pullability_hint(entry: dict) -> str | None:
     """What to do when this entry's image cannot be pulled.
 
-    `image_pullable: false` means the published image sits in a private
-    namespace: a host without credentials for it gets `denied: requested access
-    to the resource is denied`, which reads like the benchmark is unsupported
-    when in fact only the *distribution* is. The entry still pins a branch and a
-    commit, and that pin is the answer -- rebuilding from it keeps the packaged
+    `image_pullable: false` means only that the image cannot be pulled
+    anonymously, not that the benchmark is unsupported. The entry still pins a
+    branch and a commit, and that pin is the answer -- rebuilding from it keeps the packaged
     contract (eval entry point, spec, wire-protocol wheel), whereas going back to
     the upstream project re-packages a different tree.
     """
@@ -217,20 +219,20 @@ def _pullability_hint(entry: dict) -> str | None:
 
 
 def lookup_benchmark(name_or_url: str) -> dict:
-    for entry in load_benchmarks():
-        mt = match_entry(entry, name_or_url)
-        if mt:
-            result = {"found": True, "benchmark": entry, "match_type": mt}
-            hint = _pullability_hint(entry)
-            if hint:
-                result["image_hint"] = hint
-            return result
+    hits = [(mt, entry) for entry in load_benchmarks() if (mt := match_entry(entry, name_or_url))]
+    if hits:
+        mt, entry = min(hits, key=lambda hit: MATCH_TYPES.index(hit[0]))
+        result = {"found": True, "benchmark": entry, "match_type": mt}
+        hint = _pullability_hint(entry)
+        if hint:
+            result["image_hint"] = hint
+        return result
     return {
         "found": False,
         "reason": (
             f"no registry entry matches {name_or_url!r} by name, GitHub URL, URL "
             "basename or normalised name. The benchmark may still be perfectly "
-            "usable -- it just has no published image here."
+            "usable -- it just has no entry here."
         ),
     }
 
@@ -324,7 +326,10 @@ def _main(argv: list[str] | None = None) -> int:
             if result["found"]:
                 print(json.dumps(result if args.json else result["spec"], indent=2))
                 return 0
-            print(json.dumps(result, indent=2) if args.json else result["reason"], file=sys.stderr)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(result["reason"], file=sys.stderr)
             return 1
     except RegistryError as exc:
         print(f"registry error: {exc}", file=sys.stderr)

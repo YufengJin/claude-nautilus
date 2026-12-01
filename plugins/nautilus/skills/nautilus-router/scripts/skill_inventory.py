@@ -14,7 +14,8 @@ Usage
     skill_inventory.py --write SKILL.md   rewrite the marked block in place
     skill_inventory.py --check SKILL.md   exit 1 if the block is stale
     skill_inventory.py --check SKILL.md --strict
-                                          also exit 1 if a rostered skill is missing
+                                          also exit 1 if a rostered skill is missing or
+                                          a description has no "Use when" clause
 
 Exit status: 0 on success, 1 if a check fails, 2 on a usage or layout error.
 """
@@ -52,6 +53,9 @@ ROSTER = [
 # Routing detail belongs in the Routing section; the clause only has to be recognisable.
 # Below roughly 60 the clauses stop being recognisable and stop earning their bytes.
 MAX_CLAUSE = 64
+
+
+USE_WHEN = re.compile(r"\buse (?:this skill )?when(?:ever)?\b", re.IGNORECASE)
 
 
 def plugin_root(start: Path) -> Path:
@@ -105,7 +109,7 @@ def clause(description: str) -> str:
     blank.
     """
     text = " ".join(description.split())
-    match = re.search(r"\buse (?:this skill )?when(?:ever)?\b", text, re.IGNORECASE)
+    match = USE_WHEN.search(text)
     if match:
         text = text[match.end() :].lstrip(" :,")
     else:
@@ -119,20 +123,24 @@ def clause(description: str) -> str:
 
 
 def collect(root: Path) -> tuple[list[tuple[str, str]], list[str]]:
-    """Return (rows, missing) — rows in roster order, then extras alphabetically."""
+    """Return (rows, problems) — rows in roster order, then extras alphabetically."""
     found: dict[str, str] = {}
+    problems: list[str] = []
     tree = skills_dir(root)
     for skill in sorted(p for p in tree.glob("*/SKILL.md")):
         meta = frontmatter(skill.read_text(encoding="utf-8"))
         name = meta.get("name") or skill.parent.name
         if name == SELF:
             continue
-        found[name] = clause(meta.get("description", ""))
+        description = " ".join(meta.get("description", "").split())
+        if not USE_WHEN.search(description):
+            problems.append(f"the description of '{name}' has no \"Use when\" clause")
+        found[name] = clause(description)
 
     order = [n for n in ROSTER if n in found]
     order += sorted(n for n in found if n not in ROSTER)
-    missing = [n for n in ROSTER if n not in found]
-    return [(n, found[n]) for n in order], missing
+    problems += [f"rostered skill '{n}' is not installed" for n in ROSTER if n not in found]
+    return [(n, found[n]) for n in order], problems
 
 
 def render(rows: list[tuple[str, str]]) -> str:
@@ -155,16 +163,17 @@ def main() -> int:
     mode.add_argument("--write", metavar="FILE", type=Path, help="rewrite the block in FILE")
     mode.add_argument("--check", metavar="FILE", type=Path, help="fail if FILE is stale")
     parser.add_argument(
-        "--strict", action="store_true", help="with --check, also fail on a missing roster skill"
+        "--strict", action="store_true",
+        help="with --check, also fail on a missing roster skill or \"Use when\" clause",
     )
     args = parser.parse_args()
 
     root = plugin_root(Path(__file__).resolve().parent)
-    rows, missing = collect(root)
+    rows, problems = collect(root)
     block = render(rows)
 
-    for name in missing:
-        print(f"warning: rostered skill '{name}' is not installed", file=sys.stderr)
+    for problem in problems:
+        print(f"{'FAIL' if args.check and args.strict else 'warning:'} {problem}", file=sys.stderr)
 
     if args.write:
         target = args.write
@@ -183,7 +192,7 @@ def main() -> int:
     else:
         print(block)
 
-    return 1 if (args.check and args.strict and missing) else 0
+    return 1 if (args.check and args.strict and problems) else 0
 
 
 if __name__ == "__main__":

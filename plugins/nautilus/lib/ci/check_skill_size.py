@@ -2,16 +2,14 @@
 """Fail if any SKILL.md body exceeds 8192 bytes or 500 lines.
 
 Measured on the body; the frontmatter is metadata the host parses, not text the
-model reads as instructions. Codex has been observed to truncate a body above
-8 KB without warning, so a checklist in the last kilobyte silently disappears;
-500 lines is the point at which material belongs in `references/`. codex-cli
-0.145 renders skills as file locators rather than inlined bodies, so the byte cap
-currently rests on readability and token cost; changing it needs its own evidence.
+model reads as instructions. The byte cap is there so the whole body reaches the
+model on every host; 500 lines is the point at which material belongs in
+`references/`.
 
 The remedy is never denser prose: move whole sections into
 `references/<topic>.md` and replace each with a pointer saying *when* to read it.
-Gotchas stay inline, because an agent cannot recognise the trigger for a gotcha
-it has not read.
+A criterion that guards against a silent failure stays in the body or in a
+reference its step always opens.
 
 Finding no SKILL.md is a failure, not a pass; the default root resolves from this
 file, not the working directory.
@@ -20,6 +18,7 @@ file, not the working directory.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -35,7 +34,7 @@ def body_of(raw: bytes) -> bytes:
     """Everything after the YAML frontmatter, or the whole file if there is none."""
     if not raw.startswith(b"---"):
         return raw
-    parts = raw.split(b"---", 2)
+    parts = re.split(rb"^---[ \t\r]*$", raw, maxsplit=2, flags=re.MULTILINE)
     return parts[2] if len(parts) == 3 else raw
 
 
@@ -89,8 +88,8 @@ def main(argv: list[str] | None = None) -> int:
         failures += 1
         if over_bytes:
             print(
-                f"      over the {args.max_bytes} B Codex cap by {n_bytes - args.max_bytes} B"
-                " -- Codex will silently drop the tail",
+                f"      over the {args.max_bytes} B cap by {n_bytes - args.max_bytes} B"
+                " -- a host may silently drop the tail",
                 file=sys.stderr,
             )
         if over_lines:
@@ -101,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         refs = path.parent / "references"
         hint = "move whole sections into" if refs.is_dir() else "create"
         print(
-            f"      fix: {hint} {refs.relative_to(Path.cwd()) if refs.is_absolute() else refs}/"
+            f"      fix: {hint} {refs}/"
             "<topic>.md and replace each with a pointer stating when to read it",
             file=sys.stderr,
         )

@@ -29,8 +29,9 @@ A short report, not a transcript. Include, each as a literal value:
 - the image tag and the container name, read back from `<repo>/docker/.env` and
   `<repo>/docker/docker-compose.headless.yaml`;
 - the smoke verdict per tier, and the exit code that produced it;
+- the result of each of the skill's acceptance checks, met or unmet, with what was observed;
 - anything you changed outside `<repo>/docker/`, `<repo>/.nautilus/` and `<repo>/install.md`.
 
-If the build or the smoke test failed, report the failure and the last error line that
-explains it. A failure someone can act on is the useful outcome; a summary that reads as
-success is not.
+If the build, the smoke test or an acceptance check failed, report the stage, the last error
+line that shows it, and what was tried. A failure reported this way is a result; a summary that
+reads as success is not.

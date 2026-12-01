@@ -27,8 +27,19 @@ DATA_DIR = PLUGIN_ROOT / "mcp" / "nautilus" / "data"
 BENCH_YAML = DATA_DIR / "benchmarks.yaml"
 
 
+class _Parser(argparse.ArgumentParser):
+    """Bad arguments exit 1; argparse's own 2 means no entry or a docker failure here."""
+
+    def error(self, message):
+        self.exit(1, f"{self.format_usage()}{self.prog}: error: {message}\n")
+
+
+def iso_date(s: str) -> str:
+    return _dt.date.fromisoformat(s).isoformat()
+
+
 def _humanize_bytes(n: int) -> str:
-    """Match `docker images` SIZE column: base-1000, 1 decimal where useful, GB for >= 1e9.
+    """Match `docker images` SIZE column: base-1000, 3 significant digits, GB for >= 1e9.
 
     Examples (verified against `docker images`):
         14_842_341_888 -> "14.8GB"
@@ -39,13 +50,7 @@ def _humanize_bytes(n: int) -> str:
     for suffix, scale in units:
         if n >= scale:
             v = n / scale
-            if v >= 100:
-                return f"{v:.0f}{suffix}"
-            if v >= 10:
-                return f"{v:.1f}{suffix}".rstrip("0").rstrip(".") + (
-                    "" if "." in f"{v:.1f}" else suffix
-                )
-            return f"{v:.2f}".rstrip("0").rstrip(".") + suffix
+            return (f"{v:.0f}" if v >= 100 else f"{v:.3g}") + suffix
     return f"{n}B"
 
 
@@ -77,6 +82,9 @@ def _find_entry_range(text: str, name: str) -> tuple[int, int] | None:
         if lines[j].startswith("- "):
             end = j
             break
+    # Blank lines and comments before the next entry belong to that entry.
+    while lines[end - 1].isspace() or lines[end - 1].startswith("#"):
+        end -= 1
     return start, end
 
 
@@ -100,14 +108,17 @@ def _set_or_insert_field(lines: list[str], start: int, end: int, key: str, value
         lines[i] = line
         return end
     notes = _field_index(lines, start, end, "notes")
-    lines.insert(end if notes is None else notes, line)
+    at = end if notes is None else notes
+    if not lines[at - 1].endswith("\n"):  # the file's last line
+        lines[at - 1] += "\n"
+    lines.insert(at, line)
     return end + 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
-    p.add_argument("--verified-at", dest="verified_at",
+    p.add_argument("--verified-at", dest="verified_at", type=iso_date,
                    default=_dt.date.today().isoformat())
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
@@ -145,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     except subprocess.CalledProcessError as e:
         print(f"[error] `docker image inspect {image_tag}` failed:\n"
               f"{e.stderr.strip() if e.stderr else ''}\n"
-              f"        run `docker pull {image_tag}` first.", file=sys.stderr)
+              f"        build and verify {image_tag} on this host first.", file=sys.stderr)
         return 2
 
     status_i = _field_index(lines, start, end, "status")
@@ -154,9 +165,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     lines[status_i] = "  status: verified\n"
     # A freshly submitted entry carries no image_id, size or verified_at at all,
-    # so these are set-or-insert. verified_at is quoted so PyYAML does not
-    # resolve it to a datetime.date.
-    end = _set_or_insert_field(lines, start, end, "image_id", image_id)
+    # so these are set-or-insert. Quoted, so PyYAML reads neither an all-digit
+    # id as a number nor the date as a datetime.date.
+    end = _set_or_insert_field(lines, start, end, "image_id", f"'{image_id}'")
     end = _set_or_insert_field(lines, start, end, "size", size)
     end = _set_or_insert_field(lines, start, end, "verified_at", f"'{args.verified_at}'")
 

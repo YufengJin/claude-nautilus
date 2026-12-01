@@ -5,34 +5,31 @@ English regardless of the conversation's language (CI, other maintainers and the
 read them), and both are overwritten on every re-run — they are snapshots of a build, not
 append-only logs.
 
-They answer different questions for different readers, which is the whole reason there are
-two of them.
-
 | File | Question | Reader |
 |---|---|---|
 | `history.md` | What did this run decide, and does it hold up? | someone auditing the packaging |
 | `benchmark.md` | What is this benchmark and how do I run it? | someone choosing a task or writing an eval |
 
-If installation commands end up in `history.md`, or classifier evidence in `benchmark.md`,
-the split has been lost — reassign rather than merging them back.
+Installation commands never go in `history.md`, nor classifier evidence in `benchmark.md`.
+Both files are written whether or not the run passed.
 
 ## `history.md`
 
-1. **Header** — benchmark name, repo commit (or `no .git` and the source-pin warning), the
+1. **Header** — benchmark name, repo commit, the source-pin outcome, the
    image tag, timestamp, and the plugin's own commit.
 2. **Classification** — the main criterion with the file and line that decided it, the
    eight-row auxiliary table with per-row evidence, the total, the verdict, and any user
    override marked as such.
 3. **Generated files** — one row per file with `created` / `edited` / `unchanged`, so a re-run
-   is diffable. Include the two Dockerfile lines as `edited`.
-4. **Spec** — the path, the validator's exit status, and the second task the cross-check used.
-   If the validator emitted warnings, list them; they were accepted on purpose.
-5. **Smoke** — a row per tier with the exit code, the verdict, and the last five lines of
-   output in a fenced block. **A failed tier goes in.** Silent omission is worse than a
-   visible failure, and a reader who cannot tell whether L3 ran cannot use the image.
-6. **Residual risk** — three to six sentences: what works, what does not, what a re-user will
-   hit first. Manual asset downloads, unpinned upstream dependencies and skipped tiers belong
-   here.
+   is diffable. Include the Dockerfile lines as `edited`.
+4. **Spec** — the path, the validator's exit status and `cross-task check:` line, and any
+   validator warnings, which were accepted on purpose. Then every acceptance check, in the
+   skill and its references, with its result and evidence.
+5. **Smoke** — a row per tier (L3_RL: per algorithm) with the exit code, the verdict, and the
+   last five lines of output in a fenced block. **A failed tier goes in**, with what was
+   tried, and so does one that did not run.
+6. **Residual risk** — three to six sentences: what works and what does not. Manual asset
+   downloads, unpinned upstream dependencies and skipped tiers belong here.
 
 ## `benchmark.md`
 
@@ -57,11 +54,3 @@ the split has been lost — reassign rather than merging them back.
 
 `benchmark.md` is written for RL benchmarks too. Every benchmark has tasks, an action space
 and a recommended flow; only the worked example in section 6 differs.
-
-## Rationalizations these two files attract
-
-| Rationalization | Reality |
-|---|---|
-| "The smoke tests passed, so `history.md` adds nothing." | It is the only record of the classifier's evidence and of the spec cross-check. Skipping it makes the packaging unauditable regardless of the outcome. |
-| "The README already covers this." | The README is upstream's document about the research. These are this build's documents, and they are regenerated when the build changes. |
-| "The run failed, so there is nothing to write down." | A failure is the most valuable thing to write down. Record which tier, with its output. |

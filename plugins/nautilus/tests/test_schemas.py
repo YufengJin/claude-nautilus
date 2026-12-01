@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import yaml
 from jsonschema import Draft7Validator, ValidationError
 
 
@@ -30,6 +31,16 @@ def test_dataset_schema_valid_mode_b(dataset_schema_path, fixtures_dir):
     v = _validator(dataset_schema_path)
     spec = _load(fixtures_dir / "dataset_lerobot_aloha.json")
     v.validate(spec)
+
+
+def test_dataset_schema_links_to_any_registered_benchmark(
+        dataset_schema_path, fixtures_dir, plugin_root):
+    v = _validator(dataset_schema_path)
+    spec = _load(fixtures_dir / "dataset_maniskill_pickcube.json")
+    registry = yaml.safe_load((plugin_root / "mcp/nautilus/data/benchmarks.yaml").read_text())
+    for entry in registry["benchmarks"]:
+        spec["linked_benchmark"] = entry["name"]
+        v.validate(spec)
 
 
 def test_dataset_schema_missing_required(dataset_schema_path, fixtures_dir):

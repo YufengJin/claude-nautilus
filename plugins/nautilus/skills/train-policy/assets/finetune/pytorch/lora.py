@@ -28,8 +28,9 @@ class LoRALinear(nn.Module):
         # rsLoRA: scaling = alpha/sqrt(r) for numerical stability with large r
         self.scaling = alpha / (math.sqrt(rank) if rslora else rank)
 
-        self.lora_A = nn.Parameter(torch.empty(rank, base.in_features))
-        self.lora_B = nn.Parameter(torch.zeros(base.out_features, rank))   # B=0 at init
+        device = base.weight.device
+        self.lora_A = nn.Parameter(torch.empty(rank, base.in_features, device=device))
+        self.lora_B = nn.Parameter(torch.zeros(base.out_features, rank, device=device))   # B=0 at init
         nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
 
         self.dropout = nn.Dropout(dropout) if dropout > 0 else nn.Identity()

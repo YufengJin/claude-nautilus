@@ -203,7 +203,7 @@ benchmarks:
   verified_at: '2026-07-29'
   spec: maniskill
   notes: >-
-    Category rl per the skill's case-studies (dense staged rewards, registered
+    Category rl per the skill's IL/RL criteria (dense staged rewards, registered
     horizons, in-tree baselines). scripts/run_eval.py is the RL template render
     (sb3 checkpoint rollouts). The spec is captured through CPUGymWrapper --
     the raw batched-torch API breaks capture -- with origin=upper PNG-verified

@@ -8,7 +8,6 @@ class JaxAdamWCfg:
     b1: float = 0.9
     b2: float = 0.95
     eps: float = 1e-8
-    # CRITICAL: optax.adamw with weight_decay=0 can OOM. Use a tiny non-zero value.
     weight_decay: float = 1e-10
     clip_grad_norm: float = 1.0
 

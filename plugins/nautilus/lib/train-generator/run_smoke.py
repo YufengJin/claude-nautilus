@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-_LOSS_LINE_RE = re.compile(r"\bloss[\s=:]+([+-]?\d+\.?\d*(?:[eE][+-]?\d+)?)\b", re.IGNORECASE)
+_LOSS_LINE_RE = re.compile(r"\bloss[ \t=:]+([+-]?\d+\.?\d*(?:[eE][+-]?\d+)?)\b", re.IGNORECASE)
 
 
 # What counts as a checkpoint file. Orbax (JAX) writes extension-less files
@@ -33,8 +33,6 @@ class SmokeFailure(Exception):
 @dataclass
 class SmokeResult:
     exit_code: int
-    stdout: str
-    stderr: str
     losses: list[float] = field(default_factory=list)
     ckpt_path: str = ""
     duration_s: float = 0.0
@@ -109,12 +107,16 @@ def run_smoke(
     container: str,
     framework: str,
     entry_script_in_container: str,
+    log_dir: Path,
     max_steps: int = 8,
     output_dir: str = "/tmp/nautilus-smoke",
     extra_env: dict[str, str] | None = None,
     timeout_s: int = 1800,
 ) -> SmokeResult:
-    """Full smoke: docker exec the entry script, verify ckpt + loss."""
+    """Full smoke: docker exec the entry script, verify ckpt + loss.
+
+    All the trainer prints goes to `stdout.log` and `stderr.log` in `log_dir`,
+    on the host, whatever the outcome."""
     cmd = ["docker", "exec"]
     for k, v in (extra_env or {}).items():
         cmd += ["-e", f"{k}={v}"]
@@ -126,18 +128,22 @@ def run_smoke(
     t0 = time.time()
     # Before the trainer runs: the reference a checkpoint has to beat.
     marker = stamp_marker(container, output_dir)
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
-    except subprocess.TimeoutExpired as e:
-        raise SmokeFailure(stage="timeout", detail=str(e))
+    log_dir.mkdir(parents=True, exist_ok=True)
+    logs = log_dir / "stdout.log", log_dir / "stderr.log"
+    with logs[0].open("wb") as out, logs[1].open("wb") as err:
+        try:
+            proc = subprocess.run(cmd, stdout=out, stderr=err, timeout=timeout_s)
+        except subprocess.TimeoutExpired as e:
+            raise SmokeFailure(stage="timeout", detail=str(e))
     duration = time.time() - t0
 
-    losses = parse_loss_lines(proc.stdout) + parse_loss_lines(proc.stderr)
+    stdout, stderr = (log.read_text(errors="replace") for log in logs)
+    losses = parse_loss_lines(stdout) + parse_loss_lines(stderr)
 
     if proc.returncode != 0:
         raise SmokeFailure(
-            stage="forward" if "Traceback" in proc.stderr else "exit",
-            detail=(proc.stderr or proc.stdout)[-2000:],
+            stage="forward" if "Traceback" in stderr else "exit",
+            detail=(stderr or stdout)[-2000:],
         )
 
     ckpt = assert_ckpt_saved(container, output_dir, marker=marker)
@@ -150,7 +156,6 @@ def run_smoke(
 
     return SmokeResult(
         exit_code=proc.returncode,
-        stdout=proc.stdout, stderr=proc.stderr,
         losses=losses, ckpt_path=ckpt, duration_s=duration,
     )
 
@@ -163,19 +168,25 @@ def main():
     p.add_argument("--entry-script", required=True)
     p.add_argument("--max-steps", type=int, default=8)
     p.add_argument("--output-dir", default="/tmp/nautilus-smoke")
+    p.add_argument("--log-dir", required=True, type=Path,
+                   help="host directory for the trainer's stdout.log and stderr.log; "
+                        "a re-run replaces both")
     p.add_argument("--timeout-s", type=int, default=1800)
     args = p.parse_args()
+    log_dir = args.log_dir.resolve()
     try:
         result = run_smoke(
             container=args.container,
             framework=args.framework,
             entry_script_in_container=args.entry_script,
+            log_dir=log_dir,
             max_steps=args.max_steps,
             output_dir=args.output_dir,
             timeout_s=args.timeout_s,
         )
     except SmokeFailure as e:
-        print(json.dumps({"ok": False, "stage": e.stage, "detail": e.detail}))
+        print(json.dumps({"ok": False, "stage": e.stage, "detail": e.detail,
+                          "log_dir": str(log_dir)}))
         sys.exit(2)
     print(json.dumps({
         "ok": True,
@@ -184,6 +195,7 @@ def main():
         "first_loss": result.losses[0] if result.losses else None,
         "ckpt_path": result.ckpt_path,
         "duration_s": round(result.duration_s, 2),
+        "log_dir": str(log_dir),
     }))
 
 

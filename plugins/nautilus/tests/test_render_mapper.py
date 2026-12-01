@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import ast
 import sys
+import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -327,3 +329,93 @@ def test_render_full_act_libero_combined():
     assert "torch.cat" in code  # DimPad
     assert "_t.float() / 255.0" in code  # ImagePreprocess
 
+
+# ---------- the rendered mapper, executed ----------
+
+def _map(p, b, record, **grippers):
+    ns: dict = {}
+    exec(rm.render_full(p, b, **grippers), ns)
+    return ns["map_to_p_batch"](record)
+
+
+@pytest.mark.parametrize("lead", [(), (5,), (2, 5)])
+def test_quat_conversion_keeps_the_columns_after_the_rotation(lead, monkeypatch):
+    """xyz + quat + gripper (8) -> xyz + rotvec + gripper (7), in the input's dtype."""
+    class Rotation:
+        @classmethod
+        def from_quat(cls, q):
+            assert q.ndim == 2 and q.shape[1] == 4
+            return cls()
+
+        def as_rotvec(self):
+            return np.tile([0.1, 0.2, 0.3], (int(np.prod(lead)), 1))
+
+    for name in ("scipy", "scipy.spatial"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "scipy.spatial.transform", types.SimpleNamespace(Rotation=Rotation))
+    p = {"actions": {"dtype": "float32", "shape": [None, *lead, 7], "kind": "action"}}
+    b = {"actions": {"dtype": "float32", "shape": [None, *lead, 8], "kind": "action", "notes": "xyz quat gripper"}}
+    raw = np.tile(np.array([1, 2, 3, 0, 0, 0, 1, 9], np.float32), (*lead, 1))
+    out = _map(p, b, {"actions": raw})["actions"]
+    assert out.shape == (*lead, 7)
+    assert out.dtype == np.float32
+    np.testing.assert_allclose(out[..., :], np.broadcast_to([1, 2, 3, 0.1, 0.2, 0.3, 9], out.shape), rtol=1e-6)
+
+
+ACTION7 = {"actions": {"dtype": "float32", "shape": [None, 7], "kind": "action"}}
+
+
+@pytest.mark.parametrize("b_open, b_close, p_open, p_close", [
+    (0, 1, 1, 0), (1, -1, -1, 1),       # a reflection
+    (1, 0, -1, 1), (0, 1, -1, 1),       # a range change, with and without a flip
+    (1, 0, 1, -1), (0.08, 0.0, 1, 0),   # only one end differs
+])
+def test_raw_open_and_close_become_the_policys(b_open, b_close, p_open, p_close):
+    for raw, expected in ((b_open, p_open), (b_close, p_close)):
+        record = {"actions": np.full(7, raw, np.float32)}
+        out = _map(ACTION7, ACTION7, record,
+                   p_gripper={"open": p_open, "close": p_close, "index": 6},
+                   b_gripper={"open": b_open, "close": b_close, "index": 6})["actions"]
+        assert out[6] == pytest.approx(expected)
+        np.testing.assert_array_equal(out[:6], np.full(6, raw, np.float32))
+
+
+def test_a_dataset_gripper_with_one_value_for_both_ends_is_unsolvable():
+    with pytest.raises(rm.MapperUnsolvable, match="gripper"):
+        rm.compute_diff(ACTION7, ACTION7, p_gripper={"open": 1, "close": 0},
+                        b_gripper={"open": 0, "close": 0})
+
+
+@pytest.mark.parametrize("p_dim, p_idx, b_dim, b_idx, notes, column", [
+    (14, -1, 7, -1, "", None),          # padded: the last columns are not the same one
+    (7, -1, 14, -1, "", None),          # sliced: likewise
+    (7, -1, 7, 6, "", -1),              # two spellings of one column
+    (7, -1, 8, -1, "xyz quat", -1),     # the conversion moves column 7 to 6
+    (7, 6, 8, 7, "xyz quat", 6),
+    (7, 6, 8, 6, "xyz quat", None),     # column 6 is part of the quaternion
+    (14, 13, 7, None, "", None),        # B's index defaults to P's, where B has no column
+    (8, 7, 7, 7, "", None),
+    (7, 7, 8, 7, "", None),             # sliced off
+])
+def test_gripper_columns_are_compared_where_they_land(p_dim, p_idx, b_dim, b_idx, notes, column):
+    p = {"actions": {"dtype": "float32", "shape": [None, p_dim], "kind": "action"}}
+    b = {"actions": {"dtype": "float32", "shape": [None, b_dim], "kind": "action", "notes": notes}}
+    grippers = {"p_gripper": {"open": 1, "close": 0, "index": p_idx},
+                "b_gripper": {"open": 0, "close": 1, **({} if b_idx is None else {"index": b_idx})}}
+    if column is None:
+        with pytest.raises(rm.MapperUnsolvable, match="index"):
+            rm.compute_diff(p, b, **grippers)
+    else:
+        assert rm.compute_diff(p, b, **grippers)[-1].gripper_index == column
+
+
+def test_a_nested_batch_is_rebuilt_from_its_dotted_keys():
+    schema = {"obs.image": {"dtype": "uint8", "shape": [None, 2]},
+              "obs.state": {"dtype": "float32", "shape": [None, 2]},
+              "action": {"dtype": "float32", "shape": [None, 2]}}
+    record = {k: i for i, k in enumerate(schema)}
+    ns: dict = {}
+    exec(rm.render_full(schema, schema, nested=True), ns)
+    assert ns["map_to_p_batch"](record) == {"obs": {"image": 0, "state": 1}, "action": 2}
+    exec(rm.render_full(schema, schema), ns)
+    assert ns["map_to_p_batch"](record) == record

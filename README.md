@@ -80,7 +80,7 @@ args = ["run", "--no-project",
 
 ### OpenCode
 
-OpenCode scans `.opencode/skills/`, `.claude/skills/` and `.agents/skills/`, so either
+OpenCode scans `.opencode/skills/`, `.claude/skills/` and `.agents/skills/`, so the
 symlink above works. To use the tree without symlinking, name it in `opencode.json`:
 
 ```json

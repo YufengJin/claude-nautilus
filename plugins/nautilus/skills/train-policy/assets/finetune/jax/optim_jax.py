@@ -13,7 +13,7 @@ def build_lr_schedule(cfg) -> optax.Schedule:
 
 
 def build_optimizer(opt_cfg, lr_cfg, weight_decay_mask=None) -> optax.GradientTransformation:
-    """AdamW chained with global-norm clipping. Order matters: clip first, then adamw."""
+    """Global-norm clipping, then AdamW."""
     lr = build_lr_schedule(lr_cfg)
     return optax.chain(
         optax.clip_by_global_norm(opt_cfg.clip_grad_norm),

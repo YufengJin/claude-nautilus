@@ -20,8 +20,8 @@ def make_mesh(num_fsdp_devices: int) -> Mesh:
     n = jax.device_count()
     if n % num_fsdp_devices != 0:
         raise ValueError(f"{n} devices not divisible by {num_fsdp_devices}")
-    return jax.make_mesh((n // num_fsdp_devices, num_fsdp_devices),
-                         (BATCH_AXIS, FSDP_AXIS))
+    return Mesh(np.asarray(jax.devices()).reshape(n // num_fsdp_devices, num_fsdp_devices),
+                (BATCH_AXIS, FSDP_AXIS))
 
 
 def fsdp_sharding(pytree, mesh: Mesh, min_size_mb: int = 4):

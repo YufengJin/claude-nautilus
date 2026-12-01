@@ -3,8 +3,8 @@
 Auto-rewrites the einsum equation to insert a rank dimension. Works for any
 matrix shape that the original einsum handles.
 
-Math: y = einsum(eqn, x, w) + (alpha/r) * einsum(eqn, x, B @ A)
-where A: (..., rank), B: (rank, ...) shaped to compose into w's shape.
+Math: y = einsum(eqn, x, w) + scaling * einsum(eqn, x, A @ B), w of shape (..., m, n)
+where A: (..., m, rank), B: (..., rank, n); scaling is alpha/r, or alpha/sqrt(r) for rsLoRA.
 """
 import dataclasses
 import math
@@ -45,23 +45,20 @@ class LoRAEinsum(nnx.Module):
     def __call__(self, eqn: str, x):
         out = jnp.einsum(eqn, x, self.w.value.astype(x.dtype))
         if self.lora is not None:
-            eqn_a, eqn_b = self._make_eqns(eqn)
-            mid = jnp.einsum(eqn_a, x, self.lora_a.value.astype(x.dtype))
-            res = jnp.einsum(eqn_b, mid, self.lora_b.value.astype(x.dtype))
+            res = jnp.einsum(self._make_eqn(eqn), x,
+                             self.lora_a.value.astype(x.dtype),
+                             self.lora_b.value.astype(x.dtype))
             out = out + res * self.lora.scaling
         return out
 
     @staticmethod
-    def _make_eqns(eqn: str) -> tuple[str, str]:
-        """Rewrite eqn = 'lhs,rhs->out' into two equations using rank-label 'L'."""
-        m = re.match(r"(.*),(.*)->(.*)", eqn)
+    def _make_eqn(eqn: str) -> str:
+        """Rewrite 'lhs,rhs->out' as 'lhs,rhs_a,rhs_b->out' with rank-label 'L'."""
+        m = re.match(r"(.*),(.*)->(.*)", eqn.replace(" ", ""))
         if not m:
             raise ValueError(f"Unsupported einsum: {eqn}")
         lhs, rhs, out = m.groups()
         if "L" in eqn:
             raise ValueError("Reserved label 'L' is already in equation.")
         a_lab, b_lab = rhs[-2], rhs[-1]    # last two dims = LoRA target axes
-        L = "L"
-        eqn_a = f"{lhs},{rhs.replace(b_lab, L)}->{out.replace(b_lab, L)}"
-        eqn_b = f"{out.replace(b_lab, L)},{rhs.replace(a_lab, L)}->{out}"
-        return eqn_a, eqn_b
+        return f"{lhs},{rhs.replace(b_lab, 'L')},{rhs.replace(a_lab, 'L')}->{out}"

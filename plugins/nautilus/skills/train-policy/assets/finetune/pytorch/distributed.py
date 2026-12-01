@@ -1,7 +1,6 @@
 """Single GPU / DDP / FSDP2 setup — three modes through one API.
 
-Key correctness:
-- find_unused_parameters=True is mandatory for DDP+LoRA / DDP+freeze
+- DDP allows parameters that receive no gradient (LoRA, freeze)
 - FSDP2 uses fully_shard (PyTorch 2.4+, DTensor-based) — NOT FSDP1's FullyShardedDataParallel
 - main_first context lets rank0 run setup (mkdir, download) while others wait
 """
@@ -44,32 +43,36 @@ def unwrap(model):
 
 
 def wrap_ddp(model, device, world_size):
-    """DDP wrap. find_unused_parameters=True is REQUIRED for LoRA/freeze."""
+    """DDP wrap for full, frozen-backbone and LoRA training."""
     return torch.nn.parallel.DistributedDataParallel(
         model,
         device_ids=[device.index] if device.type == "cuda" else None,
-        find_unused_parameters=True,    # mandatory for LoRA/freeze
-        gradient_as_bucket_view=True,    # memory-friendly
-        static_graph=False,              # incompatible with gradient_checkpointing
+        find_unused_parameters=True,
+        gradient_as_bucket_view=True,
+        static_graph=False,
     )
 
 
 def wrap_fsdp2(model, mp_dtype=torch.bfloat16):
     """FSDP2 wrap (PyTorch 2.4+). Uses fully_shard + DTensor + MixedPrecisionPolicy.
 
-    Pattern: shard each layer in nn.ModuleList individually, then root.
-    Adjust to your model's structure if it has differently-named container modules.
+    Pattern: shard each layer in nn.ModuleList individually, inner lists first,
+    then root.
     """
-    from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
+    try:
+        from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
+    except ImportError:    # PyTorch 2.4 and 2.5
+        from torch.distributed._composable.fsdp import fully_shard, MixedPrecisionPolicy
 
     mp_policy = MixedPrecisionPolicy(
         param_dtype=mp_dtype,
-        reduce_dtype=torch.float32,    # gradient reduce in fp32 for numerical stability
+        reduce_dtype=torch.float32,
     )
-    for module in model.modules():
+    for module in reversed(list(model.modules())):    # children before parents
         if isinstance(module, torch.nn.ModuleList):
             for layer in module:
-                fully_shard(layer, mp_policy=mp_policy)
+                if not isinstance(layer, (torch.nn.ModuleList, torch.nn.ModuleDict)):
+                    fully_shard(layer, mp_policy=mp_policy)
     fully_shard(model, mp_policy=mp_policy)
     return model
 

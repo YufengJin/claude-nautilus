@@ -11,24 +11,13 @@ a human reviews.
 ## Checking the pin before trusting an entry
 
 A registry entry's image and spec were built from exactly the tree it names. Adopting either
-onto a divergent checkout mismatches BDDL paths, entry points and the rendered compose file —
-silently, because everything still starts. Run `check_source_pin.py` as in step 0:
-
-- **match** (exit 0) — proceed.
-- **absent** (exit 0, warning) — the tree has no `.git`. Proceed with what is mounted and
-  record the warning in `history.md`. This is the ordinary case inside an evaluation harness,
-  which rsyncs the source in and deletes `.git` on purpose.
-- **differ** (exit 1) — report both values and stop. Ask which tree is wanted.
-
-**Never re-clone to resolve a mismatch, and never delete the checkout**: a harness that
-strips `.git` would then demand a download on every run.
+onto a divergent checkout mismatches them silently, because everything still starts. Apply
+*The source pin* in `nautilus-router` first.
 
 ## Publishing
 
 Submission **publishes and registers**. It does not touch the benchmark repository: no commit,
-no push, no edit to `docker/docker-compose*.yaml`. Overwriting the compose default with a
-maintainer-prefixed image tag leaks that prefix into everyone's checkout and breaks
-reproducibility for anyone who is not you. The compose default stays at
+no push, no edit to `docker/docker-compose*.yaml`. The compose default stays at
 `${IMAGE:-<slug>:local}` and pulling the published image is opt-in:
 
 ```bash
@@ -41,11 +30,11 @@ branch is unreachable; Docker Hub is not logged in; the local image named by the
 does not exist; or the registry already has an entry with this name.
 
 The GitHub user (from the repo's remote) and the Docker Hub user (from `docker info`) are
-different identities and are used for different fields. Conflating them puts the wrong owner
-in the registry.
+different identities: the first is `--user-id`, the second `--docker-user`.
 
 The submission names its spec, and the spec must already be in the registry: copy
-`<repo>/.nautilus/benchmark-spec.json` to `mcp/nautilus/specs/benchmarks/<name>.json` first.
+`<repo>/.nautilus/benchmark-spec.json` to `mcp/nautilus/specs/benchmarks/<name>.json` first,
+with a `provenance` block, which every registry spec must carry.
 That file is what lets the policy side read the obs/action layout through
 `get_benchmark_spec`; a benchmark with no spec is an image nobody can target. Only when there
 is genuinely none to give (an IsaacGym short-circuit, say) pass `--spec-absent-reason` with
@@ -69,20 +58,20 @@ That appends a `status: unverified` entry and prints the git commands to open a 
 Run those yourself only if asked; printing them and letting the user commit is the default.
 
 On failure, **do not roll back**. No `git reset --hard`, no `docker rmi`. Print which steps
-completed, the stderr verbatim, and what to do next. `docker push` is idempotent, so re-running
-after fixing authentication is safe.
+completed, the stderr verbatim, and what is left to do. `docker push` is idempotent.
 
 ## Verifying
 
-A maintainer graduates the entry once the image is pullable:
+`verified` means built and verified locally; whether the image can be pulled is the separate
+`image_pullable` field. Once the image is built and verified locally, a maintainer runs:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/lib/registry/registry_verify.py" --name <name> [--verified-at YYYY-MM-DD] [--dry-run]
 ```
 
-It fills `image_id` and `size` from `docker image inspect` and flips the status. If the image
-is not local it exits non-zero with a `docker pull` hint — surface that; never type the
-numbers in by hand. Print its output verbatim and leave the commit to the user.
+It fills `image_id` and `size` from `docker image inspect` and flips the status. It exits
+non-zero if the image is not local. Print its output verbatim, never type the numbers in by
+hand, and leave the commit to the user.
 
 Until verification, nothing about the local setup changes: the registry is a discovery index,
 not a runtime dependency.

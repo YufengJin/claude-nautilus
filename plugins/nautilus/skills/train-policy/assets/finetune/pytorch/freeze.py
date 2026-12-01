@@ -31,7 +31,7 @@ def setup_finetune_mode(model: nn.Module, cfg) -> tuple[int, int]:
     - "lora": inject LoRA, freeze everything except lora_A / lora_B
 
     Returns (frozen, trainable) numel.
-    Call BEFORE wrapping with DDP/FSDP — the wrapper takes a snapshot.
+    Call before wrapping with DDP/FSDP.
     """
     if cfg.finetune_mode == "full":
         for p in model.parameters():

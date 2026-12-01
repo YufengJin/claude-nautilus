@@ -4,14 +4,9 @@ Two formats because they have different requirements:
 - safetensors: single rank0 saves a full state dict. Simple. Cannot reshard.
 - DCP: every rank writes its own shard. Complex but supports world_size change.
 
-Step-directory layout (same for both):
-    <ckpt_root>/<step>/
-        model.safetensors           (or DCP shards in subdir)
-        optimizer.pt                (or DCP)
-        metadata.pt                 {"step": N, "ts": ..., "wandb_id": ...}
-        assets/                     (optional: norm_stats etc)
-
-Atomic save: write to tmp_<step>/, rename to <step>/. Never overwrite in place.
+Each save is written to <ckpt_root>/tmp_<step>/ and renamed to <ckpt_root>/<step>/:
+    safetensors    model.safetensors, optimizer.pt, metadata.pt {"step": N, "ts": ...}
+    DCP            .metadata and each rank's *.distcp shards
 """
 import shutil
 import time
@@ -19,6 +14,9 @@ from pathlib import Path
 
 import safetensors.torch
 import torch
+import torch.distributed as dist
+
+from .distributed import is_main
 
 
 # ============= safetensors path (DDP / single GPU) =============
@@ -61,13 +59,26 @@ def load_ckpt_safetensors(ckpt_root: Path, model, optim, device) -> int:
 # ============= DCP path (FSDP2) =============
 
 def save_ckpt_dcp(ckpt_root: Path, step: int, model, optim):
-    """DCP save: every rank writes its shard in parallel. Resharding-friendly."""
+    """DCP save: every rank writes its shard in parallel, then rank 0 renames."""
     import torch.distributed.checkpoint as dcp
     from torch.distributed.checkpoint.state_dict import get_state_dict
 
+    final = ckpt_root / f"{step}"
+    tmp = ckpt_root / f"tmp_{step}"
+    if is_main() and tmp.exists():
+        shutil.rmtree(tmp)
+    if dist.is_initialized():
+        dist.barrier()
+
     msd, osd = get_state_dict(model, optim)
-    dcp.save({"model": msd, "optim": osd, "step": step},
-             checkpoint_id=str(ckpt_root / f"{step}"))
+    dcp.save({"model": msd, "optim": osd, "step": step}, checkpoint_id=str(tmp))
+
+    if is_main():
+        if final.exists():
+            shutil.rmtree(final)
+        tmp.rename(final)
+    if dist.is_initialized():
+        dist.barrier()
 
 
 def load_ckpt_dcp(ckpt_root: Path, model, optim) -> int:
@@ -84,7 +95,7 @@ def load_ckpt_dcp(ckpt_root: Path, model, optim) -> int:
     msd, osd = get_state_dict(model, optim)
     state = {"model": msd, "optim": osd}
     dcp.load(state, checkpoint_id=str(ckpt_root / f"{latest}"))
-    # Critical: write the loaded state back into the model/optim objects
+    # Write the loaded state back into the model/optim objects
     set_state_dict(model, optim,
                    model_state_dict=state["model"],
                    optim_state_dict=state["optim"])

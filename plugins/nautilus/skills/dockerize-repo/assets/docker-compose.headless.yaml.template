@@ -20,6 +20,8 @@ services:
 
     environment:
       - PYTHONUNBUFFERED=1
+      # Keeps root-owned __pycache__ directories out of the mounted source.
+      - PYTHONPYCACHEPREFIX=/tmp/pycache
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
       # <<<EXTENSION_ENV_INSERT_ABOVE>>> — sub-skills insert env vars above this line
@@ -30,7 +32,6 @@ services:
 
     volumes:
       - ..:/workspace/{{PROJECT_NAME}}
-      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
       # <<<EXTENSION_VOLUME_INSERT_ABOVE>>> — sub-skills insert mounts above this line
       # Add dataset mounts:
       # - /path/to/datasets:/workspace/datasets:ro

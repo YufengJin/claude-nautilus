@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 
 COMPOSE = "docker/docker-compose.headless.yaml"
+# Their names unless the compose file builds, or the Dockerfile copies, another file.
 DOCKERFILE = "docker/Dockerfile"
 ENTRYPOINT = "docker/entrypoint.sh"
 PLAN = ".nautilus/install_plan.json"
@@ -41,12 +42,8 @@ PLAN = ".nautilus/install_plan.json"
 # `COPY . .`, `COPY . /workspace/x`, `COPY ./ /app` -- a baked source tree.
 BAKED_COPY = re.compile(r"^\s*COPY\s+(--\S+\s+)*\.\/?\s+\S+\s*$", re.MULTILINE)
 # Anchors later skills locate their insertions by.
-REQUIRED_ANCHORS = {
-    DOCKERFILE: ["<<<EXTENSION_INSERT_ABOVE>>>"],
-    COMPOSE: ["<<<EXTENSION_ENV_INSERT_ABOVE>>>", "<<<EXTENSION_VOLUME_INSERT_ABOVE>>>"],
-}
-# A default image tag naming a registry account, e.g. ${IMAGE:-someone/thing:latest}.
-HUB_DEFAULT = re.compile(r"\$\{IMAGE:-\s*[\w.-]+/[\w.-]+")
+DOCKERFILE_ANCHORS = ["<<<EXTENSION_INSERT_ABOVE>>>"]
+COMPOSE_ANCHORS = ["<<<EXTENSION_ENV_INSERT_ABOVE>>>", "<<<EXTENSION_VOLUME_INSERT_ABOVE>>>"]
 
 INSTALL_KINDS = {"uv_sync", "uv_pip_install", "apt_install", "git_clone", "shell"}
 
@@ -95,26 +92,29 @@ def load_compose(text: str) -> dict:
     return {k: v for k, v in svc.items() if k in ("container_name", "image")}
 
 
-def check_dockerfile(text: str, r: Report) -> None:
+def check_dockerfile(name: str, text: str, r: Report) -> None:
+    # One line per instruction. As in docker, comment lines go first.
+    text = re.sub(r"^[ \t]*#.*\n", "", text, flags=re.MULTILINE)
+    text = re.sub(r"\\[ \t]*\n", " ", text)
     baked = BAKED_COPY.search(text)
     if baked:
         r.fail(
-            f"{DOCKERFILE}: `{baked.group(0).strip()}` bakes the source into the image. "
+            f"{name}: `{baked.group(0).strip()}` bakes the source into the image. "
             "It shadows the /workspace mount and the editable install stops tracking edits."
         )
     else:
-        r.ok(f"{DOCKERFILE}: source is not baked in")
+        r.ok(f"{name}: source is not baked in")
 
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("RUN ") and "/workspace/" in stripped:
             r.fail(
-                f"{DOCKERFILE}: build-time step touches the runtime mount -- `{stripped[:70]}`. "
+                f"{name}: build-time step touches the runtime mount -- `{stripped[:70]}`. "
                 "/workspace is empty at build time; move it to install_plan post_install_hooks."
             )
             break
     else:
-        r.ok(f"{DOCKERFILE}: no build step reaches into /workspace")
+        r.ok(f"{name}: no build step reaches into /workspace")
 
     # A locked `uv sync --frozen` resolves nothing, so index strategy cannot
     # change its answer. Every other uv line is choosing versions and needs it.
@@ -128,7 +128,7 @@ def check_dockerfile(text: str, r: Report) -> None:
     ]
     if resolving:
         r.warn(
-            f"{DOCKERFILE}: {len(resolving)} uv line(s) resolve versions without "
+            f"{name}: {len(resolving)} uv line(s) resolve versions without "
             "--index-strategy unsafe-best-match, so uv will treat any extra index as the "
             f"sole source. First: `{resolving[0][:70]}`"
         )
@@ -140,29 +140,24 @@ def check_dockerfile(text: str, r: Report) -> None:
     ]
     if sync_no_active:
         r.fail(
-            f"{DOCKERFILE}: `uv sync` without --active builds /build/.venv instead of "
+            f"{name}: `uv sync` without --active builds /build/.venv instead of "
             f"using /opt/venv. `{sync_no_active[0][:70]}`"
         )
 
 
-def check_entrypoint(text: str, r: Report) -> None:
+def check_entrypoint(name: str, text: str, r: Report) -> None:
     if not re.search(r'^\s*exec\s+"\$@"', text, re.MULTILINE):
-        r.fail(f'{ENTRYPOINT}: does not end with `exec "$@"`; the container will not take a command')
+        r.fail(f'{name}: does not end with `exec "$@"`; the container will not take a command')
     else:
-        r.ok(f"{ENTRYPOINT}: execs its arguments")
+        r.ok(f"{name}: execs its arguments")
 
 
-def check_anchors(repo: Path, r: Report) -> None:
-    for rel, anchors in REQUIRED_ANCHORS.items():
-        path = repo / rel
-        if not path.is_file():
-            continue
-        text = path.read_text()
-        missing = [a for a in anchors if a not in text]
-        if missing:
-            r.fail(f"{rel}: insertion anchor(s) removed: {', '.join(missing)}")
-        else:
-            r.ok(f"{rel}: insertion anchors intact")
+def check_anchors(name: str, text: str, anchors: list[str], r: Report) -> None:
+    missing = [a for a in anchors if a not in text]
+    if missing:
+        r.fail(f"{name}: insertion anchor(s) removed: {', '.join(missing)}")
+    else:
+        r.ok(f"{name}: insertion anchors intact")
 
 
 def check_plan(repo: Path, r: Report) -> None:
@@ -233,36 +228,47 @@ def main() -> int:
 
     r = Report()
 
-    dockerfile = repo / DOCKERFILE
-    if dockerfile.is_file():
-        check_dockerfile(dockerfile.read_text(), r)
-    else:
-        r.fail(f"{DOCKERFILE}: missing")
+    def read(name: str) -> str | None:
+        """Text of `name`, or None after recording that it is missing."""
+        path = repo / name
+        if not path.is_file():
+            r.fail(f"{name}: missing")
+            return None
+        return path.read_text()
 
-    entrypoint = repo / ENTRYPOINT
-    if entrypoint.is_file():
-        check_entrypoint(entrypoint.read_text(), r)
-    else:
-        r.fail(f"{ENTRYPOINT}: missing")
+    def named(pattern: str, text: str | None, default: str) -> str:
+        m = re.search(pattern, text or "", re.MULTILINE)
+        return m[1].strip("'\"") if m else default
 
-    check_anchors(repo, r)
+    compose_text = read(COMPOSE)
+    if compose_text is not None:
+        check_anchors(COMPOSE, compose_text, COMPOSE_ANCHORS, r)
+    dockerfile = named(r"^\s*dockerfile:\s*(\S+)", compose_text, DOCKERFILE)
+    text = read(dockerfile)
+    if text is not None:
+        check_dockerfile(dockerfile, text, r)
+        check_anchors(dockerfile, text, DOCKERFILE_ANCHORS, r)
+    entrypoint = named(r"^COPY\s+(\S+)\s+/usr/local/bin/entrypoint\.sh", text, ENTRYPOINT)
+    text = read(entrypoint)
+    if text is not None:
+        check_entrypoint(entrypoint, text, r)
+
     check_plan(repo, r)
 
-    container_name, image = "", ""
-    compose = repo / COMPOSE
-    if not compose.is_file():
-        r.fail(f"{COMPOSE}: missing")
-    else:
-        svc = load_compose(compose.read_text())
+    container_name, image, default = "", "", ""
+    if compose_text is not None:
+        svc = load_compose(compose_text)
         if svc.get("__error__"):
             r.fail(f"{COMPOSE}: {svc['__error__']}")
         image = str(svc.get("image") or "")
+        m = re.match(r"^\$\{IMAGE:-\s*(.+?)\s*\}$", image)
+        default = m.group(1) if m else image
         container_name = str(svc.get("container_name") or "")
         if not container_name:
             r.fail(f"{COMPOSE}: no container_name; the smoke test has nothing to attach to")
         if not image:
             r.fail(f"{COMPOSE}: no image field")
-        elif HUB_DEFAULT.search(image):
+        elif "/" in default:
             r.fail(
                 f"{COMPOSE}: default image tag `{image}` names a registry account. "
                 "A from-scratch build must default to a local tag; opt into a published "
@@ -271,13 +277,10 @@ def main() -> int:
         else:
             r.ok(f"{COMPOSE}: image default is local")
 
-    # Resolve ${IMAGE:-<default>} to the default, then let docker/.env override it.
-    resolved = image
-    m = re.match(r"^\$\{IMAGE:-\s*(.+?)\s*\}$", image)
-    if m:
-        resolved = m.group(1)
+    # docker/.env overrides the default only if the compose file reads ${IMAGE}.
+    resolved = default
     env_file = repo / "docker/.env"
-    if env_file.is_file():
+    if re.search(r"\$\{?IMAGE\b", image) and env_file.is_file():
         m = re.search(r"^IMAGE=(\S+)\s*$", env_file.read_text(), re.MULTILINE)
         if m:
             resolved = m.group(1)

@@ -1,5 +1,5 @@
 <!-- Fill every {{SLOT}}. Write absolute paths in full: no `~`, no `…`, no `../`.
-     The Reproduce block is pasted and run verbatim, so an abbreviated path is a bug.
+     The Reproduce block is pasted and run verbatim: give each command as it was run.
      Delete this comment. English only, whatever language the conversation is in. -->
 # Cross-eval: {{POLICY_NAME}} on {{BENCHMARK_NAME}}
 
@@ -12,10 +12,12 @@
 |---|---|
 | Policy | `{{POLICY_NAME}}` at `{{POLICY_REPO_PATH}}` |
 | Benchmark | `{{BENCHMARK_NAME}}` at `{{BENCHMARK_REPO_PATH}}`, suite `{{SUITE}}` |
+| Benchmark source pin | {{SOURCE_PIN_OUTCOME}} |
 | Endpoint | `{{HOST}}:{{PORT}}` |
 | Wall time | {{WALL_TIME}} |
 | Run directory | `{{RUN_DIR}}` |
 | Graded log | `{{RUN_LOG_PATH}}` |
+| Client log | `{{CLIENT_LOG_PATH}}` |
 
 ## How the sides were prepared
 
@@ -40,16 +42,19 @@ Taken verbatim from `{{CONTRACT_JSON_PATH}}`.
 | Action | dim {{ACTION_DIM}}, horizon {{ACTION_HORIZON}}, dt {{ACTION_DT}}, space `{{ACTION_SPACE}}` |
 | Execute horizon / merge | {{EXECUTE_HORIZON}} / `{{ACTION_MERGE}}` |
 
-List each camera as `name: shape dtype layout color origin codec`. That line is where a
-transposed or upside-down frame becomes visible to a reader.
+List each camera as `name: shape dtype layout color origin codec`. Below the table, give
+each wiring criterion's outcome (met, failed, unverified or not applicable) and its
+evidence path.
 
 ## Result
 
-The rate above was read from this line of `{{RUN_LOG_PATH}}`:
+The rate above was read from this line of `{{CLIENT_LOG_PATH}}`:
 
 ```
 {{SUCCESS_RATE_LINE}}
 ```
+
+If the benchmark has no instruction field, quote every instruction the client sent here.
 
 {{EPISODE_TABLE_OR_NOTE}}
 
@@ -66,7 +71,7 @@ Last lines of the run log:
 {{SERVER_CMD}}
 
 # 2) confirm the handshake before spending a rollout
-policy-websocket-probe --addr {{HOST}}:{{PORT}} --json
+{{PROBE_CMD}}
 
 # 3) benchmark client
 {{CLIENT_CMD}}
@@ -79,6 +84,7 @@ Both sides were left running.
 {{CAVEATS}}
 
 Everything that qualifies the number goes here and nowhere else: notes emitted by
-`collect_result.py`, a skipped source-pin check because a tree has no `.git`, a benchmark
-tree that changed during the run, a container name that had to be changed, an episode
-count that disagreed with the parsed episodes. Write "none" only when there are none.
+`collect_result.py`, a source-pin outcome other than `match`, a benchmark
+tree that changed during the run, an unverified wiring criterion and the training data it
+lacked, a container name that had to be changed, an episode count that disagreed with the
+parsed episodes. Write "none" only when there are none.

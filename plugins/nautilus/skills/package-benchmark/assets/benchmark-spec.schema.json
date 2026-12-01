@@ -82,7 +82,7 @@
         "type": "string",
         "minLength": 1
       },
-      "description": "Every task id this benchmark can evaluate, '<suite>/<task>' where the benchmark has suites and a bare name where it does not. Optional: without it run_eval.py evaluates captured_from.env_id alone. Write it -- a benchmark is a SUITE, and a success rate over one task is one scene's number, which a policy that overfits that scene reports as 1.0."
+      "description": "Every task id this benchmark can evaluate, '<suite>/<task>' where the benchmark has suites and a bare name where it does not. Optional: without it run_eval.py evaluates captured_from.env_id alone. Write it: a success rate over one task is not the benchmark's number."
     },
     "max_steps": {
       "type": "object",
@@ -94,7 +94,7 @@
         "type": "integer",
         "minimum": 1
       },
-      "description": "Optional per-episode step caps: task-id prefix -> cap, longest matching prefix wins; the key 'default' applies when none matches. This is benchmark knowledge (LIBERO's five suites cap at five different lengths), so it lives here rather than as a constant in an eval script. run_eval.py resolves --max-steps > prefix match > 'default' > 500. An empty-string prefix would match every task and shadow 'default', so property names must be non-empty."
+      "description": "Optional per-episode step caps: task-id prefix -> cap, longest matching prefix wins; the key 'default' applies when none matches. The caps come from the benchmark's own evaluation protocol. run_eval.py resolves --max-steps > prefix match > 'default' > 500. An empty-string prefix would match every task and shadow 'default', so property names must be non-empty."
     }
   },
   "definitions": {
@@ -106,7 +106,7 @@
         "recorded_at",
         "cross_task_verified"
       ],
-      "description": "How the values below came to be, so a reader can tell a measurement from a well-founded guess. Optional for a spec a skill just captured -- that one was measured by definition. Required for any spec shipped in the registry, where the reader was not present at capture and has no other way to ask.",
+      "description": "How the values below came to be, so a reader can tell a measurement from a well-founded guess. Optional until registration, but validate_spec.py reports a cross-task check as done only from this block. Required for any spec shipped in the registry, where the reader was not present at capture and has no other way to ask.",
       "properties": {
         "method": {
           "enum": [
@@ -133,7 +133,7 @@
         },
         "cross_task_verified": {
           "type": "boolean",
-          "description": "Whether `captured_from.verify_env_id` was actually built and stepped in this session. False means the verify task is named so someone can run it, not that anyone has."
+          "description": "Whether `captured_from.verify_env_id` was actually built and stepped in this session. False means the verify task is named so someone can run it, not that anyone has, or that it is null."
         },
         "derived": {
           "type": "array",
@@ -170,7 +170,7 @@
         "verify_make_expr",
         "category"
       ],
-      "description": "Both task expressions are recorded so the cross-task check is reproducible by someone who was not there. A spec captured from one scene is a description of that scene.",
+      "description": "Every captured task's expression is recorded so the cross-task check is reproducible by someone who was not there. A spec captured from one scene is a description of that scene.",
       "properties": {
         "repo_path": {
           "type": "string"
@@ -183,11 +183,18 @@
           "description": "One-line expression building the env for env_id."
         },
         "verify_env_id": {
-          "type": "string",
-          "description": "A DIFFERENT task, used to confirm the spec describes the benchmark."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A DIFFERENT entry of `tasks`, used to confirm the spec describes the benchmark. Null only when the benchmark has one task, the single entry of `tasks`."
         },
         "verify_make_expr": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One-line expression building the env for verify_env_id. Null exactly when that is."
         },
         "category": {
           "enum": [
@@ -264,7 +271,7 @@
             "upper",
             "lower"
           ],
-          "description": "Which end of the array is the top of the scene. `lower` = row 0 is the bottom, which is what robosuite, LIBERO, RoboCasa and everything else rendering through OpenGL produce. Declaring this honestly is what lets a policy contract demand the flip."
+          "description": "Which end of the array is the top of the scene. `upper` = row 0 is the top, `lower` = row 0 is the bottom. Declares the frame as emitted, which is what lets a policy contract demand the flip."
         },
         "role": {
           "enum": [

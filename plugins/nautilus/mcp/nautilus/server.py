@@ -31,16 +31,16 @@ mcp = FastMCP("nautilus-registry")
 def list_benchmarks(status: str | None = "verified", category: str | None = None) -> dict:
     """List benchmarks in the nautilus registry.
 
-    Defaults to the verified ones -- those with a published image whose digest
-    is pinned here. Pass status=null to include unverified entries: those are
-    benchmarks the registry knows the source pin and observation/action spec for
-    but has no image of yet, which is still most of what you need to package one.
+    Defaults to the verified ones -- a maintainer built the image and verified it
+    locally; `image_pullable` says whether it can be pulled. Pass status=null to include unverified entries: those have a
+    source pin, a spec or the stated reason there is none, and no verified image.
 
     `category` filters on il | rl | mixed.
 
-    Returns {count, benchmarks, formatted_table}. Each entry carries a `spec`
-    field: the name to pass to get_benchmark_spec, or null with a
-    `spec_absent_reason` saying why there is none.
+    Returns {count, benchmarks, formatted_table}. `benchmarks` holds the table's
+    fields, as recorded, for each entry; lookup_benchmark returns an entry in
+    full, with its notes, commit and digest. A null `spec` means
+    get_benchmark_spec returns the reason there is none.
     """
     return registry.list_benchmarks(status, category)
 
@@ -56,9 +56,7 @@ def lookup_benchmark(name_or_url: str) -> dict:
 
     Returns {found, benchmark, match_type} or {found: false, reason}. When the
     entry's image is not anonymously pullable, the result also carries
-    `image_hint`: half the verified images live in a private namespace, and a
-    `denied: requested access` on the pull means the distribution is closed, not
-    that the benchmark is unsupported -- rebuild from the entry's own
+    `image_hint`: the benchmark is still supported -- rebuild from the entry's own
     branch/commit pin (a `build` block records the verified command when one
     exists) instead of re-packaging the upstream project.
     """

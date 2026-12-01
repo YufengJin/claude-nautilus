@@ -3,6 +3,8 @@
 DiffState lets us compute gradients only for trainable params, while keeping
 frozen params intact in the model.
 """
+import functools
+
 import jax
 import optax
 from flax import nnx
@@ -14,11 +16,10 @@ def make_train_step(loss_fn, freeze_filter):
     loss_fn signature: (model, rng, batch) -> scalar
     """
 
-    @jax.jit
+    @functools.partial(jax.jit, static_argnames="tx")
     def train_step(rng, model_def, params, opt_state, tx, batch):
         model = nnx.merge(model_def, params)
-        # NNX has no .train() vs .eval() concept by default; if your modules
-        # care about it, set it explicitly inside loss_fn.
+        # Train/eval mode is not set here; loss_fn sets it.
 
         diff_state = nnx.DiffState(
             0, nnx.All(nnx.Param, nnx.Not(freeze_filter))

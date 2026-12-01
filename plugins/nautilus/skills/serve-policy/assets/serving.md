@@ -12,12 +12,12 @@ docker compose -p <name>-serve -f docker/docker-compose.serve.yaml logs      # w
 
 Reach it at `ws://127.0.0.1:8000`. `GET /healthz` answers `OK`; `GET /readyz`
 answers `READY` once the checkpoint is resident. Both answer while inference is
-running, so a silent health endpoint means the process is wedged, not busy.
+running.
 
 | | |
 |---|---|
 | Server | `scripts/policy_server.py` (generated; re-run the skill rather than hand-editing) |
-| Serving record | `.nautilus/serving-session.json` — what the server actually did: sessions, episodes, inferences and latency, rewritten as the run proceeds. Zero inferences after an hour up is a client that never arrived |
+| Serving record | `.nautilus/serving-session.json` — sessions, episodes, inferences and latency, rewritten at startup, at each handshake, reset and inference, and at shutdown. `inferences` counts finished `get_action` calls, failed ones included |
 | Checkpoint | `<path or HF id, or "none released">` |
 | Wire library | `<vendored wheel docker/wheels/policy_websocket-….whl, or git+…@<40-char SHA>>` |
 | Sessions | single-session: a second `hello` is refused `NOT_READY` until the first closes |
@@ -43,11 +43,12 @@ Language: `<required | not used>`.
 
 ### Actions
 
-| dim | horizon | dt | space | execute | merge | unnorm_key | bounds |
-|---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| dim | horizon | dt | space | Slot layout | execute | merge | unnorm_key | bounds |
+|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | |
 
-Returned in physical, un-normalised units. `actions[0]` is the action for the
+Returned with the dataset normalisation undone; each slot name states its
+quantity and unit. `actions[0]` is the action for the
 step the observation carried, `actions[i]` for step `t + i`. Execute the first
 `execute` rows, then ask again and merge the overlap with `merge`.
 
@@ -58,8 +59,13 @@ contract, not the policy.
 
 ```
 <paste the policy-websocket-probe output verbatim, including the exit code>
+<paste `layout`, `low` and `high` as read from a client's `contract.action_spec`>
 ```
+
+| Acceptance criterion | Result | Evidence |
+|---|---|---|
+| `<each criterion of the skill, in order>` | `<passed, failed, unverified or not applicable>` | `<file, command or measured value; if unverified, what was missing>` |
 
 ## Known deviations
 
-`<anything the checkpoint needs that the contract cannot express, or "none">`
+`<anything the checkpoint needs that the contract cannot express, which side does it and the training source that shows it, or "none">`

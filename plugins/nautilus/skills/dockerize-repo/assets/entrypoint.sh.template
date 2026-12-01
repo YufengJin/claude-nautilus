@@ -1,23 +1,22 @@
 #!/bin/bash
 set -e
 
-# Sync sentinel for setup.sh (IsaacGym workflow). Harmless when no setup.sh
-# is reading it — just an empty file in /tmp that gets touched at end.
+# Readiness sentinel: touched at the end, once every step below has succeeded.
+# setup.sh and the dockerize-repo acceptance checks wait for it.
 rm -f /tmp/entrypoint_done
 
 export PATH="/opt/venv/bin:/usr/local/bin:${PATH:-/usr/bin:/bin}"
 export VIRTUAL_ENV="/opt/venv"
 
 # ── 1. Editable install (project mounted at /workspace/{{PROJECT_NAME}}) ─────
-# Both branches resolve install_requires by default. If you need --no-deps
-# (e.g. to avoid uv re-resolving heavy science stack), add a `post_install_hooks`
-# entry to install_plan.json that re-runs the install with --no-deps.
+# Both branches resolve the project's dependencies. A different install command
+# goes in install_plan.json's `post_install_hooks`, which run after this step.
 if [ -f "/workspace/{{PROJECT_NAME}}/pyproject.toml" ]; then
     echo ">> Installing editable package (pyproject.toml)..."
-    cd /workspace/{{PROJECT_NAME}} && uv pip install -e . --index-strategy unsafe-best-match && cd - > /dev/null
+    (cd /workspace/{{PROJECT_NAME}} && uv pip install -e . --index-strategy unsafe-best-match)
 elif [ -f "/workspace/{{PROJECT_NAME}}/setup.py" ]; then
     echo ">> Installing editable package (setup.py)..."
-    cd /workspace/{{PROJECT_NAME}} && uv pip install -e . --index-strategy unsafe-best-match && cd - > /dev/null
+    (cd /workspace/{{PROJECT_NAME}} && uv pip install -e . --index-strategy unsafe-best-match)
 fi
 
 # ── 2. Post-install hooks from InstallationPlan ──────────────────────────────

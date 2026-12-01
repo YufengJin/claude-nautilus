@@ -1,29 +1,27 @@
 # --- nautilus serve-policy (BEGIN) ---
 # The wire library, server side. Use whichever installer the rest of this
-# Dockerfile already uses; `uv pip install` is what dockerize-repo emits.
+# Dockerfile already uses; dockerize-repo emits
+# `uv pip install --index-strategy unsafe-best-match`.
 #
 # Preferred: install the SAME wheel the benchmark side runs. Every registry-verified
 # benchmark tree vendors it at docker/wheels/policy_websocket-1.0.0-py3-none-any.whl;
 # copy that file into this repo's docker/wheels/ and install it by path. Byte-identical
-# wheels on both ends is the interoperability guarantee; a commit id is only the wheel's
-# provenance, and can stop resolving upstream while the wheel is right there.
+# wheels on both ends is the interoperability guarantee.
 COPY docker/wheels/policy_websocket-*.whl /tmp/wheels/
-RUN uv pip install /tmp/wheels/policy_websocket-*.whl && rm -rf /tmp/wheels
+RUN uv pip install --index-strategy unsafe-best-match \
+      /tmp/wheels/policy_websocket-*.whl && rm -rf /tmp/wheels
 
 # Fallback, only when no benchmark tree on this host carries the wheel: pin a
 # 40-character commit that you have actually run (`git -C <checkout> rev-parse HEAD`).
-# A git URL tracking a branch is not a pin: it is a promise that some later image build
-# silently changes protocol in the middle of an experiment.
-#     RUN uv pip install \
+# A git URL tracking a branch is not a pin.
+#     RUN uv pip install --index-strategy unsafe-best-match \
 #           "policy-websocket @ git+https://github.com/YufengJin/policy_websocket.git@<40-char sha>"
 #
-# Never `pip install policy-websocket`. PyPI serves a different, incompatible
-# protocol under that name and reports the same version string, so installing
-# the wrong one fails as a mediocre score rather than as an error.
+# Never `pip install policy-websocket`: PyPI serves a different, incompatible
+# protocol under that name.
 
 # Add the `codecs` extra (`[codecs]` on whichever install line is used) only if a camera
-# is large enough to negotiate jpeg or png. Without it `raw` is negotiated and
-# nothing fails; at 224 x 224 raw is faster than jpeg anyway.
+# is large enough to negotiate jpeg or png. Without it `raw` is negotiated.
 
 # Documentation for a reader; the serve compose uses host networking, so this
 # publishes nothing by itself.

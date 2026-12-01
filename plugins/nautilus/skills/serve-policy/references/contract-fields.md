@@ -25,7 +25,7 @@ hooks have defaults, and three of them should still be written:
 | `info() -> PolicyInfo` | once per session | `PolicyInfo(id=<class name>)` | **always**: it is what names the checkpoint in the run record |
 | `capabilities() -> Capabilities` | once per session | claims nothing | when the policy really supports rtc, batching or a codec |
 | `reset(request) -> Mapping` | at every episode boundary | no-op | whenever the policy holds any episode state |
-| `close()` | at session teardown | no-op | to release a GPU handle |
+| `close()` | at session end for a factory's policy, at server stop for a shared instance | no-op | to release a GPU handle |
 
 Everything runs on a worker thread, never on the socket's event loop, so
 blocking on the GPU inside `get_action` is expected and safe.
@@ -41,9 +41,9 @@ blocking on the GPU inside `get_action` is expected and safe.
 source=first_of(hello.cameras, "image", "agentview_image", "rgb")
 ```
 
-Returning `""` for a source is fine; the library then refuses the handshake with
-a message naming the unbound input and listing what the client offered, which is
-a better error than any guess. Also available: `hello.batch`, `hello.codecs`,
+With `""` for a source, the library tries the policy-side key as the client's
+name; if the client did not declare that either, a required input is refused by
+name, with what the client offered. Also available: `hello.batch`, `hello.codecs`,
 `hello.language`, `hello.control_hz`, `hello.capabilities`, `hello.meta`.
 
 `spec()` is called once per session and the result is frozen for its lifetime.
@@ -75,9 +75,7 @@ needs `C == 1` and `uint8`; `depth16` needs `C == 1` and a 16-bit integer dtype,
 and `jpeg` with `depth16` is refused in both directions.
 
 Leave `codec="raw"` unless a camera is above roughly 480p *and* the link is not
-loopback. At 224 x 224, packing raw costs 0.02 ms against JPEG's 1.09 ms to
-encode, and JPEG shifts the model's input distribution away from training — a
-correctness risk sold as a bandwidth saving.
+loopback. JPEG changes the pixels the model receives.
 
 `T > 1` means every array reaches `get_action` as `(B, T, ...)` with `t = 0` the
 oldest frame and `t = -1` the current one. Only ask for it if the model really
@@ -96,25 +94,20 @@ consumes a window; the client then has to keep one.
 
 `layout` is what tells `("eef_pos:3", "eef_axangle:3", "gripper:2")` from
 `("joint_pos:7", "gripper:1")`, both "an 8-vector";
-`references/obs-action-mapping.md` lists the common layouts.
+`references/obs-action-mapping.md` says how to name the slots.
 
 ## `LanguageSpec`
 
 `LanguageSpec(required=True)` when the checkpoint is instruction-conditioned. If
 the client declared `language: false`, the handshake then fails, which is the
-correct outcome: a language-conditioned policy fed an empty instruction produces
-plausible motion and a bad score.
+correct outcome.
 
-That failure is a question, not a dead end, and it has exactly one honest answer
-when the benchmark genuinely has no instruction field (ManiSkill's spec carries
-`language.required=false`, `source=<NONE>`, and its envs expose no task string):
-the **client** supplies one, derived from the task identity it already has — the
-registered task id, or a fixed phrase per id — declares `language: true`, and
-**writes the exact strings it sent next to the score**. They are part of the
-protocol, not a detail: rephrasing them is a different experiment, and a reader
-comparing your number to a published one needs to see them. What is never
-acceptable is relaxing the server's `required=True` to make the handshake pass,
-or sending `""` — both trade a failed handshake for a quietly meaningless score.
+For a benchmark with no instruction field, the **client** supplies one, derived
+from the task identity it already has (the registered task id, or a fixed phrase
+per id), declares `language: true`, and **writes the exact strings it sent next
+to the score**: they are part of the protocol, and rephrasing them is a different
+experiment. Never relax the server's `required=True` to make the handshake pass,
+and never send `""`.
 
 ## `ActionSpec`
 
@@ -126,24 +119,21 @@ or sending `""` — both trade a failed handshake for a quietly meaningless scor
 | `space` | yes | free-form but stable, e.g. `osc_pose_delta`, `joint_position_abs`, `joint_velocity`, `eef_delta_rpy` |
 | `dtype` | default `<f4` | |
 | `unnorm_key` | **write it** | the de-normalisation statistics identity in the OpenVLA sense, or `None` when the model emits physical units unconditionally |
-| `low`, `high` | **write them** | `(D,)` advisory bounds in the space's own units, or `None` |
+| `low`, `high` | **write them** | `(D,)` advisory bounds in the units of `layout`, or `None` |
 | `recommended_execute_horizon` | **write it** | leading rows the client should execute before asking again, `1..horizon` |
 | `merge` | **write it** | how the client blends a new chunk with the un-executed tail |
-| `layout` | when `dim` is narrow | action-side slot names, as for state |
+| `layout` | **write it** | ordered slots, as for state, each naming its unit: `references/obs-action-mapping.md`, *Units* |
 | `name` | fixed | `"actions"` in version 1 |
 
-`horizon` and `recommended_execute_horizon` are different numbers and both
-matter. Predicting 50 rows and executing all 50 is open-loop control; predicting
-50 and executing 5 is what most chunked policies were evaluated with. Take the
-execution horizon from the paper or the repo's own eval script, not from
-`horizon`.
+`horizon` and `recommended_execute_horizon` are different numbers. Take the
+execution horizon the method was evaluated with from the paper or the repo's own
+eval script, not from `horizon`. Where neither states one, the default is 1.
 
 **This declaration is the only place the cadence exists.** The generated
-benchmark client obeys it mechanically — an integer row counter executes
-exactly `min(recommended_execute_horizon, rows received)` per query — and has
-no knob of its own, deliberately, so the two sides can never disagree about
-how the policy is meant to be driven. To evaluate at a different cadence,
-change this declaration on the server and note it; never patch the client.
+benchmark client executes exactly `min(recommended_execute_horizon, rows
+received)` rows per query and has no knob of its own, so the two sides cannot
+disagree. To evaluate at a different cadence, change this declaration on the
+server and note it; never patch the client.
 
 `merge` values, all defined in closed form so two clients produce the same
 trajectory:
@@ -156,9 +146,9 @@ trajectory:
 | `conservative` | `0.7·old + 0.3·new` |
 | `temporal_ensemble` | ACT's exponentially weighted ensemble over every prediction still covering the step, weight `exp(-0.01·i)` for a prediction `i` chunks old |
 
-Pick `temporal_ensemble` only for a policy trained the ACT way;
-`weighted_average` is the reasonable default for a chunked policy, and
-`latest_only` for `horizon == 1`.
+Take the method's own rule, and `temporal_ensemble` only for a policy trained the
+ACT way. Where no source states one, the default is `weighted_average` for a
+chunked policy and `latest_only` for `horizon == 1`.
 
 ## `Capabilities` and `PolicyInfo`
 
@@ -169,9 +159,7 @@ PolicyInfo(id="pi05_libero", checkpoint="gs://…", version="0.5.0")
 
 Claim `rtc=True` only if `get_action` actually conditions on the `rtc` argument
 (`rtc.prefix_actions`, `rtc.inference_delay`); the library then lets clients send
-it, and a policy that accepts and ignores it produces a discontinuity at every
-chunk seam. Advertise a codec only if the running process can decode it —
-without `pillow`, that is `("raw",)`.
+it. Advertise a codec only if the running process can decode it.
 
 ## Inside `get_action`
 
@@ -191,26 +179,42 @@ when both are 1, so there is never a branch on batching or history:
 It has already been validated against the contract, so do not re-check shapes,
 probe for keys, or detect which benchmark sent it. Return `(H, D)` or
 `(B, H, D)` float32 — a bare array, an `ActionChunk`, or a mapping with
-`"actions"` are all accepted, and the batch axis is added if absent. A chunk that
-disagrees with `ActionSpec` is caught and reported as `INFER_FAILED` rather than
-shipped.
+`"actions"` are all accepted, and the batch axis is added if absent. The library
+refuses a wrong batch or `dim` as `INFER_FAILED`; it does not compare the row
+count with `ActionSpec.horizon`.
 
 ## `reset(request)`
 
 `request` carries `episode`, `task`, `seed`, `init_state_id`, `options`, `meta`,
 all optional. Discard **all** episode state: cached chunks, history windows,
-temporal-ensemble buffers, RNG, recurrent state. A server that does not is
-silently wrong rather than broken — it replays the tail of the previous episode
-into the new one, and nothing raises.
+temporal-ensemble buffers, RNG, recurrent state.
 
 ## `PolicyServer` options worth setting
 
 | Option | Default | When to change |
 |---|---|---|
 | `host` | `"127.0.0.1"` | `"0.0.0.0"` only for a client on another network |
-| `single_session` | `True` | `False` **only** with a policy *factory*, never a shared instance |
+| `single_session` | `True` | `False` **only** with a policy *factory*, a zero-argument callable returning a fresh policy per session, never a shared instance |
 | `max_workers` | 1 | >1 only if the model is thread-safe |
-| `request_timeout_s` | 120 | a diffusion policy that samples slowly |
+| `request_timeout_s` | 120 | the deadline on one policy call, when measured inference on the intended device needs longer |
 | `api_token` | `None` | any non-loopback deployment |
-| `debug` | `False` | leave off: a traceback on the wire leaks paths, and harnesses grep for `Traceback` |
+| `debug` | `False` | `True` only while diagnosing, then off again: it puts tracebacks, and the paths in them, on the wire. With it off the wire carries `traceback: null` and the log only the exception's type and message |
 | `legacy_metadata` | `{}` | `policy_name` and `action_dim` for pre-1.0 clients |
+
+## Error codes
+
+The enum is closed; anything else on the wire is itself a protocol violation. An
+error frame leaves the session and its contract valid, so never reconnect to get
+past one: that discards episode state the client cannot rebuild. Only the third
+failed authentication closes the connection. A rejected observation never reaches
+the policy; it costs one step, not the run.
+
+| Code | Asserts | Retryable |
+|---|---|---|
+| `SCHEMA_MISMATCH` | A malformed request, or one that disagrees with the contract: an unbound required input, required language the client declared it lacks, an unsupported batch, a missing key, a wrong descriptor (shape, dtype, layout, colour, origin, codec or `T`), or an unknown or stale session | no |
+| `UNKNOWN_ENDPOINT` | The endpoint is outside the six | no |
+| `VERSION_MISMATCH` | The two `[v_min, v_max]` ranges do not overlap, or a post-handshake frame carries the wrong `v`. Features are discovered through `supports.*`, never by comparing versions | no |
+| `UNAUTHORIZED` | The server has an `api_token`, and neither this request nor the connection's `Authorization` header carried it | no |
+| `INFER_FAILED` | Policy code raised, or returned a chunk whose rank, batch or `dim` breaks the contract, or a reply that cannot be encoded. The message names the endpoint when a call raised | no |
+| `NOT_READY` | No session on this connection yet, a single-session server already holds one, `max_inflight` is reached, `spec()` raised `NotImplementedError`, or the server is stopping | yes, with backoff |
+| `TIMEOUT` | One policy call exceeded `request_timeout_s`. It keeps running and holds its slot until it returns | yes |

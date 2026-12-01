@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import ast
+import copy
 import json
+import re
 import sys
+import types
 from pathlib import Path
 
 import pytest
+
+from cli_helpers import run_cli
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
@@ -284,3 +289,117 @@ def test_rendered_hydra_script_passes_max_steps(policy_spec, dataset_spec_manisk
     assert r.returncode == 0, r.stderr[-2000:]
     assert "MAX_STEPS 8 " in r.stdout
     assert "NautilusAdapterDataset" in r.stdout
+
+
+# C.25 a render the schemas cannot satisfy reports the diff and writes nothing
+def test_cli_prints_the_diff_report_when_unsolvable(policy_spec, dataset_spec_maniskill, tmp_path):
+    policy_spec["training"]["batch_schema"] = {
+        "image": {"dtype": "uint8", "shape": [None, 4, 4, 3], "kind": "image_wrist"}}
+    dataset_spec_maniskill["batch_schema"] = {
+        "state": {"dtype": "float32", "shape": [None, 7], "kind": "proprio_joint"}}
+    for name, spec in (("p", policy_spec), ("d", dataset_spec_maniskill)):
+        (tmp_path / f"{name}.json").write_text(json.dumps(spec))
+    out = tmp_path / "scripts/train_x.py"
+    proc = run_cli("lib/train-generator/render_train_script.py",
+                   "--policy-spec", tmp_path / "p.json", "--dataset-spec", tmp_path / "d.json",
+                   "--p-repo-root", tmp_path, "--out", out)
+    assert proc.returncode != 0 and not out.exists()
+    for expected in ("MapperUnsolvable", "no candidate B key for P key 'image'",
+                     "Mapper diff report:", "state  shape=[None, 7]"):
+        assert expected in proc.stdout
+    assert "Traceback" not in proc.stderr
+
+
+# C.26 the Hydra target names the file that was written
+def test_hydra_target_is_the_out_file(policy_spec, dataset_spec_maniskill, tmp_path):
+    out = rts.render(policy_spec, dataset_spec_maniskill, tmp_path, hydra_mode=True,
+                     out_path=tmp_path / "scripts" / "train_mine.py")
+    assert '_ADAPTER_TARGET = "scripts.train_mine.NautilusAdapterDataset"' in out
+    assert "python scripts/train_mine.py" in out
+
+
+# C.27 policy.training.batch_structure reaches the mapper
+@pytest.mark.parametrize("hydra_mode", [False, True])
+def test_batch_structure_nested_is_rendered(policy_spec, dataset_spec_maniskill, hydra_mode):
+    flat = rts.render(policy_spec, dataset_spec_maniskill, "/w", hydra_mode=hydra_mode)
+    policy_spec["training"]["batch_structure"] = "nested"
+    nested = rts.render(policy_spec, dataset_spec_maniskill, "/w", hydra_mode=hydra_mode)
+    assert "return nested" in nested and "return nested" not in flat
+
+
+@pytest.fixture
+def rendered(policy_spec, dataset_spec_maniskill, tmp_path, monkeypatch):
+    """The default-mode script as a module, beside a trainer that prints its argv."""
+    data = types.SimpleNamespace(Dataset=object)
+    for name, module in {"torch": types.ModuleType("torch"),
+                         "torch.utils": types.SimpleNamespace(data=data),
+                         "torch.utils.data": data}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    (tmp_path / "fake_trainer.py").write_text(
+        "import sys\ndef make_loader():\n    pass\n"
+        "def main():\n    print('ARGV', sys.argv[1:])\n")
+    policy_spec["training"].update(entry_script="fake_trainer.py",
+                                   dataloader_factory="fake_trainer.make_loader")
+    monkeypatch.setenv("NAUTILUS_P_REPO_ROOT", str(tmp_path))
+    for var in ("NAUTILUS_MAX_STEPS", "NAUTILUS_OUTPUT_DIR"):
+        monkeypatch.setenv(var, "")  # the script sets both
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "argv", ["train_x.py"])
+    monkeypatch.delitem(sys.modules, "fake_trainer", raising=False)
+    path = tmp_path / "scripts" / "train_x.py"
+    rts.render(policy_spec, dataset_spec_maniskill, tmp_path, out_path=path)
+    ns = {"__name__": "rendered", "__file__": str(path)}
+    exec(compile(path.read_text(), str(path), "exec"), ns)
+    yield ns
+    sys.modules.pop("fake_trainer", None)
+
+
+# C.28 every argument other than the script's own two reaches the trainer
+def test_trainer_args_are_never_taken_for_the_scripts_own(rendered, tmp_path, capsys):
+    sys.argv += ["--output-dir", str(tmp_path / "o"), "--out", "a", "--max", "b"]
+    rendered["main"]()
+    assert "ARGV ['--out', 'a', '--max', 'b']" in capsys.readouterr().out
+
+
+# C.29 the raw dataset's public methods are reachable, its fetch protocol is not:
+# a batched fetch or a pickled copy that reached it would skip the mapper
+def test_the_mapped_dataset_exposes_only_public_attributes(rendered):
+    class Raw:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, i):
+            return {}
+
+        def __getitems__(self, ids):
+            return ["unmapped"]
+
+        def get_normalizer(self):
+            return "n"
+
+    mapped = rendered["_MappedDataset"](Raw())
+    assert mapped.get_normalizer() == "n"
+    assert not hasattr(mapped, "__getitems__")
+    assert len(copy.copy(mapped)) == 1
+
+
+def test_the_hydra_script_does_not_abbreviate_its_arguments_either(policy_spec, dataset_spec_maniskill):
+    out = rts.render(policy_spec, dataset_spec_maniskill, "/w", hydra_mode=True)
+    assert "allow_abbrev=False" in out
+
+
+# C.30 the receipt holds the smoke JSON and names the knob its command leaves at its default
+def test_receipt_has_a_place_for_the_smoke_json_and_the_batch_size():
+    text = (rts.TEMPLATES_DIR / "train.md.template").read_text()
+    smoke = text.split("## Smoke result")[1].split("## Checkpoint")[0]
+    assert "```json" in smoke
+    assert "`NAUTILUS_BATCH_SIZE` (default 4)" in text
+    assert '"NAUTILUS_BATCH_SIZE", "4"' in (rts.TEMPLATES_DIR / "train_benchmark.py.template").read_text()
+
+
+# C.31 the receipt's full-run command uses the mount the rendered script documents
+def test_receipt_command_paths_are_under_the_mounted_repo():
+    text = (rts.TEMPLATES_DIR / "train.md.template").read_text()
+    paths = re.findall(r"/workspace/\S+", text)
+    assert paths and all(p.startswith("/workspace/{{POLICY_NAME}}/") for p in paths), paths
+    assert ":/workspace/{{POLICY_NAME}}" in (rts.TEMPLATES_DIR / "train_benchmark.py.template").read_text()

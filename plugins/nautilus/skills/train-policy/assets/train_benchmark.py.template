@@ -59,9 +59,12 @@ class _MappedDataset:
         return map_to_p_batch(self._raw[idx])
 
     def __getattr__(self, name):
-        # Delegate any attribute we don't define ourselves to the raw dataset.
+        # Delegate public attributes we don't define ourselves to the raw dataset.
         # This lets policy trainers call e.g. dataset.get_normalizer() through
         # the wrapper without our reader template having to enumerate methods.
+        # A special method such as __getitems__ would bypass the mapper.
+        if name.startswith("_"):
+            raise AttributeError(name)
         return getattr(self._raw, name)
 
 
@@ -84,7 +87,8 @@ def make_dataloader(*args, **kwargs):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="nautilus train ({{POLICY_NAME}} on {{DATASET_NAME}})")
+    parser = argparse.ArgumentParser(description="nautilus train ({{POLICY_NAME}} on {{DATASET_NAME}})",
+                                     allow_abbrev=False)
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--output-dir", type=str, default="/tmp/nautilus-smoke")
     args, rest = parser.parse_known_args()
@@ -109,8 +113,7 @@ def main():
         ["--max-steps", str(args.max_steps)] if args.max_steps else []
     )
     # 2.1 Pre-instantiate argv: append AFTER the user-args reset so it survives.
-    # For argparse-in-build trainers (e.g. ACT's build_ACT_model_and_optimizer
-    # parses sys.argv at model-build time with required args).
+    # From policy.training.pre_instantiate_argv.
     {{PRE_ARGV_BLOCK}}
 
     entry = getattr(trainer_mod, "main", None) or getattr(trainer_mod, "train", None)

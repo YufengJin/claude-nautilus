@@ -14,7 +14,10 @@ Logging:
 
 Example:
     python scripts/train_rl_policy.py --algo ppo total_timesteps=1_000_000
-    python scripts/train_rl_policy.py --algo sac total_timesteps=500_000 wandb=my-project
+    python scripts/train_rl_policy.py --algo sac env_id=<task id> seed=1 wandb=my-project
+
+The checkpoint holds the run's whole config as `train_config`. The run exits non-zero when
+no optimizer update changed the policy's weights.
 """
 from __future__ import annotations
 
@@ -25,12 +28,14 @@ from pathlib import Path
 from typing import Type
 
 import hydra
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from stable_baselines3 import PPO, SAC, TD3, DDPG, DQN, A2C
 from stable_baselines3.common.base_class import BaseAlgorithm
-from stable_baselines3.common.callbacks import BaseCallback
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.logger import HumanOutputFormat, KVWriter, Logger
+from stable_baselines3.common.utils import set_random_seed
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
 
 # DataLogger lives at <repo>/utils/data_logger.py, rendered by lib/data-logger/render_data_logger.py.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,34 +47,49 @@ SB3_CLASS_MAP: dict[str, Type[BaseAlgorithm]] = {
 }
 
 
-def make_env_fn():
-    """Build a fresh env instance. Called once per subprocess in SubprocVecEnv."""
-    def _make():
-        {{SMOKE_ENV_BUILD}}
-        return env
-    return _make
+def make_env(env_id: str, seed: int):
+    """Build one headless training env for task `env_id`; raise if there is no such task.
 
-
-class DataLoggerCallback(BaseCallback):
+    `seed` differs between workers. It seeds whatever varies between episodes; what the
+    benchmark's protocol fixes for a task stays the same in every worker.
     """
-    Mirrors SB3's internal logger state (rollout/* train/* time/*) into the
-    nautilus DataLogger at every rollout boundary. Non-scalar and non-finite
-    values are silently skipped.
+    {{SMOKE_ENV_BUILD}}
+    return env
+
+
+def build_vec_env(env_id: str, seed: int, n_envs: int):
+    """The envs training runs on; worker `i` gets `seed + i`."""
+    def env_fn(worker_seed: int):
+        def _make():
+            set_random_seed(worker_seed)  # the worker process's own global streams
+            return make_env(env_id, worker_seed)
+        return _make
+
+    env_fns = [env_fn(seed + i) for i in range(n_envs)]
+    vec_env = SubprocVecEnv(env_fns) if n_envs > 1 else DummyVecEnv(env_fns)
+    vec_env = VecMonitor(vec_env)  # SB3 computes rollout/ep_* from its episode statistics
+    vec_env.seed(seed)  # each worker's first reset gets its own seed too
+    return vec_env
+
+
+def optimized_weights(model: BaseAlgorithm) -> list[torch.Tensor]:
+    """The policy's weights, without the target networks: no optimizer updates those."""
+    return [p for name, p in model.policy.named_parameters() if "_target." not in name]
+
+
+class DataLoggerWriter(KVWriter):
+    """
+    Receives everything SB3's logger dumps (rollout/* train/* time/*) and records
+    it in the nautilus DataLogger, keeping the latest value of each key.
+    Non-scalar and non-finite values are silently skipped.
     """
 
-    def __init__(self, dl: DataLogger, verbose: int = 0):
-        super().__init__(verbose)
+    def __init__(self, dl: DataLogger):
         self.dl = dl
+        self.latest: dict[str, float] = {}
 
-    def _on_step(self) -> bool:
-        return True  # never abort training
-
-    def _on_rollout_end(self) -> None:
-        n2v = getattr(getattr(self.model, "logger", None), "name_to_value", None)
-        if n2v is None:
-            return
-        step = int(self.num_timesteps)
-        for k, v in dict(n2v).items():
+    def write(self, key_values, key_excluded, step: int = 0) -> None:
+        for k, v in key_values.items():
             try:
                 f = float(v)
             except (TypeError, ValueError):
@@ -77,6 +97,10 @@ class DataLoggerCallback(BaseCallback):
             if not math.isfinite(f):
                 continue
             self.dl.record(k, f, step=step)
+            self.latest[k] = f
+
+    def close(self) -> None:
+        pass  # main() closes the DataLogger
 
 
 @hydra.main(version_base=None, config_path="conf", config_name="ppo")
@@ -88,9 +112,9 @@ def main(cfg: DictConfig):
         sys.exit(2)
     algo_cls = SB3_CLASS_MAP[algo]
 
+    env_id = str(cfg.env_id)
     n_envs = int(cfg.get("n_envs", 1))
-    env_fn = make_env_fn()
-    vec_env = SubprocVecEnv([env_fn for _ in range(n_envs)]) if n_envs > 1 else DummyVecEnv([env_fn])
+    vec_env = build_vec_env(env_id, int(cfg.seed), n_envs)
 
     # ---- DataLogger setup ----
     log_dir = cfg.get("log_dir", f"./logs/{algo}")
@@ -118,46 +142,52 @@ def main(cfg: DictConfig):
                 "wandb", "wandb_entity", "log_dir"}
     model_kwargs = {k: v for k, v in cfg_dict.items() if k not in excluded}
     model = algo_cls(env=vec_env, verbose=1, **model_kwargs)
+    # SB3 saves the model's attributes, so this is in the zip's JSON `data` entry.
+    model.train_config = {**cfg_dict, "algo": algo, "env_id": env_id}
+    initial_weights = [p.detach().clone() for p in optimized_weights(model)]
+    writer = DataLoggerWriter(dl)
+    model.set_logger(Logger(None, [HumanOutputFormat(sys.stdout), writer]))
 
     total_timesteps = int(cfg.get("total_timesteps", 1_000_000))
     print(
-        f"[train] algo={algo} n_envs={n_envs} total_timesteps={total_timesteps} "
+        f"[train] algo={algo} env_id={env_id} n_envs={n_envs} total_timesteps={total_timesteps} "
         f"wandb={'on' if use_wandb else 'off'} log_dir={log_dir}",
         flush=True,
     )
 
     try:
-        model.learn(total_timesteps=total_timesteps, callback=DataLoggerCallback(dl))
-        # Final summary: replicate latest logger metrics under final/* prefix
-        # so wandb's summary table picks them up at end-of-run.
-        n2v = getattr(getattr(model, "logger", None), "name_to_value", None) or {}
-        final = {}
-        for k, v in dict(n2v).items():
-            try:
-                f = float(v)
-                if math.isfinite(f):
-                    final[f"final/{k}"] = f
-            except (TypeError, ValueError):
-                continue
+        model.learn(total_timesteps=total_timesteps)
+        model.logger.dump(step=model.num_timesteps)  # the last update's train/* values
+        # Final summary: replicate the latest logger metrics under the final/*
+        # prefix so wandb's summary table picks them up at end-of-run.
+        final = {f"final/{k}": v for k, v in writer.latest.items()}
         if final:
             dl.record_dict(final, step=total_timesteps)
     finally:
         # Always save checkpoint + close DataLogger, even on KeyboardInterrupt.
-        ckpt_dir = Path(cfg.get("checkpoint_dir", f"/workspace/.sb3_checkpoints/{algo}"))
-        ckpt_dir.mkdir(parents=True, exist_ok=True)
-        ckpt_path = ckpt_dir / f"{algo}_{total_timesteps}.zip"
         try:
+            ckpt_dir = Path(cfg.get("checkpoint_dir", f"/workspace/.sb3_checkpoints/{algo}"))
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            ckpt_path = ckpt_dir / f"{algo}_{env_id.replace('/', '_')}_{total_timesteps}.zip"
             model.save(str(ckpt_path))
             dl.log_text("final/checkpoint_path", str(ckpt_path), step=total_timesteps)
             print(f"[train] saved checkpoint to {ckpt_path}")
-        except Exception as e:
-            print(f"[train] checkpoint save failed: {e}", file=sys.stderr)
-        dl.close()
+        finally:
+            dl.close()
+
+    updates = model._n_updates
+    changed = any(not torch.equal(old, new)
+                  for old, new in zip(initial_weights, optimized_weights(model)))
+    print(f"[train] updates={updates} weights_changed={changed}")
+    if not (updates and changed):
+        print(f"[error] no optimizer update changed the policy in {model.num_timesteps} "
+              "timesteps; the checkpoint is untrained", file=sys.stderr)
+        sys.exit(1)
 
 
 def _algo_to_config_name(argv: list[str]) -> list[str]:
-    """`--algo X` is the user-facing selector; Hydra rejects it and only knows
-    `--config-name`. Each algo has its own scripts/conf/<algo>.yaml."""
+    """Turn the user-facing `--algo X` into Hydra's `--config-name=X`. Each algo
+    has its own scripts/conf/<algo>.yaml."""
     out, i = [], 0
     while i < len(argv):
         a = argv[i]

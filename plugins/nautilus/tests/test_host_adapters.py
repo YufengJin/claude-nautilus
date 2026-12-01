@@ -72,6 +72,16 @@ def test_command_hands_off_to_something_that_exists(path):
     assert named, f"{path.name} names no installed skill"
 
 
+@pytest.mark.parametrize("path", COMMANDS, ids=lambda p: p.name)
+def test_command_leaves_delegation_to_the_router(path):
+    # Who runs a stage is one rule, under "Delegation" in the router.
+    assert "delegate" not in body(path).lower(), f"{path.name} states its own delegation rule"
+
+
+def test_the_router_states_the_delegation_rule():
+    assert "\n## Delegation\n" in (PLUGIN_ROOT / "skills/nautilus-router/SKILL.md").read_text()
+
+
 @pytest.mark.parametrize("path", AGENTS, ids=lambda p: p.name)
 def test_agent_frontmatter(path):
     meta = frontmatter(path)

@@ -69,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if not spec_path.is_file():
         return _fail(3, error=f"policy spec not found: {spec_path}")
+    try:
+        if not isinstance(json.loads(spec_path.read_text()), dict):
+            raise ValueError("not a JSON object")
+    except ValueError as e:
+        return _fail(3, error=f"policy spec is unusable: {spec_path}: {e}")
 
     # 1. Entry script.
     if args.entry_script:
@@ -81,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         except cpt.EntryScriptNotFound as e:
             return _fail(3, error=str(e),
                          hint="pass --entry-script <path relative to --repo-root>")
+    if not entry.resolve().is_relative_to(repo_root):
+        return _fail(3, error=f"entry script is outside {repo_root}: {entry.resolve()}")
 
     # 2. Dataloader factory. One candidate is an answer; anything else is a question.
     if args.factory:
@@ -100,11 +107,10 @@ def main(argv: list[str] | None = None) -> int:
     # 3. One real batch, from the trainer's own factory, inside the container.
     try:
         probe = cpt.probe_batch_schema_in_container(
-            args.container, factory, timeout_s=args.timeout_s)
+            args.container, factory, timeout_s=args.timeout_s,
+            sys_paths=args.sys_path, argv=args.pre_argv)
     except Exception as e:
-        return _fail(2, error=f"{type(e).__name__}: {e}", factory=factory,
-                     hint="check the container is the POLICY container and the "
-                          "factory is importable there")
+        return _fail(2, error=f"{type(e).__name__}: {e}", factory=factory)
 
     # 4. Merge. Keys are exactly those the policy spec schema allows.
     block = {
@@ -113,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
         "framework": args.framework,
         "batch_schema": probe["batch_schema"],
     }
+    if probe["nested"]:
+        block["batch_structure"] = "nested"
     if args.config_schema:
         block["config_schema"] = args.config_schema
     if args.policy_class:
@@ -129,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         "spec": str(spec_path),
         "note": None if written else
                 "spec already had a training block; re-run with --force to replace it",
-        "training": block,
+        "training": json.loads(spec_path.read_text())["training"],
     }, indent=2))
     return 0
 

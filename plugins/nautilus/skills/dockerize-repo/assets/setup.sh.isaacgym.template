@@ -47,7 +47,7 @@ else
   info "Extracting /opt/isaacgym -> ${ISAACGYM_DIR}..."
   CID=$(docker create "${COMMUNITY_IMAGE}" dummy)
   trap "docker rm -f ${CID} >/dev/null 2>&1 || true" EXIT
-  docker cp "${CID}:/opt/isaacgym" "${ISAACGYM_DIR}"
+  docker cp "${CID}:/opt/isaacgym/." "${ISAACGYM_DIR}"
   docker rm "${CID}" >/dev/null
   trap - EXIT
 

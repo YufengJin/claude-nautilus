@@ -63,7 +63,7 @@ class NautilusAdapterDataset:
     def __getitem__(self, idx):
         return map_to_p_batch(self._raw[idx])
 
-    # Some DP / robomimic trainers expect get_normalizer / get_validation_dataset.
+    # Workspace hooks. Validation returns this adapter, so it reads the training data.
     def get_normalizer(self):
         try:
             return self._raw.get_normalizer()
@@ -79,7 +79,8 @@ _ADAPTER_TARGET = "{{ADAPTER_TARGET_DOTTED}}"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="nautilus train Hydra ({{POLICY_NAME}} on {{DATASET_NAME}})")
+    parser = argparse.ArgumentParser(description="nautilus train Hydra ({{POLICY_NAME}} on {{DATASET_NAME}})",
+                                     allow_abbrev=False)
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--output-dir", type=str, default="/tmp/nautilus-smoke")
     args, rest = parser.parse_known_args()
@@ -94,7 +95,7 @@ def main():
     sys.argv = [sys.argv[0]] + rest + [
         f"task.dataset._target_={_ADAPTER_TARGET}",
     ] + (
-        # `++` adds or overrides; a bare override fails on a struct config without the key.
+        # `++` adds the key or overrides it.
         [f"++training.max_steps={args.max_steps}"] if args.max_steps else []
     )
 

@@ -9,19 +9,18 @@ file. The flags, the run directory, the results file and the log lines follow
 the same contract as the IL eval script, so one reader and one harness can
 grade both.
 
-Three functions marked REQUIRED are the only benchmark-specific code.
+The four slots marked REQUIRED, `is_success` and the double-brace placeholders
+are the only benchmark-specific code.
 
 Task selection reads `.nautilus/benchmark-spec.json` exactly as the IL script
 does -- `--task` picks one id, `--task-suite` filters by prefix, `--max-tasks`
-truncates, `--episodes` is per task. One honest caveat that IL does not have:
-most RL checkpoints are trained on ONE task. Rolling a single-task checkpoint
-across a suite produces a number that looks like a benchmark result and is
-noise; the per-task buckets in results.json are what make that visible.
+truncates, `--episodes` is per task. A run that selects a task the checkpoint
+was not trained on stops before its first episode.
 
 Example
 -------
     python scripts/train_rl_policy.py --algo ppo total_timesteps=100000
-    python scripts/run_eval.py --checkpoint outputs/.../ppo_final.zip --episodes 10
+    python scripts/run_eval.py --checkpoint <path it saved> --task <id> --episodes 10
 
 Results
 -------
@@ -40,7 +39,7 @@ The log prints exactly these lines, from this shared code:
     results   {path}
 
 Report whichever of return and success rate the benchmark's own papers report.
-Never substitute one for the other because it is easier to compute.
+Never substitute one for the other.
 """
 
 from __future__ import annotations
@@ -64,11 +63,11 @@ if str(REPO_ROOT) not in sys.path:
 #: checkpoint the flags name) and MUST NOT mutate it.
 RUN_ARGS: argparse.Namespace | None = None
 
-# REQUIRED 1/3 -- import the benchmark package here, then delete this comment.
+# REQUIRED 1/4 -- import the benchmark package here, then delete this comment.
 # {{BENCHMARK_IMPORTS}}
 
 
-# REQUIRED 2/3 ---------------------------------------------------------------
+# REQUIRED 2/4 ---------------------------------------------------------------
 def make_env(task_id: str, seed: int) -> Any:
     """Build the environment for `task_id`.
 
@@ -77,23 +76,33 @@ def make_env(task_id: str, seed: int) -> Any:
     raise NotImplementedError("{{MAKE_ENV}}")
 
 
-# REQUIRED 3/3 ---------------------------------------------------------------
+# REQUIRED 3/4 ---------------------------------------------------------------
 def load_policy(checkpoint: Path, algo: str, env: Any) -> Callable[[Any, bool], Any]:
     """Load the checkpoint and return `predict(obs, deterministic) -> action`.
 
     Dispatcher mode: use the repo's own algorithm class and its save schema.
     sb3 mode: `Model.load(checkpoint, env=env)` and wrap `model.predict`.
-    Raise with a message naming the path when the file does not match `algo` --
-    a checkpoint silently loaded by the wrong class plays noise, not a policy.
+    Raise with a message naming the path when the file does not match `algo`.
     """
     raise NotImplementedError("{{LOAD_POLICY}}")
+
+
+# REQUIRED 4/4 ---------------------------------------------------------------
+def trained_tasks(checkpoint: Path, algo: str) -> list[str]:
+    """The spec task ids this checkpoint was trained on, as its training run saved them.
+
+    Dispatcher mode: from the config the run saved in the checkpoint or its run directory.
+    sb3 mode: `train_config["env_id"]`, in the zip's JSON `data` entry.
+    Never from the flags or a default. Raise with a message naming the path when
+    the run saved no task.
+    """
+    raise NotImplementedError("{{TRAINED_TASKS}}")
 
 
 def is_success(reward: float, terminated: bool, truncated: bool, info: Any) -> bool | None:
     """The benchmark's own success predicate, or `None` when it defines none.
 
-    Return `None` -- not `False` -- for an environment with no success notion:
-    a benchmark that cannot fail is different from one that was never asked.
+    Return `None`, not `False`, for an environment with no success notion.
     Override this only from the environment's published predicate.
     """
     if isinstance(info, dict) and "success" in info:
@@ -199,6 +208,10 @@ def run(args: argparse.Namespace) -> int:
     RUN_ARGS = args
     spec = load_spec(args.spec)
     task_ids = resolve_tasks(spec, args)
+    trained = [str(t) for t in trained_tasks(args.checkpoint, args.algo)]
+    untrained = [t for t in task_ids if t not in trained]
+    if untrained:
+        raise SystemExit(f"{args.checkpoint} was trained on {trained}, not on {untrained}")
     label = task_ids[0] if len(task_ids) == 1 else f"{args.task_suite or 'suite'}-x{len(task_ids)}"
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -281,6 +294,7 @@ def run(args: argparse.Namespace) -> int:
             "per_task": by_task,
             "checkpoint": str(args.checkpoint),
             "algo": args.algo,
+            "trained_tasks": trained,
             "deterministic": bool(args.deterministic),
             "episodes": len(episodes),
             "mean_return": float(np.mean(returns)) if returns else 0.0,
@@ -298,7 +312,7 @@ def run(args: argparse.Namespace) -> int:
         for name, bucket in by_task.items():
             if bucket["success_rate"] is not None:
                 log(f"task {name}: success_rate {bucket['success_rate']:.3f} "
-                    f"over {bucket['episodes']} episode(s)")
+                    f"over {bucket['scored_episodes']} episode(s)")
         log(f"Total episodes: {results['episodes']}")
         log(f"Mean return: {results['mean_return']:.3f}")
         if results["success_rate"] is not None:
@@ -327,8 +341,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--spec", type=Path, default=REPO_ROOT / ".nautilus" / "benchmark-spec.json")
     parser.add_argument("--task", default=None,
                         help="Evaluate exactly this task id, ignoring the spec's list. "
-                             "Default: every task in the spec, or {{SMOKE_ENV_ID}} "
-                             "when the spec declares none.")
+                             "Default: the spec's only task, or {{SMOKE_ENV_ID}} when "
+                             "it declares none; with several, a selector is required.")
     parser.add_argument("--task-suite", default=None,
                         help="Evaluate every task in the spec whose id starts with "
                              "'<suite>/'. Meaningful only for a multi-task checkpoint.")

@@ -31,11 +31,11 @@
     },
     "format": {
       "enum": ["robomimic_hdf5", "lerobot_hf", "custom_hdf5"],
-      "description": "Selects which reader snippet template to inline into train_<bench>.py. robomimic_hdf5 covers libero/robocasa/robotwin/maniskill/act-style HDF5 (data/demo_X/{actions,obs/<key>}). lerobot_hf wraps the official LeRobotDataset. custom_hdf5 is the fallback for non-robomimic HDF5 with caller-supplied loader.options."
+      "description": "Selects which reader snippet template to inline into train_<bench>.py. robomimic_hdf5 reads the data/<demo>/{actions,obs/<key>} HDF5 layout. lerobot_hf wraps the official LeRobotDataset. custom_hdf5 is the fallback for non-robomimic HDF5 with caller-supplied loader.options."
     },
     "linked_benchmark": {
       "anyOf": [
-        {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"},
         {"type": "null"}
       ],
       "description": "Benchmark this dataset is associated with (Mode A); null for lerobot-hf."
@@ -65,7 +65,7 @@
       "properties": {
         "options": {
           "type": "object",
-          "description": "Free-form options passed to the rendered reader (e.g. obs_keys, hdf5_data_key, episode_glob, repo_id, lerobot delta_timestamps). The render template per format documents what it consumes."
+          "description": "Free-form options passed to the rendered reader; only the keys listed per format in skills/train-policy/references/dataset-modes.md reach it."
         }
       }
     },
@@ -108,7 +108,7 @@
     "gripper_convention": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Optional. For Mode A (benchmark-native) usually copied from the linked benchmark's action_spec.gripper_convention at capture time. For Mode B (lerobot-hf) the user supplies it if the policy's gripper convention differs from the dataset's; otherwise the mapper assumes identical.",
+      "description": "Optional. For Mode A (benchmark-native) usually copied from the linked benchmark's action.gripper at capture time. For Mode B (lerobot-hf) the user supplies it if the policy's gripper convention differs from the dataset's; otherwise the mapper assumes identical.",
       "properties": {
         "open":   {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
         "close":  {"anyOf": [{"type": "number"}, {"const": "<UNKNOWN>"}]},
