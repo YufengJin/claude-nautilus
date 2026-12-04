@@ -15,8 +15,8 @@ Five steps, each ending in something you can show: a recorded decision, a table 
 numbers, a diff of two real samples, a training receipt, a match check against the live
 benchmark — then a score. The campaign owns those and delegates the rest: containers to
 `dockerize-repo`, dataloader wiring to `train-policy`, serving to `serve-policy`, scoring to
-`cross-eval`. Keep a problems log from the first command: each failure with its stage and
-evidence, what was tried, the outcome, and the rule it yields. Where a name, document or
+`cross-eval`. Keep a problems log, `problems.md`, from the first command: each failure with
+its stage and evidence, what was tried, the outcome, and the rule it yields. Where a name, document or
 convention disagrees with a measurement, the measurement wins. Each reference below states
 acceptance criteria; every one that applies to the pair must hold before it is scored.
 
@@ -33,12 +33,13 @@ its sample-budget section applies.
 
 **The name is not the repo.** Establish what the policy is — paper, official repo, license,
 framework, released checkpoints — and write one line per pair naming its coverage tier:
-*released checkpoint* (serve and eval, never retrain), *recipe without weights* (finetune
-from their base), *no support* (you author the data config).
+*released checkpoint* (serve and eval; retrain only if asked), *recipe without weights*
+(finetune from their base), *no support* (you author the data config).
 `references/identity-and-coverage.md` has the tier table and the dependency inventory to
 complete before any job is submitted.
 
-Artifact: `campaign.md` — decisions with their owner, compute rules, a tier per pair.
+Artifact: `.nautilus/campaign/campaign.md` in the request's directory, `problems.md` beside
+it — decisions with their owner, compute rules, a tier per pair.
 
 ## Step 2 — look at the dataset: six numbers and one question
 
@@ -122,9 +123,8 @@ another file says. Never adjust anything toward a number.
 Step 1 and the question in step 2 need the user. Everything after a recorded decision can
 run in its own context as the `nautilus-sft-campaign` subagent: it reads `campaign.md`, stops
 and names any decision it finds missing, and returns scores with their receipts. Delegate
-when the main conversation must stay usable during the hours of training; it costs about
-4× the tokens of running the skill in one context, so a headless or batch run should work
-the skill directly.
+when the main conversation must stay usable during the hours of training; at about 4× the
+tokens, a headless or batch run works the skill directly.
 
 ## Verification
 
@@ -134,5 +134,6 @@ the skill directly.
 - [ ] Smoke on the prod path; monitor covers failure and completion; a running job was
       either seen through or handed on with its log path and completion marker.
 - [ ] All three eval-match checks recorded before the first scored episode.
-- [ ] Every applicable reference criterion recorded as pass or fail, with its evidence.
+- [ ] Every applicable reference criterion and each delegated stage's acceptance
+      recorded pass or fail with evidence; each stage's record path in `campaign.md`.
 - [ ] Scores from `cross-eval-result.json`, or none with its status; every failure in the problems log with its rule.

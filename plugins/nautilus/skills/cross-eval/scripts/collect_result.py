@@ -75,6 +75,9 @@ EPISODE_PATTERNS: tuple[str, ...] = (
     rf"(?:\s+|.*?(?:{LEAD}|=\S+\s+))success\s*[:=]\s*(?P<success>(?:True|False)(?![\w/|])|[01]{TAIL})",
 )
 
+# A return printed elsewhere on an episode line, as `return=1.000`.
+RETURN = re.compile(rf"(?<![\w./-])return\s*[:=]\s*([-+]?{NUMBER}(?:e[-+]?\d+)?)(?![\w.])", re.IGNORECASE)
+
 TRUTHY = {"true", "1"}
 
 
@@ -164,8 +167,9 @@ def extract_episodes(lines: list[str]) -> list[dict]:
                 "index": int(m.group("index")),
                 "success": m.group("success").lower() in TRUTHY,
             }
-            if "ret" in m.groupdict() and m.groupdict()["ret"] is not None:
-                entry["return"] = float(m.group("ret"))
+            ret = m.groupdict().get("ret") or next(iter(RETURN.findall(ANSI.sub("", line))), None)
+            if ret is not None:
+                entry["return"] = float(ret)
             found.append(entry)
         if found:
             return found

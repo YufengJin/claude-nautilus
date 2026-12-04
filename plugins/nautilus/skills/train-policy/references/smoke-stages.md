@@ -45,10 +45,11 @@ The output directory reaches the trainer only as that variable.
 
 ## Unreached tensors
 
-A trainable tensor that fails *Updates* is unmet, unless the policy's own loss does
-not depend on it. It is then *unreached*, and the receipt splits *Updates* into two
-rows: the other tensors, and the unreached ones, by name, as not applicable. Test all
-the failing tensors together:
+A trainable tensor that fails *Updates* is unmet, unless it got no non-zero
+gradient in any step and the policy's own loss does not depend on it. It is then
+*unreached*, and the receipt splits *Updates* into two rows: the other tensors, and
+the unreached ones, by name, as not applicable. Test all the failing tensors that
+got no non-zero gradient together:
 
 1. Build the model and loss with the repo's unmodified code and its own training
    config, using nothing from the entry script, the library or the rendered script.
@@ -57,7 +58,7 @@ the failing tensors together:
    values and nothing masked, padded or zeroed. Add normal noise of standard
    deviation 0.1 to every parameter, frozen ones included. Compute the loss under
    three seeds, each set just before the forward pass.
-3. Give all the failing tensors new values at once, first normal ones of standard
+3. Give all the tested tensors new values at once, first normal ones of standard
    deviation 1, then NaN, and recompute under the same seeds each time. Every loss
    is finite and bit-identical to its seed's in step 2.
 4. Restore them, give one tensor that passed *Updates* new normal values, and
@@ -66,4 +67,4 @@ the failing tensors together:
 Run steps 2-4 at least ten times, each from the loaded weights with a new batch,
 noise and values. Over the runs, each input that selects a branch (a task, an
 embodiment, an expert) takes every valid value. With any other result, or a step
-that cannot be done, every failing tensor is unmet.
+that cannot be done, every tested tensor is unmet.

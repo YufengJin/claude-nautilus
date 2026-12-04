@@ -16,7 +16,7 @@ says about the hardware the campaign will use.
 
 | tier | meaning | work |
 |---|---|---|
-| released checkpoint | official weights for this benchmark | serve + eval only; never retrain |
+| released checkpoint | official weights for this benchmark | serve + eval; retrain only when the user asks |
 | recipe, no weights | configs exist, checkpoint doesn't | finetune from their base |
 | no support | benchmark absent from the repo | author data config + conversion yourself |
 

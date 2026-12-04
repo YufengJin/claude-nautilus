@@ -135,7 +135,8 @@ Build and wire:
 Mapping:
 
 - [ ] **Images.** Each key is bound to the view it was trained on. The array the
-      model receives, saved beside the training pipeline's for the same frame,
+      model receives (as `--save-model-inputs` keeps it), saved beside the
+      training pipeline's for the same frame,
       has the same shape, axis and channel order, value range, framing, and
       orientation on both axes: compare the values and look at both. Depth is in
       the training unit. If intrinsics are used, a known 3D point projects onto

@@ -301,9 +301,18 @@ def test_package_benchmark_output_reads_as_its_totals(collect):
         "Total episodes: 3\n"
         "Total success rate: 0.3333\n")
     assert (result["success_rate"], result["total_episodes"], result["successes"]) == (0.3333, 3, 1)
-    assert [(e["index"], e["success"]) for e in result["episodes"]] == [(1, True), (2, False), (3, False)]
+    assert result["episodes"] == [{"index": 1, "success": True, "return": 1.0},
+                                  {"index": 2, "success": False, "return": 0.0},
+                                  {"index": 3, "success": False, "return": 0.0}]
     assert result["notes"] == []
     assert "status=passed success_rate=0.3333 total_episodes=3" in proc.stdout
+
+
+def test_a_return_is_read_only_under_its_own_label(collect):
+    _, result = collect("episode 1: avg_return=3.2 success=True\n"
+                        "episode 2: steps=4 return=-0.5 success=False\nTotal success rate: 0.5\n")
+    assert result["episodes"] == [{"index": 1, "success": True},
+                                  {"index": 2, "success": False, "return": -0.5}]
 
 
 def test_a_total_outranks_other_rates(collect):

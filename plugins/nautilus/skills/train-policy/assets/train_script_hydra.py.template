@@ -13,8 +13,8 @@ Run inside the policy container (after the dataset is bind-mounted at MOUNT_POIN
 Container start command (host):
 
     docker run --gpus all -v "{{HOST_ROOT}}:{{MOUNT_POINT}}" \\
-                          -v "{{P_REPO_ROOT}}:/workspace/{{POLICY_NAME}}" \\
-                          {{POLICY_NAME}}:local
+                          -v "{{P_REPO_ROOT}}:/workspace/{{PROJECT_NAME}}" \\
+                          {{PROJECT_NAME}}:local
 """
 from __future__ import annotations
 

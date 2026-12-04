@@ -364,7 +364,7 @@ def test_the_framework_lookup_ignores_the_repos_own_directories(tmp_path, monkey
     site.mkdir()
     (site / "torch.py").write_text("raise RuntimeError('looked up, not imported')\n")
     fake = FakeBin(tmp_path)
-    fake.add("docker", f"""shift 4; cd '{repo}' && PYTHONPATH='{site}' exec '{sys.executable}' "$@" """)
+    fake.add("docker", f"""shift 4; cd '{repo}' && PYTHONPATH='{site}' exec '{sys.executable}' -S "$@" """)
     monkeypatch.setenv("PATH", fake.env()["PATH"])
     assert st._installed_frameworks("demo") == ["torch"]
 
@@ -1192,3 +1192,166 @@ def test_the_client_executes_the_negotiated_rows_not_a_fraction():
                     rows_since += 1
                 assert windows and all(w == min(rec, chunk_len) for w in windows), (
                     rec, horizon, chunk_len, windows[:4])
+
+
+# ------------------------------------------------------------ acceptance checks
+
+TREE = "skills/dockerize-repo/scripts/tree_listing.py"
+
+
+def test_tree_listing_refuses_a_missing_repo_and_writes_nothing(tmp_path):
+    out = run_cli(TREE, "save", tmp_path / "absent", cwd=tmp_path)
+    assert out.returncode != 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_tree_listing_reports_every_change_from_any_working_directory(tmp_path):
+    """Saved from one directory and compared from another, with a new directory,
+    a chmod and a new file; `.git` and `.nautilus/` are not reported."""
+    repo = tmp_path / "work" / "demo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "mod.py").write_text("x = 1\n")
+    (repo / "README.md").write_text("hi\n")
+    assert run_cli(TREE, "save", "demo", cwd=tmp_path / "work").returncode == 0
+    assert (repo / ".nautilus" / "tree-base.txt").is_file()
+
+    assert run_cli(TREE, "diff", repo, cwd=repo).stdout == ""
+    (repo / ".git" / "index").write_text("")
+    (repo / "out-run").mkdir()
+    (repo / "pkg" / "mod.py").chmod(0o600)
+    (repo / "install.md").write_text("receipt\n")
+    (repo / "README.md").unlink()
+    out = run_cli(TREE, "diff", ".", cwd=repo)
+    assert out.returncode == 0, out.stderr
+    assert sorted(out.stdout.splitlines()) == [
+        "added install.md", "added out-run/", "changed pkg/mod.py", "removed README.md"]
+
+
+def test_tree_listing_diff_needs_a_saved_listing(tmp_path):
+    out = run_cli(TREE, "diff", tmp_path)
+    assert out.returncode == 2 and "save" in out.stderr
+
+
+def test_a_pyproject_without_a_lock_installs_its_dependencies_not_itself(repo, monkeypatch):
+    """/build holds only the copied manifests, so a build backend that needs
+    the README or the package cannot build the project there."""
+    (repo / "uv.lock").unlink()
+    cli(monkeypatch, "probe", repo)
+    cli(monkeypatch, "render", repo)
+    dockerfile = (repo / "docker" / "Dockerfile").read_text()
+    assert "RUN uv pip install -r pyproject.toml" in dockerfile
+    assert "uv pip install . " not in dockerfile
+
+
+@pytest.mark.parametrize("args", [["."], [".[sim]"], ["-e", "."], ["numpy", "./"]])
+def test_check_rendered_fails_a_plan_that_builds_the_project_at_build_time(rendered, args):
+    write_plan(rendered, installation_steps=[{"kind": "uv_pip_install", "args": args}],
+               evidence={"ambiguities": ["x"]})
+    out = run_cli(CHECK, rendered)
+    assert out.returncode == 1, out.stdout
+    assert "builds the repo's own package" in out.stdout
+
+
+def test_check_rendered_accepts_a_plan_that_installs_the_manifest_dependencies(rendered):
+    write_plan(rendered, installation_steps=[
+        {"kind": "uv_pip_install", "args": ["-r", "pyproject.toml", "--extra", "sim"]}],
+        evidence={"ambiguities": ["x"]})
+    out = run_cli(CHECK, rendered)
+    assert out.returncode == 0, out.stdout
+
+
+def test_a_foreign_lockfile_is_named_as_the_repos_pins(repo, monkeypatch, capsys):
+    (repo / "poetry.lock").write_text("")
+    cli(monkeypatch, "probe", repo)
+    err = capsys.readouterr().err
+    assert "poetry.lock" in err and "pins" in err and "remove" not in err
+
+
+@pytest.mark.parametrize("profile", ["headless", "x11"])
+def test_a_plan_env_var_replaces_the_rendered_default(repo, monkeypatch, profile):
+    write_plan(repo, installation_steps=[{"kind": "uv_sync", "args": ["--frozen"]}],
+               runtime_env_vars=[{"key": "NVIDIA_DRIVER_CAPABILITIES", "value": "compute,utility"},
+                                 {"key": "MUJOCO_GL", "value": "egl"}])
+    cli(monkeypatch, "probe", repo)
+    for _ in range(2):
+        cli(monkeypatch, "render", repo, "--force")
+        env = [e for e in service(repo, profile)["environment"]
+               if e.startswith(("NVIDIA_DRIVER_CAPABILITIES=", "MUJOCO_GL="))]
+        assert env == ["NVIDIA_DRIVER_CAPABILITIES=compute,utility", "MUJOCO_GL=egl"]
+
+
+def test_a_batch_that_crashes_silently_is_named_with_its_exit_status(smoke):
+    """Each import passes alone; together they die by a signal with no output."""
+    status, result, _ = smoke("""case "$*" in
+        *"import alpha; import beta") exit 139 ;;
+        *) echo "device_count= 1" ;;
+      esac""")
+    tier2 = result["tier2_project_imports"]
+    assert (status, tier2["verdict"]) == (1, "partial")
+    assert tier2["imports_failed"] == [
+        {"module": "alpha, beta (together)", "error": "exit status 139"}], tier2
+    assert tier2["error"] == "exit status 139"
+
+
+def test_a_single_import_that_crashes_silently_is_named_with_its_exit_status(smoke):
+    status, result, _ = smoke("""case "$*" in
+        *"import alpha; import beta"|*"import alpha") exit 139 ;;
+        *) echo "device_count= 1" ;;
+      esac""")
+    tier2 = result["tier2_project_imports"]
+    assert (status, tier2["verdict"]) == (1, "partial")
+    assert tier2["imports_failed"] == [{"module": "alpha", "error": "exit status 139"}], tier2
+
+
+def test_the_tree_listing_is_saved_only_once_probe_accepted_the_repo():
+    """A repo that probe refuses gets nothing written into it."""
+    skill = (PLUGIN_ROOT / "skills" / "dockerize-repo" / "SKILL.md").read_text()
+    assert skill.index("render_base.py probe <repo>") < skill.index("tree_listing.py save <repo>")
+
+
+# A pyproject.toml whose dependencies uv reads only through the build backend.
+POETRY_ONLY = ('[tool.poetry]\nname = "demo-pkg"\nversion = "0.1.8"\nreadme = "README.md"\n'
+               '[tool.poetry.dependencies]\npython = "^3.10"\nshapely = ">=2.0.3,<3.0.0"\n'
+               '[build-system]\nrequires = ["poetry-core"]\n'
+               'build-backend = "poetry.core.masonry.api"\n')
+DYNAMIC = [
+    POETRY_ONLY,
+    '[project]\nname = "demo_pkg"\nversion = "0.1"\ndynamic = ["dependencies"]\n',
+    '[project]\nname = "demo_pkg"\ndynamic = [\n  "version",\n  "optional-dependencies",\n]\n'
+    'dependencies = ["numpy"]\n',
+]
+
+
+@pytest.mark.parametrize("text", DYNAMIC, ids=["poetry-only", "dynamic-deps", "dynamic-extras"])
+def test_check_rendered_fails_a_pyproject_install_that_needs_the_build_backend(rendered, text):
+    (rendered / "pyproject.toml").write_text(text)
+    write_plan(rendered, installation_steps=[
+        {"kind": "uv_pip_install", "args": ["-r", "pyproject.toml"]}],
+        evidence={"ambiguities": ["x"]})
+    out = run_cli(CHECK, rendered)
+    assert out.returncode == 1, out.stdout
+    assert "build backend" in out.stdout
+
+    write_plan(rendered, installation_steps=[
+        {"kind": "uv_pip_install", "args": ["shapely>=2.0.3,<3.0.0"]}],
+        evidence={"ambiguities": ["x"]})
+    assert run_cli(CHECK, rendered).returncode == 0
+
+
+@pytest.mark.parametrize("text", DYNAMIC, ids=["poetry-only", "dynamic-deps", "dynamic-extras"])
+def test_the_fallback_never_installs_a_pyproject_that_needs_the_build_backend(repo, monkeypatch, text):
+    (repo / "uv.lock").unlink()
+    (repo / "pyproject.toml").write_text(text)
+    cli(monkeypatch, "probe", repo)
+    with pytest.raises(SystemExit, match="installation_steps"):
+        cli(monkeypatch, "render", repo)
+    assert not (repo / "docker").exists()
+
+    (repo / "requirements.txt").write_text("shapely>=2.0.3\n")
+    cli(monkeypatch, "probe", repo)
+    cli(monkeypatch, "render", repo)
+    dockerfile = (repo / "docker" / "Dockerfile").read_text()
+    assert "RUN uv pip install -r requirements.txt" in dockerfile
+    assert "pyproject.toml" not in dockerfile.split("<<<EXTENSION_INSERT_ABOVE>>>")[0].split(
+        "WORKDIR /build", 1)[-1]

@@ -402,3 +402,52 @@ def test_the_documented_install_line_adds_no_rendered_check_finding(tmp_path):
 
     assert findings(line) == []
     assert findings(line.replace(" --index-strategy unsafe-best-match", ""))  # it did look
+
+
+# ------------------------------------------------- the IL/RL probes, run as documented
+
+IL_VS_RL = (ASSETS.parent / "references" / "il-vs-rl.md").read_text()
+FILLER = "".join(f"        self.space.step(1 / {n})\n" for n in range(30))
+
+
+def _probe(cmd: str, repo: Path) -> str:
+    cmd = cmd.replace("<pkg>", "pkg")
+    proc = subprocess.run(["bash", "-c", cmd], cwd=repo, capture_output=True, text=True,
+                          timeout=60, env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT)})
+    return proc.stdout
+
+
+@pytest.fixture
+def bench(tmp_path):
+    """A gymnasium package whose step() is long and which registers with a bare `register(`."""
+    def make(ret: str) -> Path:
+        (tmp_path / "pkg").mkdir()
+        (tmp_path / "pkg" / "__init__.py").write_text(
+            "from gymnasium.envs.registration import register\n\n"
+            'register(id="pkg/Push-v0", entry_point="pkg.env:PushEnv", max_episode_steps=300)\n')
+        (tmp_path / "pkg" / "env.py").write_text(
+            "class PushEnv:\n    def step(self, action):\n" + FILLER
+            + "        reward = self.coverage()\n"
+            + "        observation, info = self.get_obs(), {}\n"
+            + f"        return {ret}\n")
+        return tmp_path
+    return make
+
+
+@pytest.mark.parametrize("ret,hit", [
+    ("observation, reward, reward > 0.95, False, info", True),
+    ("observation, reward, reward > 0.95, info", True),
+    ("self.state.replace(obs=observation, reward=reward, done=reward > 0.95)", True),
+    ("dm_env.TimeStep(dm_env.StepType.MID, reward, 1.0, observation)", True),
+    ("dm_env.transition(reward=1.0, observation=observation)", True),
+    ("observation", False),
+])
+def test_the_main_criterion_finds_a_reward_however_long_step_is(bench, ret, hit):
+    block = IL_VS_RL.split("## Main criterion")[1].split("```bash\n")[1].split("```")[0]
+    assert bool(_probe(block, bench(ret)).strip()) is hit
+
+
+def test_signal_1_finds_a_bare_register_call(bench):
+    row = next(ln for ln in IL_VS_RL.splitlines() if ln.startswith("| 1 |"))
+    cmd = row.split("`")[1].replace("\\|", "|")
+    assert "pkg/__init__.py" in _probe(cmd, bench("observation"))

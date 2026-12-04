@@ -110,3 +110,24 @@ def declared_requirements(repo: Path) -> tuple[set[str], set[str]]:
                     if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
     return default - {""}, optional - {""}
+
+
+def pyproject_lists_dependencies(repo: Path) -> bool:
+    """Whether `uv pip install -r pyproject.toml` reads the dependencies without building.
+
+    uv reads them from a `[project]` table whose `dynamic` names neither `dependencies`
+    nor `optional-dependencies`; otherwise, a `[tool.poetry]`-only file included, it asks
+    the build backend, which needs files that /build does not hold.
+    """
+    table, has_project, dynamic, in_dynamic = "", False, [], False
+    for line in dependency_texts(repo).get("pyproject.toml", "").splitlines():
+        if header := re.match(r"\s*\[\[?([^][]+)\]\]?\s*$", line):
+            table, in_dynamic = header[1].strip(), False
+            has_project |= table == "project"
+            continue
+        if table == "project" and re.match(r"""\s*["']?dynamic["']?\s*=""", line):
+            in_dynamic = True
+        if in_dynamic:
+            dynamic += [a or b for a, b in re.findall(r'"([^"]*)"|\'([^\']*)\'', line)]
+            in_dynamic = "]" not in re.sub(r'"[^"]*"|\'[^\']*\'', "", line)
+    return has_project and not {"dependencies", "optional-dependencies"} & set(dynamic)

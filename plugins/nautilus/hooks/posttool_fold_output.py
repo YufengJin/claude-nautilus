@@ -4,9 +4,16 @@
 The replacement goes in `hookSpecificOutput.updatedToolOutput` (not `decision:
 "block"`, which cannot un-print anything after the tool ran). The host validates
 it against the tool's own output schema, so it is built by copying the incoming
-`tool_response` and swapping its text, never by inventing a shape. The full text
-is written to a file first and the fold names that path, so a failure fifty lines
-deep stays reachable with `grep`.
+`tool_response` and swapping its text, never by inventing a shape. The fold names
+a file that holds the whole output, so a failure fifty lines deep stays reachable
+with `grep`: the host's own copy when it kept one (`persistedOutputPath`, with
+`stdout` cut to the host's cap), else a file this hook writes first. Line counts,
+thresholds and the tail are taken from the whole output, never from a capped part.
+The host's copy is read only up to KEPT_MAX_BYTES; past that the capped `stdout` is
+folded and the fold says its last lines are not the command's. When the host kept
+the output it shows the model only the first PREVIEW_CHARS of the replacement, so
+that fold fits in them: the file's path, then the last lines, the error-shaped
+lines and as much of the head as is left.
 
 Hooks exist on Claude Code and OpenCode only. On the other hosts the output
 simply arrives whole, so nothing may depend on this.
@@ -82,6 +89,8 @@ HARD_LINES, HARD_CHARS = 1_200, 160_000
 # under it keeps the three slices intact instead of losing the tail to a
 # truncation we do not control.
 SLICE_CHARS = 2_400
+PREVIEW_CHARS = 2_048
+KEPT_MAX_BYTES = 16 << 20
 HEAD_LINES, TAIL_LINES, ERROR_LINES = 60, 60, 30
 
 # Lines worth surfacing out of the middle. Deliberately anchored: a bare
@@ -174,39 +183,59 @@ def save(text: str, session: str, tool_use_id: str) -> tuple[str | None, str | N
     return str(target), None
 
 
-def clip(lines: list[str], limit: int = SLICE_CHARS) -> str:
+def read_kept(path: str, size) -> str | None:
+    """The host's copy of the whole output, or None unless it is readable and of the
+    size the host reported (in bytes or in characters) and at most KEPT_MAX_BYTES."""
+    try:
+        if os.path.getsize(path) > KEPT_MAX_BYTES:
+            return None
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    if isinstance(size, int) and size not in (len(data), len(text)):
+        return None
+    return text
+
+
+def clip(lines: list[str], limit: int = SLICE_CHARS, keep_end: bool = False) -> str:
     out = "\n".join(lines)
     if len(out) <= limit:
         return out
-    return out[: limit - 20].rstrip() + "\n[... slice clipped]"
+    if keep_end:
+        return "[slice clipped ...]\n" + out[len(out) - max(limit - 20, 0):]
+    return out[: max(limit - 20, 0)].rstrip() + "\n[... slice clipped]"
 
 
-def fold(text: str, saved_at: str | None, save_error: str | None) -> str:
+def fold(text: str, where: str, limit: int | None = None) -> str:
+    """Head, error-shaped lines and tail; with `limit`, the tail and the errors come
+    first and the whole fold fits in `limit` chars."""
     lines = text.splitlines()
-    head = clip(lines[:HEAD_LINES])
-    tail = clip(lines[-TAIL_LINES:])
     middle = lines[HEAD_LINES:-TAIL_LINES] if len(lines) > HEAD_LINES + TAIL_LINES else []
     hits = [ln for ln in middle if INTERESTING.search(ln)][:ERROR_LINES]
-    errors = clip(hits) if hits else "(no error-shaped line between the slices above)"
-
-    if saved_at:
-        where = (
-            f"Full output kept at {saved_at} -- read or grep it rather than re-running "
-            "the command."
-        )
-    else:
-        where = (
-            f"Full output could NOT be saved ({save_error}); everything outside these "
-            "slices is gone. Re-run with output redirected to a file if you need it."
-        )
-
-    return (
+    sections = [
+        (f"first {min(HEAD_LINES, len(lines))} lines", lines[:HEAD_LINES], False),
+        ("error-shaped lines from the middle", hits, False),
+        (f"last {min(TAIL_LINES, len(lines))} lines", lines[-TAIL_LINES:], True),
+    ]
+    out = (
         f"[nautilus] {len(lines)} lines / {len(text)} chars folded by the plugin's "
         f"PostToolUse hook.\n{where}\n"
-        f"\n=== first {min(HEAD_LINES, len(lines))} lines ===\n{head}\n"
-        f"\n=== error-shaped lines from the middle ===\n{errors}\n"
-        f"\n=== last {min(TAIL_LINES, len(lines))} lines ===\n{tail}\n"
     )
+    if limit is not None:
+        sections.reverse()
+    for n, (title, body, keep_end) in enumerate(sections):
+        title = f"\n=== {title} ===\n"
+        room = SLICE_CHARS
+        if limit is not None:
+            # Each section takes at most an even share of what is left.
+            room = (limit - len(out) - len(title) - 1) // (len(sections) - n)
+        if body:
+            body = clip(body, room, keep_end)
+        else:
+            body = "(no error-shaped line between the first and last lines)"
+        out += f"{title}{body}\n"
+    return out if limit is None else out[:limit]
 
 
 def replace(response, folded: str):
@@ -278,6 +307,11 @@ def main() -> int:
     if not text:
         return 0
 
+    kept = response.get("persistedOutputPath") if isinstance(response, dict) else None
+    whole = read_kept(kept, response.get("persistedOutputSize")) if isinstance(kept, str) else None
+    if whole is not None:
+        text = whole
+
     line_count = text.count("\n") + 1
     command = ""
     tool_input = payload.get("tool_input")
@@ -289,12 +323,32 @@ def main() -> int:
     if not (over_hard or (over_soft and runs_noisy(command))):
         return 0
 
-    saved_at, save_error = save(
-        text,
-        str(payload.get("session_id") or "nosession"),
-        str(payload.get("tool_use_id") or "notool"),
-    )
-    folded = fold(text, saved_at, save_error)
+    saved_at, save_error = None, None
+    if whole is not None:
+        saved_at = kept
+    elif not isinstance(kept, str):
+        saved_at, save_error = save(
+            text,
+            str(payload.get("session_id") or "nosession"),
+            str(payload.get("tool_use_id") or "notool"),
+        )
+    if saved_at:
+        where = (
+            f"Full output kept at {saved_at} -- read or grep it rather than re-running "
+            "the command."
+        )
+    elif isinstance(kept, str):
+        where = (
+            f"Only the first {len(text)} chars reached this hook (it reads the host's copy "
+            f"only up to {KEPT_MAX_BYTES >> 20} MiB), so the last lines below are not the "
+            f"command's last lines. The host reports the full output at {kept}."
+        )
+    else:
+        where = (
+            f"Full output could NOT be saved ({save_error}); everything outside these "
+            "slices is gone. Re-run with output redirected to a file if you need it."
+        )
+    folded = fold(text, where, PREVIEW_CHARS if isinstance(kept, str) else None)
     updated, shape_error = replace(response, folded)
 
     if updated is None:

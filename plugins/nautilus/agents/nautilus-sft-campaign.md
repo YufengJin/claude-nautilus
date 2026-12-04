@@ -25,8 +25,8 @@ machine is shared, and a coverage tier per pair. Everything else you re-derive f
 ## What you must not decide
 
 The finetuning mode and the compute rules are the user's. If either is missing, or a pair's
-tier is *released checkpoint* and the file still asks you to train it, stop and name what is
-missing — never pick a default. A step-2 "no" (demos that cannot succeed inside the cap, a
+tier is *released checkpoint* and the file asks to train it with no user request recorded,
+stop and name what is missing — never pick a default. A step-2 "no" (demos that cannot succeed inside the cap, a
 goal not observable through the interface) is a finding to return, not a reason to train.
 
 ## What you return

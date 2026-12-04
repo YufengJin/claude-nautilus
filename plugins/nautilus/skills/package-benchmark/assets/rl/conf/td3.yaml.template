@@ -22,5 +22,5 @@ policy: MlpPolicy
 policy_kwargs:
   net_arch: [400, 300]
 
-checkpoint_dir: /workspace/.sb3_checkpoints/${algo}
+checkpoint_dir: checkpoints/${algo}  # relative paths resolve against the repo root
 wandb: null

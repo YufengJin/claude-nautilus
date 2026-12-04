@@ -24,7 +24,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from repo_deps import dependency_texts, plan_commands, read_install_plan_json
+from repo_deps import (dependency_texts, plan_commands, pyproject_lists_dependencies,
+                       read_install_plan_json)
 
 try:
     import tomllib
@@ -111,6 +112,7 @@ class Probe:
     has_pyproject: bool = False
     has_setup_py: bool = False
     has_requirements: bool = False
+    pyproject_lists_dependencies: bool = False  # readable by uv without building
     # Repo "quirks" that require the renderer or the install plan to inject
     # specific install steps. Possible values:
     #   has_flash_attn         — needs --no-build-isolation + devel base
@@ -299,6 +301,7 @@ def probe_repo(repo: Path) -> Probe:
     p.has_uv_lock = (repo / "uv.lock").is_file()
     p.has_setup_py = (repo / "setup.py").is_file()
     p.has_requirements = (repo / "requirements.txt").is_file()
+    p.pyproject_lists_dependencies = pyproject_lists_dependencies(repo)
     p.readme_path, p.markdown_files = _find_markdown_files(repo)
     p.existing_dockerfiles = _find_existing_dockerfiles(repo)
 
@@ -375,6 +378,7 @@ def write_probe_json(p: Probe, repo: Path) -> Path:
         "has_pyproject": p.has_pyproject,
         "has_setup_py": p.has_setup_py,
         "has_requirements": p.has_requirements,
+        "pyproject_lists_dependencies": p.pyproject_lists_dependencies,
         "quirks": list(p.quirks or []),
         "quirk_sources": dict(p.quirk_sources or {}),
         "torch_cuda_detected": p.torch_cuda_detected,
@@ -405,7 +409,8 @@ def _probe_from_dict(d: dict) -> Probe:
     for fld in (
         "project_name", "package_name", "python_version", "cuda_version", "cudnn_version",
         "cuda_variant", "ubuntu_version", "has_uv_lock", "has_pyproject",
-        "has_setup_py", "has_requirements", "torch_cuda_detected", "cuda_source",
+        "has_setup_py", "has_requirements", "pyproject_lists_dependencies",
+        "torch_cuda_detected", "cuda_source",
         "cuda_tag_source", "readme_path",
     ):
         if fld in d:
@@ -503,8 +508,10 @@ def _compute_base_image(p: Probe) -> str:
 def _fallback_install_block(p: Probe) -> str:
     """Emit the install block from the probe alone (no install_plan).
 
-    `uv sync --frozen` with a uv.lock, else `uv pip install .`. Honours the
-    `needs_setuptools_pin` quirk.
+    `uv sync --frozen` with a uv.lock, else the dependencies pyproject.toml
+    lists, if uv can read them without building, else requirements.txt; never
+    the project itself: /build holds only the manifests.
+    Honours the `needs_setuptools_pin` quirk.
     """
     lines: list[str] = []
     quirks = set(p.quirks or [])
@@ -527,18 +534,18 @@ def _fallback_install_block(p: Probe) -> str:
         lines.append(
             "RUN uv sync --frozen --no-install-project --active --index-strategy unsafe-best-match"
         )
-    elif p.has_pyproject and p.has_setup_py:
+    elif p.pyproject_lists_dependencies and p.has_setup_py:
         lines.append(
             "# --- Option C: pyproject.toml / setup.py (no lockfile — deps resolved at build time) ---"
         )
         lines.append("WORKDIR /build")
         lines.append("COPY pyproject.toml setup.py ./")
-        lines.append("RUN uv pip install . --index-strategy unsafe-best-match")
-    elif p.has_pyproject:
+        lines.append("RUN uv pip install -r pyproject.toml --index-strategy unsafe-best-match")
+    elif p.pyproject_lists_dependencies:
         lines.append("# --- Option C: pyproject.toml without lock (less reproducible) ---")
         lines.append("WORKDIR /build")
         lines.append("COPY pyproject.toml ./")
-        lines.append("RUN uv pip install . --index-strategy unsafe-best-match")
+        lines.append("RUN uv pip install -r pyproject.toml --index-strategy unsafe-best-match")
     elif p.has_requirements:
         lines.append("# --- Option C': requirements.txt only ---")
         lines.append("WORKDIR /build")
@@ -827,6 +834,9 @@ def _apply_runtime_mounts_and_env(text: str, p: Probe, plan: dict | None) -> str
                 "evidence": "auto: is_isaacgym quirk",
             })
 
+    # A plan entry replaces the rendered default with the same key.
+    for e in plan_envs:
+        text = re.sub(rf"^[ \t]*- {re.escape(e['key'])}=.*\n", "", text, flags=re.MULTILINE)
     env_lines = [f"      - {e['key']}={e['value']}" for e in plan_envs]
     mount_lines = []
     for m in plan_mounts:
@@ -894,7 +904,7 @@ def _validate_repo_signals(repo: Path) -> None:
     if forbidden:
         print(
             f"warning: detected {', '.join(forbidden)} alongside uv/pip files.\n"
-            f"         Rendering uv-based docker/ anyway; remove those files to avoid confusion.",
+            f"         Rendering uv-based docker/; a lockfile's versions are still the repo's pins.",
             file=sys.stderr,
         )
 
@@ -1089,6 +1099,14 @@ def do_render(args) -> None:
         sys.exit(
             f"error: {repo} has no dependency file, so install_plan.json must hold its\n"
             f"       installation_steps, taken from its docs."
+        )
+    if (p.has_pyproject and not (p.has_uv_lock or p.pyproject_lists_dependencies
+                                 or p.has_requirements)
+            and not (plan or {}).get("installation_steps")):
+        sys.exit(
+            f"error: {repo}/pyproject.toml has no [project] table whose dependencies uv reads\n"
+            f"       without its build backend, so install_plan.json must hold\n"
+            f"       installation_steps that list them."
         )
     missing = {q: s for q, s in _find_quirks(repo).items() if q not in p.quirks}
     if missing:

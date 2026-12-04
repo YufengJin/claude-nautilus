@@ -3,8 +3,8 @@
 
 Scaffold from the nautilus `serve-policy` skill; `scripts/check_policy_server.py`
 fails while any placeholder remains. `spec()` declares what the checkpoint
-needs and the client converts to it, so do not resize, transpose or flip here,
-and do not add a second server for a second benchmark.
+needs and the client converts to it, so do not resize, transpose or flip
+vertically here, and do not add a second server for a second benchmark.
 
 Run:
     python scripts/policy_server.py --port 8000 --checkpoint <path or HF id>
@@ -61,6 +61,34 @@ HORIZON = 0  # TODO(nautilus): rows the model predicts per call; 1 if single-ste
 EXECUTE_HORIZON = 1
 CONTROL_DT = 0.0  # TODO(nautilus): seconds between rows, i.e. 1 / control_hz
 ACTION_SPACE = "TODO(nautilus)"  # e.g. osc_pose_delta, joint_position_abs
+
+SAVED_CALLS = 32  # model calls whose inputs --save-model-inputs keeps
+_saved_dir: Path | None = None
+_saved = 0
+_saved_lock = threading.Lock()
+
+
+def save_model_input(**inputs: Any) -> None:
+    """With `--save-model-inputs DIR`, keep what the model is about to receive
+    in its first SAVED_CALLS calls as DIR/<call>-session<s>-request<r>.npz,
+    calls numbered from 000, sessions and requests from 1 as the serving record
+    counts them: the array the Images, State and Language criteria compare.
+    Pass numpy arrays and strings; an input that is not saved logs a warning.
+    Without the flag it does nothing. Leave it as it is."""
+    global _saved
+    if _saved_dir is None:
+        return
+    with _saved_lock:
+        if _saved >= SAVED_CALLS:
+            return
+        call, _saved = _saved, _saved + 1
+    session, request = getattr(ServingRecord.current, "call", (0, 0))
+    try:
+        _saved_dir.mkdir(parents=True, exist_ok=True)
+        np.savez(_saved_dir / f"{call:03d}-session{session}-request{request}.npz",
+                 **{k: np.asarray(v) for k, v in inputs.items()})
+    except Exception as exc:
+        log.warning("model inputs of call %d not saved: %s", call, exc)
 
 
 def first_of(offered: Mapping[str, Any], *names: str) -> str:
@@ -172,7 +200,9 @@ class Policy(BasePolicy):
         task = obs.task()
 
         # TODO(nautilus): call the model. Keep this to one call plus whatever
-        # un-normalisation the checkpoint requires.
+        # un-normalisation the checkpoint requires. Just before it, pass the
+        # model's exact inputs, by the names it takes them, to:
+        save_model_input(image=frame, state=state, task=task)
         chunk = np.zeros((HORIZON, ACTION_DIM), dtype=np.float32)
 
         # TODO(nautilus): convert the model's own output conventions to the
@@ -187,6 +217,8 @@ class ServingRecord(BasePolicy):
     startup, on `spec()`, `reset()` and `close()`, and after every inference.
     Leave it as it is."""
 
+    current = threading.local()  # .call: (session, request) of this thread's call
+
     def __init__(self, inner: BasePolicy, path: Path) -> None:
         self._inner = inner
         self._path = path
@@ -195,6 +227,7 @@ class ServingRecord(BasePolicy):
         self._sessions = 0
         self._episodes = 0
         self._inferences = 0
+        self._requests = 0
         self._latencies: list[float] = []
         self._last_client: float | None = None
         self._write()
@@ -220,6 +253,9 @@ class ServingRecord(BasePolicy):
         return self._inner.reset(request)
 
     def get_action(self, obs: Observation, **kwargs: Any) -> NDArray[np.float32]:
+        with self._lock:
+            self._requests += 1
+            self.current.call = (self._sessions, self._requests)
         t0 = time.perf_counter()
         try:
             return self._inner.get_action(obs, **kwargs)
@@ -286,7 +322,17 @@ def main() -> None:
         help="where to keep the serving numbers: sessions, episodes, "
              "inferences and latency, rewritten as the run proceeds",
     )
+    parser.add_argument(
+        "--save-model-inputs",
+        type=Path,
+        default=None,
+        help=f"keep the model's inputs of the first {SAVED_CALLS} calls here; "
+             "a relative path is relative to the repository root",
+    )
     args = parser.parse_args()
+    global _saved_dir
+    if args.save_model_inputs is not None:
+        _saved_dir = _REPO_ROOT / args.save_model_inputs
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.random_weights:

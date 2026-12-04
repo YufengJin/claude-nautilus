@@ -19,8 +19,9 @@ Tier 2 — project imports:
     Takes the module-level imports of the repo's 12 most informative Python
     files that have third-party ones (tested_files), and imports their root
     modules in one process. On failure it records that error, then tries each
-    module alone to name the ones that fail (imports_failed); only the batch
-    can pass, so the tier is then at most "partial". A module imported only
+    module alone to name the ones that fail (imports_failed), or, when each
+    passes alone, the batch as "<modules> (together)"; only the batch can
+    pass, so the tier is then at most "partial". A module imported only
     inside a block or function is not tested. unlocked_sim_deps lists simulator
     packages the source imports but no dependency file declares.
 
@@ -539,7 +540,7 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
         r.imports_passed = len(sorted_imports)
         return r
 
-    r.error = ((err or out).strip().splitlines() or ["unknown error"])[-1]
+    r.error = ((err or out).strip().splitlines() or [f"exit status {rc}"])[-1]
 
     # Batched failed → run individual probes to diagnose
     for mod in sorted_imports:
@@ -548,8 +549,12 @@ def run_tier2(container: str, repo: Path) -> Tier2Result:
             r.imports_passed += 1
         else:
             err_msg = (ierr or iout).strip().splitlines()
-            err_line = err_msg[-1] if err_msg else "unknown error"
+            err_line = err_msg[-1] if err_msg else f"exit status {irc}"
             r.imports_failed.append(asdict(FailedImport(module=mod, error=err_line)))
+
+    if not r.imports_failed:  # each passes alone, so the failure is the combination
+        r.imports_failed.append(asdict(FailedImport(
+            module=f"{', '.join(sorted_imports)} (together)", error=r.error)))
 
     if r.imports_passed > 0:
         r.verdict = "partial"

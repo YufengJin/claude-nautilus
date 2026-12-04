@@ -30,10 +30,9 @@ default to building. Never delete, re-clone or reset the repo.
 
 ## 1. Probe
 
-First save the listing for **Tree**, unless this job already has it.
-
 ```bash
 python3 <lib>/render_base.py probe <repo>
+python3 <this skill's dir>/scripts/tree_listing.py save <repo>   # once per job, for Tree
 ```
 
 Writes `<repo>/.nautilus/probe.json`, with `readme_path`, `markdown_files`,
@@ -154,8 +153,8 @@ and no added environment variables.
   `install.md` says so. Not applicable to a library step 5 reports as undeclared, or when a
   recorded search finds none. Run one graphics probe (`vulkaninfo` too) at a time, with a time
   limit in the container: reaching it fails the check; start no other while its process exists.
-- [ ] **Tree:** listings of all files and links in `<repo>` outside `.git` (path, size, ctime)
-  from step 1 and now differ only in `.nautilus/`, `install.md`, rendered files in `docker/`,
-  its `.env` and `.classification`, and what the entrypoint's installs build.
+- [ ] **Tree:** `tree_listing.py diff <repo>`, run after the last container command, lists
+  only `install.md`, rendered files in `docker/`, its `.env` and `.classification`, and what
+  the entrypoint's installs build.
 - [ ] **Records:** `docker/.classification` holds one word; `install.md` has every result
-  above and no raw `{{...}}`. `not applicable` is never recorded as a pass.
+  above, step 0's answer verbatim or why there was none, and no raw `{{...}}`. `not applicable` is never recorded as a pass.

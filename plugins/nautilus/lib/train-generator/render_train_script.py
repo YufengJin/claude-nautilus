@@ -18,7 +18,9 @@ from typing import Any
 import sys
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "train-generator"))
+sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "env-generator"))
 import render_mapper  # noqa: E402
+import render_base  # noqa: E402
 
 TEMPLATES_DIR = PLUGIN_ROOT / "skills" / "train-policy" / "assets"
 READERS_DIR = TEMPLATES_DIR / "readers"
@@ -195,8 +197,14 @@ def render(
         "pass  # no pre_instantiate_argv declared in policy spec"
     )
 
+    # The repo mount and image dockerize-repo rendered: its probe.json project name,
+    # whose default is the repo directory's name.
+    probe = render_base.read_probe_json(Path(p_repo_root)) or {}
+    project_name = render_base._slug(probe.get("project_name") or Path(p_repo_root).resolve().name)
+
     substitutions = {
         "POLICY_NAME": policy_spec["model_name"],
+        "PROJECT_NAME": project_name,
         "DATASET_NAME": dataset_spec["name"],
         "FORMAT": fmt,
         "HOST_ROOT": dataset_spec["host_root"],

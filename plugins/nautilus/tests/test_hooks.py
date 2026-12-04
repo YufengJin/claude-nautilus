@@ -14,8 +14,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -106,6 +108,18 @@ def guard(command: str, *, background: bool = False):
     "echo hi > /dev/sdb",
     "docker system prune -a --volumes -f",
     "docker volume prune -f",
+    "docker system prune -f",
+    "docker builder prune -af",
+    "docker image prune",
+    "docker container prune -f --filter until=24h",
+    "sudo docker network prune -f",
+    "docker --context default system prune -f",
+    "docker -H unix:///run/docker.sock image prune -a",
+    "docker buildx --builder default prune -f",
+    "docker buildx prune",
+    "docker system \\\n  prune -f",
+    "df -h; yes | docker system prune",
+    "bash -c 'docker builder prune -f'",
     "chmod -R 777 /",
     "chmod -R 777 /*",
     "chmod -R 0777 /*",
@@ -131,10 +145,22 @@ def test_guard_denies_with_a_reason(command):
     "rm -rf /tmp/scratch && echo done",
     "git clone https://github.com/x/y && rm -rf y/.git",
     "pytest -q plugins/nautilus/tests",
-    "docker system prune -f",
+    "docker system df",
+    "docker rmi rc-x:latest",
+    "docker rm rc-x && git remote prune origin",
+    "docker image ls; git prune",
+    "docker builder ls\ngit worktree prune",
 ])
 def test_guard_stays_out_of_the_way(command):
     assert guard(command) is None
+
+
+def test_guard_answers_a_long_command_well_inside_its_timeout():
+    """hooks.json allows 10 s; past that the host runs the command unchecked."""
+    start = time.monotonic()
+    out = guard("docker image " * 4000 + "\ndocker system prune -f")
+    assert out["decision"] == "block"
+    assert time.monotonic() - start < 5
 
 
 def test_reclone_denial_states_the_three_outcome_rule():
@@ -301,6 +327,82 @@ def test_fold_admits_when_the_full_output_is_lost():
     assert "could NOT be saved" in out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
 
 
+HOST_CAP = 30_000  # what the host passes in `stdout` once it has kept the output itself
+
+
+def host_capped(tmp_path, whole: str, *, keep: bool = True):
+    """A tool_response shaped like the host's for an output past its cap: `stdout`
+    cut at the cap, the whole text in `persistedOutputPath`."""
+    kept = tmp_path / "tool-results" / "b5wy0ymcj.txt"
+    if keep:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(whole)
+    return kept, {"stdout": whole[:HOST_CAP], "stderr": "", "interrupted": False,
+                  "isImage": False, "noOutputExpected": False,
+                  "persistedOutputPath": str(kept), "persistedOutputSize": len(whole)}
+
+
+SEQ = "\n".join(str(i) for i in range(1, 60001)) + "\n"
+
+
+def test_fold_of_a_host_capped_output_shows_the_real_tail_and_a_whole_file(tmp_path):
+    kept, response = host_capped(tmp_path, SEQ)
+    out = fold("seq 1 60000", "", response=response, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    updated = out["hookSpecificOutput"]["updatedToolOutput"]
+    assert set(updated) == set(response)
+    folded = updated["stdout"]
+    tail = folded.split("=== last 60 lines ===\n")[1].split("\n===")[0].split()
+    assert tail == [str(i) for i in range(59941, 60001)]
+    named = [ln.split("Full output kept at ")[1].split(" ")[0]
+             for ln in folded.splitlines() if "Full output kept at" in ln]
+    assert named and all(os.path.getsize(p) == len(SEQ) for p in named)
+
+
+def test_fold_never_calls_a_host_capped_prefix_the_full_output(tmp_path):
+    _, response = host_capped(tmp_path, SEQ, keep=False)
+    out = fold("seq 1 60000", "", response=response, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    folded = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+    assert "Full output kept at" not in folded
+    assert response["persistedOutputPath"] in folded
+
+
+def test_fold_thresholds_apply_to_the_whole_output_not_the_capped_part(tmp_path):
+    wide = "\n".join(f"{i:04d} " + "x" * 400 for i in range(100))  # ~40 KB, 100 lines
+    _, response = host_capped(tmp_path, wide)
+    out = fold("docker build .", "", response=response, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    assert out is not None and "100 lines" in out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+
+
+PREVIEW = 2048  # once the host keeps an output, the model sees this much of the replacement
+
+
+def test_fold_of_a_host_kept_output_fits_what_the_host_shows(tmp_path):
+    """Long lines: the head alone would fill the preview."""
+    lines = [f"{i:05d} compiling " + "x" * 200 for i in range(3000)]
+    lines[1500] = "ImportError: libEGL.so.1: cannot open shared object file"
+    lines[-1] = "LAST LINE exit 3"
+    kept, response = host_capped(tmp_path, "\n".join(lines))
+    out = fold("docker build .", "", response=response, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    folded = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+    assert len(folded) <= PREVIEW, len(folded)
+    for needed in (str(kept), "3000 lines", "libEGL.so.1", "LAST LINE exit 3"):
+        assert needed in folded, needed
+
+
+def test_fold_does_not_read_a_huge_kept_file_whole(tmp_path):
+    """A kept file past the read limit is not loaded; the fold says what it shows instead."""
+    kept, response = host_capped(tmp_path, "", keep=False)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    with open(kept, "wb") as f:
+        f.truncate(256 << 20)  # sparse: no disk, but 256 MiB to a reader
+    response.update(stdout=BIG, persistedOutputSize=256 << 20)
+    out = fold("docker build .", "", response=response, env={"CLAUDE_PLUGIN_DATA": str(tmp_path)})
+    folded = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"]
+    assert "Full output kept at" not in folded
+    assert str(kept) in folded and "not the command's last lines" in folded
+    assert "#1999 building layer 1999" in folded
+
+
 def test_fold_warns_rather_than_silently_passing_a_bad_payload():
     out = run("posttool_fold_output.py", None, raw="{not json")
     assert "unfolded" in out["systemMessage"]
@@ -354,15 +456,47 @@ def test_guard_allows_the_same_wait_in_the_foreground(command):
     "docker run --rm busybox chown -R 1001:1001 /w",
     "docker run -d --name rc-tools --gpus all bench:local tail -f /dev/null",
     "docker compose -p rc-x -f docker/compose.yaml up -d rc-serve",
+    "sed -i 's/ flock util-linux//' docker/Dockerfile",
+    "grep -rn flock scripts/ docs/",
+    "sudo sed -i 's/ flock util-linux//' docker/Dockerfile",
+    "sudo apt-get install -y util-linux flock",
+    "cat /etc/flock.conf",
 ])
 def test_guard_is_silent_on_ordinary_commands(command):
     assert guard(command) is None
 
 
-def test_guard_warns_on_an_undetached_blocking_flock():
-    out = guard("flock /tmp/gpu.lock -c 'docker wait rc-train'")
+@pytest.mark.parametrize("command", [
+    "flock /tmp/gpu.lock -c 'docker wait rc-train'",
+    "cd /ws && flock /tmp/gpu.lock -c 'docker wait rc-train'",
+    "bash -c 'flock /tmp/gpu.lock docker wait rc-train'",
+    "/usr/bin/flock /tmp/gpu.lock docker wait rc-train",
+    "{ flock 9; docker wait rc-train; } 9>/tmp/gpu.lock",
+    "if flock /tmp/gpu.lock true; then docker wait rc-train; fi",
+    "bash -lc 'flock /tmp/gpu.lock docker wait rc-train'",
+    "sudo -u bob flock /tmp/gpu.lock docker wait rc-train",
+    "env A=1 flock /tmp/gpu.lock docker wait rc-train",
+    "nice flock /tmp/gpu.lock docker wait rc-train",
+    "nice -n 10 flock /tmp/gpu.lock docker wait rc-train",
+    "timeout -k 5 600 flock /tmp/gpu.lock docker wait rc-train",
+    "time flock /tmp/gpu.lock docker wait rc-train",
+    "ssh host flock /tmp/gpu.lock docker wait rc-train",
+])
+def test_guard_warns_on_an_undetached_blocking_flock(command):
+    out = guard(command)
     assert "permissionDecision" not in json.dumps(out), "a warning, never a refusal"
     assert "setsid nohup" in out["systemMessage"] and "timeout" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("command, background", [
+    ("docker compose -f docker/compose.yaml up -d", False),
+    ("flock /tmp/gpu.lock -c 'docker wait rc-train'", False),
+    ("until [ -f DONE ]; do sleep 30; done", True),
+])
+def test_guard_messages_state_the_rule_without_history(command, background):
+    """Refusals and warnings give the rule and the permitted form, not past runs."""
+    text = json.dumps(guard(command, background=background))
+    assert not re.search(r"(?i)measured|a campaign (?:that|'s)|libero-headless|\d,\d{3}/", text), text
 
 
 @pytest.mark.parametrize("command", [
@@ -390,7 +524,6 @@ def test_guard_refuses_compose_lifecycle_without_a_project_name(command):
     decision = out["hookSpecificOutput"]
     assert decision["permissionDecision"] == "deny"
     assert "--project-name" in decision["permissionDecisionReason"] or "-p <campaign" in decision["permissionDecisionReason"]
-    assert "libero-headless" in decision["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize("command", [

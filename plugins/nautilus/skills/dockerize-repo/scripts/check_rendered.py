@@ -33,6 +33,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib" / "env-generator"))
+from repo_deps import pyproject_lists_dependencies  # noqa: E402
+
 COMPOSE = "docker/docker-compose.headless.yaml"
 # Their names unless the compose file builds, or the Dockerfile copies, another file.
 DOCKERFILE = "docker/Dockerfile"
@@ -192,15 +195,32 @@ def check_plan(repo: Path, r: Report) -> None:
             "empty at build time. Move them to post_install_hooks."
         )
 
-    editable_build = [
+    # /build holds only the copied manifests; entrypoint.sh installs the source editable.
+    project_build = [
         s
         for s in steps
-        if s.get("kind") == "uv_pip_install" and "-e" in (s.get("args") or [])
+        if s.get("kind") == "uv_pip_install"
+        and any(a == "-e" or a.rstrip("/") == "." or a.startswith((".[", "./["))
+                for a in s.get("args") or [])
     ]
-    if editable_build:
+    if project_build:
         r.fail(
-            f"{PLAN}: `uv pip install -e .` at build time pins the package to /build. "
-            "Install dependencies at build time; entrypoint.sh installs the source editable."
+            f"{PLAN}: a build-time step builds the repo's own package from /build, which "
+            "holds only the copied manifests. Install its dependencies instead; "
+            "entrypoint.sh installs the source editable."
+        )
+
+    # The same rule as the renderer's fallback: uv must read them without building.
+    backend_build = not pyproject_lists_dependencies(repo) and any(
+        s.get("kind") == "uv_pip_install"
+        and any(a.endswith("pyproject.toml") for a in s.get("args") or [])
+        for s in steps
+    )
+    if backend_build:
+        r.fail(
+            f"{PLAN}: pyproject.toml has no [project] table whose dependencies uv reads without "
+            "its build backend, which cannot build from /build. List the declared requirements "
+            "as arguments, one PEP 508 string each."
         )
 
     evidence = plan.get("evidence") or {}
@@ -208,7 +228,7 @@ def check_plan(repo: Path, r: Report) -> None:
     if not quotes and not evidence.get("ambiguities"):
         r.warn(f"{PLAN}: evidence has no quotes and no ambiguities; nothing here is auditable")
 
-    if not (bad_kind or workspace_steps or editable_build):
+    if not (bad_kind or workspace_steps or project_build or backend_build):
         r.ok(f"{PLAN}: {len(steps)} step(s), none build-time-impossible")
 
 

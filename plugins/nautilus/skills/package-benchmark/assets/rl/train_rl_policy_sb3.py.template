@@ -166,7 +166,8 @@ def main(cfg: DictConfig):
     finally:
         # Always save checkpoint + close DataLogger, even on KeyboardInterrupt.
         try:
-            ckpt_dir = Path(cfg.get("checkpoint_dir", f"/workspace/.sb3_checkpoints/{algo}"))
+            # Relative to the repo root, the container's bind mount, so it outlives the container.
+            ckpt_dir = Path(__file__).resolve().parents[1] / cfg.get("checkpoint_dir", f"checkpoints/{algo}")
             ckpt_dir.mkdir(parents=True, exist_ok=True)
             ckpt_path = ckpt_dir / f"{algo}_{env_id.replace('/', '_')}_{total_timesteps}.zip"
             model.save(str(ckpt_path))

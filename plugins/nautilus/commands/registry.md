@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 # /nautilus:registry
 
-Read the verb or verbs from `$ARGUMENTS`. With no verb, list. With anything unrecognised,
-say what the four verbs are and stop — this command touches a shared index and an image
-registry, so guessing at intent is worse than asking.
+Read the verb or verbs from `$ARGUMENTS`. With no verb, list. With a request that is none of
+the four verbs, however worded, say what they are and stop — this command touches a shared
+index and an image registry, so guessing at intent is worse than asking.
 
 **list** — call the `nautilus` server's `list_benchmarks` tool and print the returned
 `formatted_table` verbatim. It shows verified entries only; pass `status=null` instead when

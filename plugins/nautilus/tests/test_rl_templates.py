@@ -220,6 +220,16 @@ def test_sb3_trainer_fails_when_nothing_was_learned(sb3_repo, tmp_path, monkeypa
     assert "no optimizer update" in r.stderr
 
 
+# The repo is the container's bind mount, so only a checkpoint inside it outlives the container.
+@pytest.mark.parametrize("algo", ["ppo", "sac", "td3"])
+def test_sb3_default_checkpoint_dir_is_inside_the_repo(sb3_repo, tmp_path, algo):
+    r = _run(sb3_repo, "--algo", algo, "total_timesteps=5", "n_envs=1", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr[-2000:]
+    saved = sb3_repo / "checkpoints" / algo / f"{algo}_Demo-v0_5.zip"
+    assert f"[train] saved checkpoint to {saved}" in r.stdout
+    assert saved.is_file()
+
+
 def test_sb3_trainer_builds_and_records_the_requested_task(sb3_repo, tmp_path):
     r = _run(sb3_repo, "--algo", "sac", "env_id=suite/Other-v1", "seed=7", "n_envs=3",
              "total_timesteps=5", f"checkpoint_dir={tmp_path / 'ckpt'}", cwd=tmp_path)

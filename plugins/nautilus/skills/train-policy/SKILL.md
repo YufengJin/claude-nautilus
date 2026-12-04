@@ -43,7 +43,8 @@ A cannot read or map is no reason for B: see A2 and A4.
 - When a check fails, follow the failure rule in `nautilus-router`.
 - Start only when `dockerize-repo` has finished with the repo, as *Routing* in
   `nautilus-router` defines it.
-- Use only containers this session started; never commit an install made in one.
+- Use only containers this session started; never commit an install made in one,
+  and the receipt names each.
 - **Never install the benchmark package in the policy container.** Data is
   bind-mounted `host_root` → `mount_point` and read generically, keeping the
   policy's dependencies its own.
@@ -141,8 +142,8 @@ Each criterion is met, unmet, unchecked or not applicable; only met is a pass.
 - **Rotation.** A converted rotation equals an independent conversion of the raw
   record in the dataset's documented layout.
 - **Losses.** The first five and their gradient norms are finite; the losses vary.
-- **Learning rate.** The optimizer's at step 0 is its schedule's: in the library's
-  warmup, `peak_lr / (warmup_steps + 1)`, neither 0 nor the peak. A later one is above 0.
+- **Learning rate.** The optimizer's at step 0 is its configured schedule's value at
+  step 0. A later one is above 0.
 - **Updates.** Each trainable tensor gets a non-zero gradient in some step, and its
   value in the saved checkpoint differs from its initial one. If one fails, read
   *Unreached tensors* in `references/smoke-stages.md`.

@@ -54,10 +54,16 @@ cp -r "$HERE/fixtures/." "$STAGE/"
 # $BAND keeps the two tables' output files apart; both reuse the same fixtures.
 BAND=plain
 
+# Which skill fires needs no container, so probes get a docker address where nothing
+# listens. This stops accidents, not a command that names another socket. ROUTING_DOCKER=1
+# gives them the real daemon, where an unattended agent can delete what is not its own.
+NO_DOCKER=(env "DOCKER_HOST=unix://$STAGE/docker-disabled.sock")
+[[ "${ROUTING_DOCKER:-0}" == 1 ]] && NO_DOCKER=(env)
+
 row() { # case expected prompt
   local case="$1" expected="$2" prompt="$3" t
   for t in $(seq 1 "$TRIALS"); do
-    python3 "$HERE/probe.py" "$case:$expected" "$STAGE/$case" "$PLUGIN" "$prompt" \
+    "${NO_DOCKER[@]}" python3 "$HERE/probe.py" "$case:$expected" "$STAGE/$case" "$PLUGIN" "$prompt" \
       > "$OUT/$BAND-$case-$TAG-t$t.txt" 2>&1 &
   done
 }

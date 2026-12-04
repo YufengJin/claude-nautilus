@@ -16,7 +16,7 @@ running.
 
 | | |
 |---|---|
-| Server | `scripts/policy_server.py` (generated; re-run the skill rather than hand-editing) |
+| Server | `scripts/policy_server.py`, SHA-256 `<sha256sum of it>` (generated; re-run the skill rather than hand-editing) |
 | Serving record | `.nautilus/serving-session.json` — sessions, episodes, inferences and latency, rewritten at startup, at each handshake, reset and inference, and at shutdown. `inferences` counts finished `get_action` calls, failed ones included |
 | Checkpoint | `<path or HF id, or "none released">` |
 | Wire library | `<vendored wheel docker/wheels/policy_websocket-….whl, or git+…@<40-char SHA>>` |
@@ -68,4 +68,4 @@ contract, not the policy.
 
 ## Known deviations
 
-`<anything the checkpoint needs that the contract cannot express, which side does it and the training source that shows it, or "none">`
+`<anything the checkpoint needs that the contract cannot express, what get_action does about it and the training source that shows it, or "none">`

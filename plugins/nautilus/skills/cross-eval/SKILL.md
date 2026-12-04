@@ -19,7 +19,7 @@ reporting — not in the benchmark repo, not in the client, not in the log. Neve
 the requested sizing (trials, tasks, step caps) to make a run finish or fit the hardware.
 
 Every number you report must already be a substring of a line the benchmark itself
-printed. `scripts/collect_result.py` enforces it: there is no flag for passing one in.
+printed. `scripts/collect_result.py` enforces it.
 
 A failure reported with its stage and evidence is a result; an invented pass is not.
 
@@ -27,32 +27,33 @@ A failure reported with its stage and evidence is a result; an invented pass is 
 
 Before building or running anything yourself:
 
-1. **Invoke the `package-benchmark` skill on the benchmark tree.** Give it the tree path
-   and require that the client speak `policy-websocket`.
+1. **Invoke the `package-benchmark` skill on the benchmark tree.** Give it the tree path;
+   its client must speak `policy-websocket`.
 2. **Invoke the `serve-policy` skill on the policy tree.** Give it the tree path only:
    the server is benchmark-agnostic.
 
-Each reports its side's spec path and entry point. Delegate them as `nautilus-router`
-says under *Delegation*. A tree `dockerize-repo` has not finished with needs that first.
+Each reports its side's spec path and entry point. Delegate them per `nautilus-router`'s
+*Delegation*. A tree `dockerize-repo` has not finished with needs that first.
 
 **The one fast path.** Skip a side only when its artefacts are on disk, checked this
-session and never recalled from earlier work: the benchmark needs a
-`.nautilus/benchmark-spec.json` that parses plus the `scripts/run_eval.py` it describes;
-the policy needs `scripts/policy_server.py` and a `.nautilus/serving.md` with no failed
-criterion. Otherwise delegate.
+session: the benchmark needs a `.nautilus/benchmark-spec.json` that parses plus the
+`scripts/run_eval.py` it describes; the policy needs a `.nautilus/serving.md` with no
+failed criterion whose recorded SHA-256 equals the current `scripts/policy_server.py`'s.
+Otherwise delegate.
 
 ## Standing rules
 
-- **Ignore the repo's own transport library** (e.g. `openpi_client`): do not read or
-  import it to judge compatibility. `policy-websocket` is mandatory on both ends.
-- **Training fixes the served contract.** Never widen the server's spec or rename its
-  inputs to fit what a client sends. Never remove the server's token.
+- **Ignore the repo's own transport library** (e.g. `openpi_client`):
+  `policy-websocket` is mandatory on both ends.
+- **Training fixes the served contract, and the served file is `serve-policy`'s.**
+  Never widen its spec or rename its inputs to fit what a client sends; a change to it
+  is a re-run of `serve-policy` to its acceptance. Never remove the server's token.
 - **Hands off containers you did not create.** Never reuse, exec into, stop or remove
   one. On a collision take the name `scripts/pick_endpoint.py --name <base>` returns.
 - **Never clone, never `rm -rf` a repo.** Apply `nautilus-router`'s *The source pin*; the
   summary gives its outcome.
-- **Write nothing into the benchmark tree.** Outputs and any compose override go in the
-  run directory or the policy tree.
+- **Write nothing into the benchmark tree;** outputs go in the run directory or the
+  policy tree.
 
 ## Finding the two trees
 
@@ -65,23 +66,23 @@ Derive both from the workspace; do not wait for an argument.
    `checkpoints/` or `scripts/policy_server.py` is the policy side; one holding
    `.nautilus/benchmark-spec.json`, `bddl/` or `tasks/` + `envs/` is the benchmark side.
 
-Two candidates: take the one whose markers are complete, naming both. None: stop; report
-each lookup, what it returned, and what a caller must supply.
+Two candidates: take the one whose markers are complete, naming both. None: stop and
+report each lookup, its result and what a caller must supply.
 
 ## Running it
 
-**Run directory:** `/app` when it exists and is writable, making the graded log exactly
-`/app/run.final.log`; otherwise
-`<policy>/.nautilus/cross-eval/<benchmark>-<UTC yyyymmddTHHMMSSZ>/`. Choose it once and
-write its absolute path out in every command. Read `references/run-loop.md` before
-starting a side (readiness, ports, benchmark-tree baseline).
+**Run directory:** `/app` when it exists and is writable, otherwise
+`<policy>/.nautilus/cross-eval/<benchmark>-<UTC yyyymmddTHHMMSSZ>/`. Choose it once;
+write its absolute path in every command. Read `references/run-loop.md` before
+starting a side.
 
 1. **Pick the endpoint** with `scripts/pick_endpoint.py`, adding `--port <n>` when the
    port is fixed for you.
-2. **Start the server** as `serve-policy` reported, on that port, appending its output to
-   `<run dir>/run.<timestamp>.log`. Never reuse a path across attempts.
+2. **Start the server** as `serve-policy` reported, on that port, with
+   `--save-model-inputs <run dir>/model-inputs` relative to the policy tree, appending
+   its output to `<run dir>/run.<timestamp>.log`. Never reuse a path across attempts.
 3. **Probe before spending a rollout:** `policy-websocket-probe --addr 127.0.0.1:<port>
-   --json` (or `python3 -m policy_websocket.probe …`) with the client's own declarations:
+   --json` with the client's own declarations:
    `--camera NAME:HxWxC:DTYPE:LAYOUT:COLOR:ORIGIN` and `--state NAME:DIM` per input,
    `--action-dim <the environment's>`, and `--task`/`--token` where needed. Only exit 0
    lets the client start; save that JSON to `<run dir>/contract.json`. Otherwise the
@@ -90,9 +91,7 @@ starting a side (readiness, ports, benchmark-tree baseline).
 4. **Run the client** at the sizing you were given. Append its output to that log and to
    its own `<run dir>/client.<timestamp>.log`; pass `run_eval.py --log-dir <run dir>`.
 5. **Collect.** Copy the attempt's logs to `<run dir>/run.final.log` and `client.final.log`,
-   run the command below, and print its line.
-
-Leave both sides running for reproduction.
+   run the command below and print its line. Leave both sides running.
 
 ## The result file
 
@@ -106,7 +105,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/skills/cross-eval/scripts/collect_result.py" --ru
 If the client printed nothing, pass `run.final.log` and `--no-client-output`. Add every
 other flag you know. Read `references/result-schema.md` before using the file.
 
-**When a check fails**, follow the failure rule in `nautilus-router`. A failed run still
+**When a check fails**, follow `nautilus-router`'s failure rule. A failed run still
 gets this file, from that attempt's output, with `--status failed --failure-stage <stage>
 --failure-reason <text> --failure-evidence <lines or paths>`.
 
@@ -123,7 +122,8 @@ needs training data you cannot obtain, it is unverified, never met.
 1. **Declarations:** each camera's shape, dtype, layout, colour and origin, and each
    state's ordered slots, match an array captured from the environment, not the contract.
 2. **Images:** per policy camera, a received frame has the view, orientation (both axes),
-   axis order and colours of its training frames. Compare the two images.
+   axis order and colours of its training frames. Compare the two images. The environment
+   renders at their resolution, or the caveats give both.
 3. **State:** each received slot has the quantity, order, unit and rotation format of
    training. Compare it with the simulator's named values and a training record.
 4. **Actions:** `action_spec`'s space, slot order, units, scale and `dt` match the running
@@ -154,6 +154,7 @@ Never report as a score:
 - [ ] `run.final.log` and, if the client printed, `client.final.log` are from one real
       attempt; any `evidence.success_rate_line` is in both
 - [ ] The probe exited 0 and `contract.json` holds its output
+- [ ] `<run dir>/model-inputs/` holds the client's calls
 - [ ] The summary gives each wiring criterion's outcome and evidence path
 - [ ] Every path in the summary is absolute and unabbreviated
 - [ ] The benchmark tree matches its baseline, or has no `.git` and the summary says so

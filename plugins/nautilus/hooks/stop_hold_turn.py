@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Stop / SubagentStop: refuse to end the turn while this session holds an open wait.
 
-Why this exists: sft-campaign sessions ended their turn "while training runs" with a
-status report and never evaluated anything; prose alone did not hold that line. So
-a session that has decided "this turn is pointless without result X" can
-say so mechanically with `hold.py add`, and this hook keeps the turn open until it
-says `hold.py done`.
+A session that has decided "this turn is pointless without result X" says so
+mechanically with `hold.py add`, and this hook keeps the turn open until it says
+`hold.py done`.
 
 Only explicit holds count, and only the caller's own. The state is the
 `hold_state.py` file for this payload's `session_id` -- plus `agent_id` on a

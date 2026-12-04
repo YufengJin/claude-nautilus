@@ -12,9 +12,8 @@ is a success boolean the authors added so evaluation has a number is an IL bench
 The environment defines a reward or return signal. Any one of these hits is enough:
 
 ```bash
-# A. step() returns a reward, in the gym 4-tuple or gymnasium 5-tuple
-grep -rE 'def step\(self' <pkg>/ --include='*.py' -A 20 \
-  | grep -E 'return.*reward|obs.*reward.*done|reward.*terminat' | head -5
+# A. step() returns a reward: a gym 4-tuple, a gymnasium 5-tuple, or an expression naming `reward`
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/package-benchmark/scripts/step_returns.py" <pkg>/ | head -5
 
 # B. a reward function, class or attribute
 grep -rE 'def compute_reward|def _reward|class .*Reward\b|reward_fn\s*=' <pkg>/ --include='*.py' | head
@@ -32,7 +31,7 @@ against that reward".
 
 | # | Signal | Probe | Weight |
 |---|---|---|---|
-| 1 | gym / gymnasium registration | `grep -rE 'gym\.register\(\|envs\.register\(' <pkg>/` | 1 |
+| 1 | gym / gymnasium registration | `grep -rnE '\bregister\(' <pkg>/ --include='*.py'` | 1 |
 | 2 | Vectorised env wrapper | `grep -rE 'VecEnv\|AsyncVectorEnv\|num_envs\s*[:=]' <pkg>/` | 1 |
 | 3 | Horizon / max episode steps | `grep -rE 'max_episode_steps\|horizon\s*[:=]' <pkg>/` | 1 |
 | 4 | Stateless JAX step (MJX, Brax) | `grep -rE 'jax\.jit\|def step\(state, action' <pkg>/` | 1 |

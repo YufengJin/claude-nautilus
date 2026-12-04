@@ -397,9 +397,39 @@ def test_receipt_has_a_place_for_the_smoke_json_and_the_batch_size():
     assert '"NAUTILUS_BATCH_SIZE", "4"' in (rts.TEMPLATES_DIR / "train_benchmark.py.template").read_text()
 
 
-# C.31 the receipt's full-run command uses the mount the rendered script documents
-def test_receipt_command_paths_are_under_the_mounted_repo():
+# C.31 the receipt's full-run command assumes no mount; it takes the smoke's entry script
+def test_receipt_command_hard_codes_no_mount():
     text = (rts.TEMPLATES_DIR / "train.md.template").read_text()
-    paths = re.findall(r"/workspace/\S+", text)
-    assert paths and all(p.startswith("/workspace/{{POLICY_NAME}}/") for p in paths), paths
-    assert ":/workspace/{{POLICY_NAME}}" in (rts.TEMPLATES_DIR / "train_benchmark.py.template").read_text()
+    assert re.findall(r"/workspace/\S+", text) == []
+    assert "{{ENTRY_SCRIPT}}" in text
+
+
+# C.32 the rendered script documents the repo mount and image dockerize-repo renders for that repo
+@pytest.mark.parametrize("hydra_mode", [False, True])
+def test_script_docstring_mounts_the_repo_where_dockerize_does(
+    policy_spec, dataset_spec_maniskill, tmp_path, hydra_mode
+):
+    sys.path.insert(0, str(PLUGIN_ROOT / "lib" / "env-generator"))
+    import render_base
+
+    repo = tmp_path / "policy-repo"
+    render_base.write_probe_json(render_base.Probe(project_name="Open_PI"), repo)
+    compose = render_base.render_file(
+        (PLUGIN_ROOT / "skills/dockerize-repo/assets/docker-compose.headless.yaml.template").read_text(),
+        render_base._probe_from_dict(render_base.read_probe_json(repo)),
+    )
+    target = re.search(r"- \.\.:(/workspace/\S+)", compose).group(1)
+    image = re.search(r"image: \$\{IMAGE:-(\S+)\}", compose).group(1)
+    out = rts.render(policy_spec, dataset_spec_maniskill, repo, hydra_mode=hydra_mode)
+    assert f'-v "{repo}:{target}"' in out
+    assert f"\n{' ' * 26}{image}\n" in out
+
+
+# C.33 a native schedule whose LR is 0 at step 0 meets the learning-rate criterion; a dead LR does not
+def test_lr_criterion_admits_a_warmup_from_zero_and_catches_a_dead_lr():
+    skill = (PLUGIN_ROOT / "skills" / "train-policy" / "SKILL.md").read_text()
+    criterion = " ".join(re.search(r"- \*\*Learning rate\.\*\*(.*?)\n- \*\*", skill, re.S).group(1).split())
+    step0 = [s for s in criterion.split(". ") if "step 0" in s]
+    later = [s for s in criterion.split(". ") if s.startswith("A later one")]
+    assert step0 and all("above 0" not in s for s in step0), step0
+    assert later == ["A later one is above 0."], later

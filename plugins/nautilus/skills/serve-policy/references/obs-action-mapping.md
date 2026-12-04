@@ -10,8 +10,8 @@ criteria*; only the scoring for *Timing* is here.
 |---|---|
 | Letterboxed resize, transpose, colour, vertical flip, dtype | **The contract.** Declare what the model needs; the client converts once, in tested library code. Never repeat one in `get_action` |
 | The model's own output conventions: gripper range and sign, action order, unusual units, de-normalisation by dataset statistics | **`get_action`.** Convert them so what leaves the server really is what `ActionSpec` declares |
-| A state unit the model reads and the client does not send | **`get_action`**, and the record |
-| Anything the contract cannot express | **The client, and the record.** List it under "Known deviations" in `serving.md`, with the training source that shows it |
+| A state unit or representation the model reads and the client does not send | **`get_action`**, and the record |
+| Anything else the training data implies that the contract cannot express | **`get_action`, and the record.** List it under "Known deviations" in `serving.md`, with the training source that shows it |
 
 The invariant: *what leaves `get_action` matches the declared `space` and
 `layout`, with the dataset normalisation undone.*
@@ -39,7 +39,8 @@ If (1) and (3) disagree, (1) wins and the difference goes in the record.
   its code. Nothing is ever inferred from shape.
 - **Origin:** the row order of the frames the model was trained on; `upper` means
   row 0 is the top of the scene. It covers the **vertical** flip only; any other
-  mirror in the training data has no field and is a known deviation.
+  mirror in the training data has no field: `get_action` applies it to the
+  frame it receives, in the declared origin, and it is a known deviation.
 - **Depth:** `color="depth16"`, and `units="mm"` unless the model was trained on
   something else.
 - **Calibration:** leave `intrinsic_cv` unset and the library publishes the
@@ -53,8 +54,11 @@ Declare `dim`, `dtype` and always `layout`, an ordered tuple of
 `("eef_pos:3", "eef_axangle:3", "gripper:2")` or `("joint_pos:7", "gripper:1")`.
 
 Take slots, order, units and which gripper elements the model reads from the
-dataset's metadata and conversion code; none of them follows from the width. A
-slot name states its representation and component order, as in
+dataset's metadata and conversion code; none of them follows from the width.
+When that code derived the vector from other quantities (a rotation converted,
+arrays concatenated), declare those quantities as the inputs, one `StateSpec`
+each with the names the code read as aliases, and derive the vector in
+`get_action`. A slot name states its representation and component order, as in
 `eef_quat_wxyz:4`.
 
 ## Actions

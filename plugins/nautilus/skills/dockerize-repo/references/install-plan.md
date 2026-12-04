@@ -4,8 +4,10 @@
 instruction found in the repo's README, its other markdown, and any Dockerfile it ships.
 `render_base.py render` turns it into the Dockerfile's install block. Without a plan the
 renderer falls back to the probe alone: `uv sync --frozen` with a `uv.lock`, else
-`uv pip install .` with a `pyproject.toml`, else `uv pip install -r requirements.txt`. A repo
-with none of these nor a `setup.py` renders only from a plan that has `installation_steps`.
+`uv pip install -r pyproject.toml` when uv can read its dependencies (below), else
+`uv pip install -r requirements.txt`. A repo with none of these nor a `setup.py`, or with a
+`pyproject.toml` uv cannot read and neither other file, renders only from a plan that has
+`installation_steps`.
 
 - [Top-level fields](#top-level-fields)
 - [Install steps](#install-steps)
@@ -24,7 +26,7 @@ with none of these nor a `setup.py` renders only from a plan that has `installat
 | `third_party_clones` | list | no | Repos cloned to `/opt/third_party/<name>` at build time, rendered *before* `installation_steps`. |
 | `post_install_hooks` | list | no | Commands added to `entrypoint.sh` after its editable install, i.e. run at container start against the mounted source. |
 | `runtime_mounts` | list | no | Compose volumes inserted above the `EXTENSION_VOLUME_INSERT_ABOVE` anchor. |
-| `runtime_env_vars` | list | no | Compose environment entries inserted above `EXTENSION_ENV_INSERT_ABOVE`. |
+| `runtime_env_vars` | list | no | Compose environment entries inserted above `EXTENSION_ENV_INSERT_ABOVE`; one whose key the template sets replaces that default. |
 | `evidence` | object | yes | Quotes and ambiguities. This is what makes the plan auditable. |
 
 ## Install steps
@@ -58,10 +60,15 @@ If any `uv_sync` or `uv_pip_install` step exists, the renderer prepends `WORKDIR
 actually found. Nothing else of the repo's source is present at build time.
 
 **The install happens in two phases, and the plan owns only the first.** At build time, in
-`/build`, you install the repo's *dependencies* — `uv sync --frozen --no-install-project`, or
-`uv pip install .` when there is no lockfile. At container start, `entrypoint.sh` runs
-`uv pip install -e .` against the real mounted source. So write `["."]`, never `["-e", "."]`:
-the interpreter must import the mounted source, not `/build`.
+`/build`, you install the repo's *dependencies*, never the repo's own package —
+`uv sync --frozen --no-install-project`, or, when there is no lockfile, `["-r", "pyproject.toml"]`
+(plus `"--extra", "<name>"` for each extra the docs select). `/build` holds only the copied
+manifests, so `-r pyproject.toml` is allowed only when uv reads the dependencies without the
+build backend: a `[project]` table whose `dynamic` names neither `dependencies` nor
+`optional-dependencies`. Otherwise (dependencies only under `[tool.poetry]`, say) the args are
+the declared requirements, one PEP 508 string each. `check_rendered.py` and the fallback apply
+the same rule. At container start, `entrypoint.sh` runs `uv pip install -e .` against the real
+mounted source, so the interpreter imports it, not `/build`.
 
 ## Third-party clones, post-install hooks, runtime mounts and env vars
 
@@ -91,8 +98,8 @@ only for dependencies that *cannot* be cloned: a closed-source or binary-only do
 dataset directory, a download cache. Anything cloneable belongs in `third_party_clones`, so the image stays
 self-contained. A repo that loads models or datasets from the Hugging Face Hub gets its cache
 as a runtime mount: `container` is `/root/.cache/huggingface`, and `host` is the directory the
-user names, else `${HOME}/.cache/huggingface`. The renderer injects the IsaacGym sibling mount
-automatically when the `is_isaacgym` quirk fires; an explicit entry with the same `host`
+user names, else the path in `HF_HOME` when it is set, else `${HOME}/.cache/huggingface`. The
+renderer injects the IsaacGym sibling mount automatically when the `is_isaacgym` quirk fires; an explicit entry with the same `host`
 replaces it.
 
 A setting that varies by host, such as the rendering backend, goes in `runtime_env_vars` rather
@@ -111,7 +118,9 @@ than a Dockerfile `ENV`, so that changing it needs no rebuild.
 Every step that came from prose rather than from a dependency file needs at least one quote in
 `readme_quotes` or `dockerfile_quotes`. A step with neither is a guess, and a guess belongs in
 `ambiguities` with the default you picked, so that whoever reads the receipt can see which
-decisions were yours rather than the repo's. So does every departure from the repo's own pins.
+decisions were yours rather than the repo's. So does every departure from the repo's own pins,
+including the versions in any lockfile it ships (`poetry.lock`, `Pipfile.lock`): name each
+package with both versions.
 
 When the README and a shipped Dockerfile disagree, prefer the Dockerfile and quote the line.
 

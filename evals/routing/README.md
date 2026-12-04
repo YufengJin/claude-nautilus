@@ -63,8 +63,10 @@ path, which silently invalidates the control.
 Fixtures are hollow: checkpoints, episodes and scripts are stubs. Routing is decided by
 names, structure and README text, so nothing here needs to be loadable or runnable.
 
-A probed agent may still start a compose project on its fixture. On exit `run.sh` stops and
-removes only the containers whose compose working directory is under its own stage directory.
+Probes run unattended, so `run.sh` points their docker client at a socket that does not exist;
+a command that names another socket still gets through. Set `ROUTING_DOCKER=1` only on a
+machine where nothing else uses docker: a probe can then delete what is not its own. With it, a
+probed agent may start a compose project on its fixture. On exit `run.sh` stops and removes only the containers whose compose working directory is under its own stage directory.
 It prints the images they used and leaves them, with any network or volume: those are labelled
 by project name, which another checkout can share.
 

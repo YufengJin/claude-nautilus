@@ -84,17 +84,21 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
         "That redirects output onto a disk device. Redirect to a file instead.",
     ),
     (
-        re.compile(r"\bdocker\s+system\s+prune\b[^\n]*--volumes\b"),
-        "a host-wide docker prune including volumes",
-        "That deletes every unused volume on the host, including other people's "
-        "model caches and datasets. Remove the specific containers and images "
-        "this session created, by name.",
-    ),
-    (
-        re.compile(r"\bdocker\s+volume\s+prune\b[^\n]*(-f|--force)\b"),
-        "a forced prune of every unused docker volume",
-        "That deletes every unused volume on the host. Remove the specific "
-        "volumes this session created, by name.",
+        # Every prune, not only the ones that name volumes: none can tell whose
+        # resources it removes, and `docker system prune -f` deletes every stopped
+        # container with whatever was written inside it. A backslash-newline
+        # continues the command; a bare newline, `;`, `&` or `|` ends it. The gaps
+        # are bounded because an unbounded pair is quadratic per match start, and
+        # a hook that times out on a long command checks nothing.
+        re.compile(
+            r"\bdocker(?:[^\n;&|\\]|\\\n){0,120}?\s(?:system|container|image|volume|network|builder|buildx)"
+            r"(?:\s|\\\n)(?:[^\n;&|\\]|\\\n){0,120}?(?<=\s)prune\b"
+        ),
+        "a docker prune",
+        "A prune deletes unused resources across the whole host: other people's "
+        "stopped containers, images, volumes and build cache. Remove only what "
+        "this session created, one by one, by name. If the disk is full, stop and "
+        "report it.",
     ),
     (
         # `/*` too: the shell expands it to every top-level directory.
@@ -107,12 +111,27 @@ RULES: list[tuple[re.Pattern[str], str, str]] = [
 
 PREFIX = "nautilus safety hook: "
 
+# `flock` where a program name stands, with or without its directory: at the start, after
+# a separator, `{`, `!` or a shell keyword, or first in an `sh -c '...'` script; optionally
+# behind assignments and launchers with their options (`sudo -u bob`, `nice -n 10`,
+# `timeout -k 5 600`, `env A=1`, `ssh host`). Not as a word inside another program's
+# arguments.
+LAUNCH_ARG = r"""(?:-\S+(?:\s+[^\s'"\d=-][^\s=]*)?|\d\S*|\w+=\S*)"""
+LAUNCHER = (
+    r"(?:(?:sudo|exec|nohup|setsid|timeout|nice|time|env|stdbuf|command)(?:\s+" + LAUNCH_ARG + r")*"
+    r"|ssh(?:\s+" + LAUNCH_ARG + r""")*\s+[^\s'"-]\S*)\s+"""
+)
+FLOCK = (
+    r"""(?:^|[;&|({!]\s*|\n\s*|\b(?:if|then|do|else|elif|while|until)\s+|-\w*c\s+['"])"""
+    r"(?:[A-Za-z_]\w*=\S+\s+)*(?:" + LAUNCHER + r")*(?:\S*/)?flock(?![\w.-])"
+)
+
 # A command whose whole purpose is to wait. Backgrounding one of these delegates
 # the session's liveness to a task with its own lifetime, so the session can end
 # while training runs.
 WAIT_SHAPED = re.compile(
     r"\buntil\s|\bwhile\s[^\n]*\bsleep\b|(?:^|[;&|(]\s*)sleep\s+\d|"
-    r"\bdocker\s+wait\b|\bflock\b(?![^\n]*\s-n\b)|\btail\s+-[a-zA-Z]*[fF]\b|"
+    r"\bdocker\s+wait\b|" + FLOCK + r"(?![^\n]*\s-n\b)|\btail\s+-[a-zA-Z]*[fF]\b|"
     r"\binotifywait\b|\bwait\s+(?:\$|\d|%)|\bsqueue\b|\bsacct\b"
 )
 # `docker compose` names its project after the compose file's parent directory unless told
@@ -133,25 +152,21 @@ COMPOSE_ADVICE = (
     "<verb> ...` (or set COMPOSE_PROJECT_NAME). Without it compose names the project after "
     "the compose file's parent directory -- usually `docker` -- and two checkouts of the same "
     "repo share that name, so `up` recreates and `down`/`rm`/`stop` remove containers that "
-    "belong to another checkout. Measured on a shared host: a campaign's `compose up` from "
-    "its own copy of a benchmark tree replaced the user's `libero-headless` container. The "
-    "project name is what keeps your containers yours."
+    "belong to another checkout. The project name is what keeps your containers yours."
 )
 # A blocking lease taken inside a tool call dies with the call's timeout and with the
 # session, while the job it guards keeps running. Only warn: the command may be short.
-BLOCKING_FLOCK = re.compile(r"\bflock\b(?![^\n]*\s-[nw]\b)")
+BLOCKING_FLOCK = re.compile(FLOCK + r"(?![^\n]*\s-[nw]\b)")
 DETACHED = re.compile(r"\bsetsid\b|\bnohup\b|\bdisown\b|\bsystemd-run\b|\btmux\b|\bscreen\b")
 UNDETACHED_LEASE_ADVICE = (
     "this command takes a blocking `flock` inside the tool call. A tool call's process group "
     "is killed at the call's timeout and when the session ends, so the lease dies while the "
-    "job it guards keeps running (measured: lock free, training at 6,979/60,000 steps, 7.4 GB "
-    "still resident). For a lease that must outlast this call, start the holder detached "
+    "job it guards keeps running. For a lease that must outlast this call, start the holder detached "
     "(`setsid nohup flock <lock> -c 'docker wait <ctr>' > holder.log 2>&1 &`) and poll it "
     "in the foreground."
 )
 BACKGROUND_WAIT_ADVICE = (
-    "A wait runs in the FOREGROUND (sft-campaign skill, step 4): a campaign that put its "
-    "wait in a background task ended before its checkpoint was evaluated. If this turn "
+    "A wait runs in the FOREGROUND (sft-campaign skill, step 4). If this turn "
     "needs the result, re-issue this command without run_in_background, as one command "
     "that blocks until the completion marker exists, with the longest timeout the host "
     "allows (600000 ms here). If the work runs for hours, do not wait at all: report the "

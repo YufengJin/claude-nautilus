@@ -102,7 +102,8 @@ task is clearly robot-learning, open `dockerize-repo`: classification is its fir
 
 The conversation that took the request orchestrates. When the request needs one stage, work
 it there; when it needs several, delegate each stage to its own subagent, independent ones at
-the same time. Nesting is permitted. Where a stage cannot have a subagent, work it in the
+the same time. A stage *Routing* sends the conversation back to, such as `dockerize-repo`,
+counts as one. Nesting is permitted. Where a stage cannot have a subagent, work it in the
 current context, to the same criteria. `sft-campaign` says when a whole campaign is delegated.
 
 Pass a subagent paths, never findings, plus the standing rules, the failure rule above and
