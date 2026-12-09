@@ -3,7 +3,7 @@
   "schema_version": 1,
   "captured_at": "2026-04-27T06:28:51+00:00",
   "captured_from": {
-    "repo_path": "/mnt/ssd2T/yjin/tmp/openpi",
+    "repo_path": "/workspace/openpi",
     "inference_script": "scripts/serve_policy.py",
     "checkpoint_default": "physical-intelligence/pi0-libero"
   },

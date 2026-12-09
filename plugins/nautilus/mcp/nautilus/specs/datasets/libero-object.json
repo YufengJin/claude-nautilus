@@ -5,8 +5,8 @@
   "format": "robomimic_hdf5",
   "linked_benchmark": "libero",
   "url": "https://huggingface.co/datasets/yifengzhu-hf/LIBERO-datasets",
-  "download_cmd": "huggingface-cli download yifengzhu-hf/LIBERO-datasets --local-dir ~/localdisk/nautilus-test/dp-libero-train/libero_data",
-  "host_root": "/home/yjin/localdisk/nautilus-test/dp-libero-train/libero_data/libero_object",
+  "download_cmd": "huggingface-cli download yifengzhu-hf/LIBERO-datasets --local-dir /data/libero_data",
+  "host_root": "/data/libero_data/libero_object",
   "mount_point": "/data/libero_object",
   "loader": {
     "options": {

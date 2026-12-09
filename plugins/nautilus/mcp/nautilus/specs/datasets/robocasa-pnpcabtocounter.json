@@ -5,8 +5,8 @@
   "format": "robomimic_hdf5",
   "linked_benchmark": "robocasa",
   "url": "https://robocasa.ai/ (v0.1 single_stage/kitchen_pnp/PnPCabToCounter/2024-04-24)",
-  "download_cmd": "mkdir -p /home/yjin/datasets-local/robocasa/PnPCabToCounter && cp /mnt/cyberlab-nas/datasets/robocasa/v0.1/single_stage/kitchen_pnp/PnPCabToCounter/2024-04-24/demo_gentex_im128_randcams.hdf5 /home/yjin/datasets-local/robocasa/PnPCabToCounter/",
-  "host_root": "/home/yjin/datasets-local/robocasa/PnPCabToCounter",
+  "download_cmd": "mkdir -p /data/robocasa/PnPCabToCounter && cp <robocasa-v0.1-dataset-root>/single_stage/kitchen_pnp/PnPCabToCounter/2024-04-24/demo_gentex_im128_randcams.hdf5 /data/robocasa/PnPCabToCounter/",
+  "host_root": "/data/robocasa/PnPCabToCounter",
   "mount_point": "/workspace/opendm/data/robocasa",
   "loader": {
     "options": {

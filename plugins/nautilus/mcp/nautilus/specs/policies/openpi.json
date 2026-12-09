@@ -3,7 +3,7 @@
   "schema_version": 1,
   "captured_at": "2026-08-29T21:40:00+00:00",
   "captured_from": {
-    "repo_path": "/home/yjin/repos/robo-policy/openpi",
+    "repo_path": "/workspace/openpi",
     "inference_script": "scripts/serve_policy.py",
     "checkpoint_default": "gs://openpi-assets/checkpoints/pi05_base/params"
   },

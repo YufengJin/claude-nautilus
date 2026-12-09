@@ -3,7 +3,7 @@
  "schema_version": 2,
  "captured_at": "2026-04-26T19:12:40+00:00",
  "captured_from": {
-  "repo_path": "/home/yjin/repos/act",
+  "repo_path": "/workspace/act",
   "env_id": "sim_transfer_cube_scripted",
   "make_expr": "make_sim_env('sim_transfer_cube_scripted')",
   "verify_env_id": "sim_insertion_scripted",
