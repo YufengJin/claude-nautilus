@@ -43,8 +43,8 @@ and what was tried.
 
 ## Resolve the target from disk, never by asking
 
-Most requests name no path. "Fine-tune **this** policy on **my** dataset", "get **it**
-running", "evaluate **that** checkpoint" — every one of those is answerable by looking.
+Most requests name no path ("fine-tune **this** policy on **my** dataset"); each is
+answerable by looking.
 
 Look once, in one turn: run `bash "${CLAUDE_PLUGIN_ROOT}/skills/nautilus-router/scripts/look.sh"`
 in the working directory, then open the skill; route on its output, READMEs' opening lines
@@ -74,7 +74,7 @@ one.
 
 Users can also type `/nautilus:dockerize`, `/nautilus:benchmark`, `/nautilus:serve`,
 `/nautilus:train` or `/nautilus:eval` to open that job's skill (`/nautilus:eval` prepares
-both sides itself), and `/nautilus:registry` or `/nautilus:help`.
+both trees already on disk and clones none), and `/nautilus:registry` or `/nautilus:help`.
 
 ## Routing
 
@@ -111,6 +111,9 @@ counts as one. Nesting is permitted. Where a stage cannot have a subagent, work 
 current context, to the same criteria. `sft-campaign` says when a whole campaign is delegated.
 A turn whose answer needs a delegated stage ends only after that stage's subagent has
 reported, and its reply carries that report.
+
+Each stage's receipt names the context that ran it: `subagent`, or `main` for the
+conversation that took the request.
 
 Pass a subagent paths, never findings, plus the standing rules, the failure rule above and
 the source-pin rule below.

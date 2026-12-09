@@ -62,19 +62,21 @@ runnable example, worth reading once and not copied. Floors: `torch>=2.4`,
 
 ## Wiring
 
-The two frameworks have different entry-point shapes. PyTorch:
+Both frameworks take a *model factory*, called after seeding, so `seed` fixes the
+initial weights. PyTorch:
 
 ```python
 from train_lib.config import TrainCfg
 from train_lib.train  import train
 
+def build_model(): ...            # -> nn.Module
 def loss_fn(model, batch):        # -> scalar tensor
     ...
-train(model, loader, cfg, loss_fn)
+train(build_model, loader, cfg, loss_fn)
 ```
 
-JAX/Flax NNX takes a *model factory* and an iterator that never ends, and the loss
-takes an rng:
+JAX/Flax NNX's factory takes `rngs`, its data is an iterator that never ends, and
+the loss takes an rng:
 
 ```python
 from train_lib_jax.config_jax import JaxTrainCfg
@@ -90,7 +92,7 @@ train(build_model, data_iter(), cfg, loss_fn)
 Checkpoints go to `<out_dir>/<exp_name>/<step>/`, where `<step>` counts completed
 steps; `num_train_steps` sets the step count. `batch_size` is not applied: the loader or iterator decides it.
 
-**PyTorch.** Pass a model that is neither wrapped nor frozen. `train()` runs the
+**PyTorch.** The factory returns a model that is neither wrapped nor frozen. `train()` runs the
 mandatory order itself: `to(device)`, load `<pretrained_path>/model.safetensors`
 if set, `setup_finetune_mode`, then the DDP or FSDP2 wrap when `WORLD_SIZE` > 1.
 `finetune_mode` is `"full"`, `"freeze_backbone"` with `freeze_patterns`

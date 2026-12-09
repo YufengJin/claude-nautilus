@@ -22,9 +22,13 @@ you cannot guess it — say so and stop. Everything else you re-derive from disk
 
 A short report, not a transcript. Include, each as a literal value:
 
-- the repository path and the training entry point the skill wrote;
-- which path it took, A or B, and what settled each fact that decides it;
-- on Path A, the dataset spec path and the key pairing the mapper resolved;
+- the repository path and the training entry point: the script the skill wrote, or the
+  repo's own trainer;
+- which path it took (A with the trainer reading the data itself, A with a replaced loader,
+  or B), and what settled each fact that decides it;
+- the mount the trainer read the data from;
+- on Path A with a replaced loader, the dataset spec path and the key pairing the mapper
+  resolved;
 - the smoke result: the runner's JSON as printed, the `--max-steps` value, its exit code, and
   the first and last loss of that run;
 - each acceptance criterion of that path: its outcome, with the evidence if met, and every

@@ -333,7 +333,8 @@ def test_verify_without_the_image_exits_2_and_promotes_nothing(registry, docker)
         registry.fake.add("docker", "echo 'Error: No such image' >&2; exit 1")
         proc = registry.verify()
         assert "No such image" in proc.stderr
-        assert "build and verify octohub/demo:latest" in proc.stderr
+        assert "`docker pull octohub/demo:latest`" in proc.stderr
+        assert "build and verify" not in proc.stderr, "a rebuild cannot verify this entry"
     assert proc.returncode == 2
     assert registry.yaml.read_bytes() == before
 
@@ -494,3 +495,38 @@ def test_shell_gates_check_this_repo_from_any_directory(tmp_path, script, tool):
                           cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert f"{PLUGIN_ROOT}" in "\n".join(fake.calls())
+
+
+# ------------------------------------------------------------- what is shown
+
+def test_a_listing_shows_each_entrys_source_pin(registry):
+    """Which entries have a pin, and what it is, is answered by the listing alone."""
+    entries = yaml.safe_load(registry.yaml.read_text())["benchmarks"]
+    listing = json.loads(registry.run(registry.root / READ, "--json", "list", "--status", "any").stdout)
+    rows = listing["formatted_table"].splitlines()[2:]
+    assert len(rows) == len(entries)
+    for entry, row, short in zip(entries, rows, listing["benchmarks"]):
+        assert (short["github"], short["commit"]) == (entry["github"], entry["commit"])
+        assert row.split()[0] == entry["name"] and str(entry["commit"]) in row.split()
+
+
+def _scalar_lists(value):
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _scalar_lists(v)
+    elif isinstance(value, list):
+        if value and not any(isinstance(v, (dict, list)) for v in value):
+            yield value
+        for v in value:
+            yield from _scalar_lists(v)
+
+
+def test_a_spec_comes_with_a_printable_form_that_is_exactly_the_spec(registry):
+    named = [e["name"] for e in yaml.safe_load(registry.yaml.read_text())["benchmarks"] if e.get("spec")]
+    assert named
+    for name in named:
+        result = json.loads(registry.run(registry.root / READ, "--json", "spec", name).stdout)
+        text = result["formatted_spec"]
+        assert json.loads(text) == result["spec"]
+        for values in _scalar_lists(result["spec"]):
+            assert json.dumps(values, ensure_ascii=False) in text, "a list of scalars is one line"

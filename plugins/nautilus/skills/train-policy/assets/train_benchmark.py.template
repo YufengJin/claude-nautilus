@@ -90,13 +90,14 @@ def main():
     parser = argparse.ArgumentParser(description="nautilus train ({{POLICY_NAME}} on {{DATASET_NAME}})",
                                      allow_abbrev=False)
     parser.add_argument("--max-steps", type=int, default=None)
-    parser.add_argument("--output-dir", type=str, default="/tmp/nautilus-smoke")
+    parser.add_argument("--output-dir", type=str, default=None)
     args, rest = parser.parse_known_args()
 
     if args.max_steps is not None:
         os.environ["NAUTILUS_MAX_STEPS"] = str(args.max_steps)
-    os.environ["NAUTILUS_OUTPUT_DIR"] = args.output_dir
-    Path(args.output_dir).mkdir(parents=True, exist_ok=True)
+    if args.output_dir is not None:  # a trainer's own output option passes through in `rest`
+        os.environ["NAUTILUS_OUTPUT_DIR"] = args.output_dir
+        Path(args.output_dir).mkdir(parents=True, exist_ok=True)
 
     # 1. Inject the mapped dataloader factory into the policy's trainer module.
     factory_path = "{{P_DATALOADER_FACTORY}}"

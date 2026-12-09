@@ -361,6 +361,17 @@ def test_trainer_args_are_never_taken_for_the_scripts_own(rendered, tmp_path, ca
     assert "ARGV ['--out', 'a', '--max', 'b']" in capsys.readouterr().out
 
 
+# C.28b a trainer's own step and output options reach it, and the script makes no output dir of its own
+def test_the_trainers_own_step_and_output_options_pass_through(rendered, tmp_path, capsys):
+    made = []
+    rendered["Path"] = lambda p: type("P", (), {"mkdir": lambda self, **kw: made.append(p)})()
+    sys.argv += ["--policy.type=act", "--steps", "8", "--output_dir", str(tmp_path / "o")]
+    rendered["main"]()
+    assert f"ARGV ['--policy.type=act', '--steps', '8', '--output_dir', '{tmp_path / 'o'}']" \
+        in capsys.readouterr().out
+    assert made == []
+
+
 # C.29 the raw dataset's public methods are reachable, its fetch protocol is not:
 # a batched fetch or a pickled copy that reached it would skip the mapper
 def test_the_mapped_dataset_exposes_only_public_attributes(rendered):
@@ -397,11 +408,11 @@ def test_receipt_has_a_place_for_the_smoke_json_and_the_batch_size():
     assert '"NAUTILUS_BATCH_SIZE", "4"' in (rts.TEMPLATES_DIR / "train_benchmark.py.template").read_text()
 
 
-# C.31 the receipt's full-run command assumes no mount; it takes the smoke's entry script
+# C.31 the receipt's full-run command assumes no mount; it takes the command the smoke printed
 def test_receipt_command_hard_codes_no_mount():
     text = (rts.TEMPLATES_DIR / "train.md.template").read_text()
     assert re.findall(r"/workspace/\S+", text) == []
-    assert "{{ENTRY_SCRIPT}}" in text
+    assert "{{FULL_RUN_COMMAND}}" in text
 
 
 # C.32 the rendered script documents the repo mount and image dockerize-repo renders for that repo

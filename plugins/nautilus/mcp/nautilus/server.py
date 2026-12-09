@@ -39,7 +39,7 @@ def list_benchmarks(status: str | None = "verified", category: str | None = None
 
     Returns {count, benchmarks, formatted_table}. `benchmarks` holds the table's
     fields, as recorded, for each entry; lookup_benchmark returns an entry in
-    full, with its notes, commit and digest. A null `spec` means
+    full, with its notes, branch and digest. A null `spec` means
     get_benchmark_spec returns the reason there is none.
     """
     return registry.list_benchmarks(status, category)
@@ -73,7 +73,7 @@ def get_benchmark_spec(name: str) -> dict:
     lets a policy bind to the benchmark without a hand-written adapter.
 
     `name` is the `name` field of a registry entry, not a path. Returns
-    {found, spec} or {found: false, reason} -- and when the benchmark is
+    {found, spec, formatted_spec} or {found: false, reason} -- and when the benchmark is
     registered but deliberately ships no spec, the reason says so and
     `registered` is true.
     """

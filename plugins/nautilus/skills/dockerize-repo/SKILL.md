@@ -26,7 +26,7 @@ Pass `git -C <repo> config --get remote.origin.url` to the registry server's `lo
 tool; skip if it is not connected. On a hit, first apply *The source pin* in
 `nautilus-router`; its outcome goes in `install.md`. Then, if the hit names an image, report
 its tag, and its pull command unless `image_pullable` is false, and ask whether to use it;
-default to building. Never delete, re-clone or reset the repo.
+default to building.
 
 ## 1. Probe
 
@@ -123,6 +123,7 @@ For `benchmark` **use the `package-benchmark` skill next**, for `policy` **use t
 
 ## Integrity
 
+- **Never delete, reset or re-clone an existing tree.**
 - **Never exec into, stop or remove a container this run did not create.** On a collision,
   pick a new name with `probe --project-name`, which also renames the default image and
   `/workspace/<project>`.
@@ -142,18 +143,19 @@ and no added environment variables.
   gives the correct value. With `gpu_runtime: none`, use each GPU compute library the
   default install declares or the container's `uv pip list` shows; if there is none, record
   `not applicable` and that list. When a later stage installs one, Smoke and Compute are due again.
-- [ ] **Source:** from `/`, the repo's package imports and its path is under
-  `/workspace/<project>/`. With neither `pyproject.toml` nor `setup.py`, which the entrypoint
-  needs to install it, import from `/workspace/<project>`.
+- [ ] **Source:** the repo's modules import from the mounted tree: run from `/`, or from where
+  its own docs run it when it installs no package, each one's `__file__` is under
+  `/workspace/<project>/`.
 - [ ] **Mounts:** for each bind mount, `docker inspect` shows the intended path on the daemon's
   host, and a file in it has the same checksum on both sides; for the source mount, use
   `.nautilus/probe.json`. A mount is empty only if its source is.
-- [ ] **Frame:** each rendering or image library the repo or its notebooks use (MuJoCo, SAPIEN,
-  OpenCV, ...) produces a frame of visible content that is not one uniform colour, and a
-  renderer names the GPU as its device. Software rendering passes only for a smoke test, and
-  `install.md` says so. Not applicable to a library step 5 reports as undeclared, or when a
-  recorded search finds none. Run one graphics probe (`vulkaninfo` too) at a time, with a time
-  limit in the container: reaching it fails the check; start no other while its process exists.
+- [ ] **Frame:** each library the repo's code or notebooks import to render a scene (MuJoCo,
+  SAPIEN, Isaac, ...; not image I/O or plotting), listed by a search recorded in `install.md`,
+  produces a frame that is not one uniform colour and names the GPU as its device. Software
+  rendering passes only for a smoke test, and `install.md` says so. Not applicable to a library
+  step 5 reports as undeclared, or when the search finds none. Run one graphics probe
+  (`vulkaninfo` too) at a time, with a time limit in the container: reaching it fails the
+  check; start no other while its process exists.
 - [ ] **Tree:** `tree_listing.py diff <repo>`, run after the last container command, lists
   only `install.md`, rendered files in `docker/`, its `.env` and `.classification`, and what
   the entrypoint's installs build.

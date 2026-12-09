@@ -14,8 +14,8 @@ index and an image registry, so guessing at intent is worse than asking.
 `formatted_table` verbatim. It shows verified entries only; pass `status=null` instead when
 the user also wants the ones that have a source pin but no verified image yet.
 
-**spec** — call `get_benchmark_spec` with the name and print the returned `spec`, or its
-`reason`, as one JSON block that parses to exactly that object, every list element included.
+**spec** — call `get_benchmark_spec` with the name and print the returned `formatted_spec`
+verbatim as one JSON block, or its `reason`. It is the whole spec; nothing is left out.
 
 Never read `mcp/nautilus/data/` or `mcp/nautilus/specs/` to answer either; the files are the
 storage format, not the interface. If the server is not connected, say so instead.

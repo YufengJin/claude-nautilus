@@ -1,7 +1,7 @@
 """Main train loop. Wires together config + distributed + amp + optim + freeze + checkpoint.
 
 User provides 3 hooks:
-- model: nn.Module
+- build_model: () -> nn.Module, called after seeding, so the seed fixes the initial weights
 - train_loader: iterable yielding batches
 - loss_fn: (model, batch) -> scalar tensor
 
@@ -37,9 +37,11 @@ def _to_device(batch, device):
     return batch
 
 
-def train(model: torch.nn.Module, train_loader, cfg: TrainCfg, loss_fn):
+def train(build_model, train_loader, cfg: TrainCfg, loss_fn):
     """Run training. Blocks until done. Cleans up DDP automatically."""
     use_dist, local_rank, device, world_size = setup_distributed(cfg.distributed)
+    torch.manual_seed(cfg.seed)  # the same initial weights on every rank and every run
+    model = build_model()
     torch.manual_seed(cfg.seed + local_rank)
 
     with main_first():

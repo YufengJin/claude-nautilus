@@ -10,14 +10,14 @@ observation/action spec where they exist. It is a convenience, never a gate.
 |---|---|---|
 | `list_benchmarks` | `status` (default `"verified"`, `null` for all), `category` | `{count, benchmarks, formatted_table}` |
 | `lookup_benchmark` | `name_or_url` | `{found: true, benchmark, match_type}`, plus `image_hint` when `image_pullable` is false; or `{found: false, reason}` |
-| `get_benchmark_spec` | `name` | `{found: true, spec}` or `{found: false, reason}`, the latter with `registered: true` when the entry exists |
+| `get_benchmark_spec` | `name` | `{found: true, spec, formatted_spec}` or `{found: false, reason}`, the latter with `registered: true` when the entry exists |
 
 These are the only tools. A policy's compatibility with a benchmark is decided per connection
 by the policy-websocket handshake, not by a stored list.
 
 `formatted_table` is a pre-rendered fixed-width table, and the literal string `(empty)` when
 there are no rows. Prefer it when showing a listing to a person; read `benchmarks`, which holds
-the same fields per entry, when you need one. Every other field — notes, pin, digest, `build` —
+the same fields per entry, when you need one. Every other field — notes, branch, digest, `build` —
 comes from `lookup_benchmark` with the entry's name.
 
 `category` matching is case-insensitive; the values in use are `il`, `rl` and `mixed`.

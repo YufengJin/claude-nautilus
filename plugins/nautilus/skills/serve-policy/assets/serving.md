@@ -1,7 +1,7 @@
 # Serving <POLICY>
 
 What was generated, what contract it publishes, and the evidence that it works.
-Written by the nautilus `serve-policy` skill. English only.
+Written by the nautilus `serve-policy` skill, run in context `<subagent or main>`. English only.
 
 ## Run it
 

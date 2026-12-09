@@ -56,5 +56,4 @@ if __name__ == "__main__":
         wandb_enabled=False,
     )
     setup_distributed(cfg.distributed)    # before make_loader, which shards by rank
-    model = build_model()
-    train(model, make_loader(cfg.batch_size), cfg, loss_fn)
+    train(build_model, make_loader(cfg.batch_size), cfg, loss_fn)

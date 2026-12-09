@@ -16,7 +16,8 @@ Both files are written whether or not the run passed.
 ## `history.md`
 
 1. **Header** — benchmark name, repo commit, the source-pin outcome, the
-   image tag, timestamp, and the plugin's own commit.
+   image tag, timestamp, the plugin's own commit, and the context that ran the
+   stage (`subagent` or `main`).
 2. **Classification** — the main criterion with the file and line that decided it, the
    eight-row auxiliary table with per-row evidence, the total, the verdict, and any user
    override marked as such.

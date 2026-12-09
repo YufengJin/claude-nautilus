@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -208,3 +209,91 @@ def test_assert_ckpt_saved_ignores_unrelated_files(tmp_path):
         with pytest.raises(rs.SmokeFailure) as exc_info:
             rs.assert_ckpt_saved("c", str(out), marker=marker)
     assert exc_info.value.stage == "ckpt_save"
+
+
+# F.17 a trainer configured on its command line keeps its own options, loop and checkpoint format
+CLI_TRAINER = """\
+import argparse, pathlib
+p = argparse.ArgumentParser()
+p.add_argument("--policy.type", required=True)
+p.add_argument("--steps", type=int, required=True)
+p.add_argument("--output_dir", required=True)
+a = p.parse_args()
+out = pathlib.Path(a.output_dir)
+out.mkdir(parents=True)  # refuses a directory that already exists
+for step in range(a.steps):
+    print(f"step:{step} loss:{1 / (step + 1):.3f}")
+ckpt = out / "checkpoints" / f"{a.steps:06d}" / "pretrained_model" / "model.safetensors"
+ckpt.parent.mkdir(parents=True)
+ckpt.write_bytes(b"x")
+"""
+
+
+def _smoke(tmp_path, *args):
+    fake = FakeBin(tmp_path)
+    fake.add("docker", 'shift 2; exec "$@"')
+    trainer = tmp_path / "trainer.py"
+    trainer.write_text(CLI_TRAINER)
+    proc = run_cli("lib/train-generator/run_smoke.py", "--container", "c", "--framework", "pytorch",
+                   "--entry-script", trainer, "--output-dir", tmp_path / "out",
+                   "--log-dir", tmp_path / "logs", "--step-flag=--steps",
+                   "--output-flag=--output_dir", *args, "--", "--policy.type=act", env=fake.env())
+    return trainer, json.loads(proc.stdout), proc
+
+
+def test_a_trainer_with_required_arguments_runs_on_its_own_step_and_output_options(tmp_path):
+    trainer, verdict, proc = _smoke(tmp_path)
+    assert (proc.returncode, verdict["ok"], verdict["loss_count"]) == (0, True, 8), proc.stderr
+    assert verdict["ckpt_path"] == str(
+        tmp_path / "out/checkpoints/000008/pretrained_model/model.safetensors")
+    assert verdict["command"] == (f"python3 {trainer} --policy.type=act --steps 8 "
+                                  f"--output_dir {tmp_path / 'out'}")
+    assert not (tmp_path / "out.nautilus-smoke-start").exists(), "the run's reference file is removed"
+
+
+# F.18 a probe records the run; the command a longer run reuses is the trainer's own
+PROBE = """\
+import pathlib, runpy, sys
+pathlib.Path(sys.argv[0]).with_suffix(".argv").write_text("\\n".join(sys.argv[1:]))
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def test_the_printed_command_is_the_trainers_even_when_a_probe_ran_it(tmp_path):
+    probe = tmp_path / "probe.py"
+    probe.write_text(PROBE)
+    trainer, verdict, proc = _smoke(tmp_path, "--probe", probe)
+    assert (proc.returncode, verdict["ok"]) == (0, True), proc.stderr
+    assert probe.with_suffix(".argv").read_text().split("\n") == verdict["command"].split()[1:]
+    assert verdict["command"].startswith(f"python3 {trainer} ") and "probe" not in verdict["command"]
+
+
+# F.19 a trainer configured by `key=value` overrides (Hydra) takes both values in the same word
+KEY_VALUE_TRAINER = """\
+import pathlib, sys
+cfg = dict(arg.split("=", 1) for arg in sys.argv[1:])  # a word without `=` fails here
+for step in range(int(cfg["training.max_steps"])):
+    print(f"loss: {1 / (step + 1):.3f}")
+out = pathlib.Path(cfg["hydra.run.dir"])
+out.mkdir(parents=True, exist_ok=True)
+(out / "ckpt.pt").write_bytes(b"x")
+"""
+
+
+def test_a_key_value_trainer_runs_on_its_own_overrides_and_its_command_reruns(tmp_path):
+    fake = FakeBin(tmp_path)
+    fake.add("docker", 'shift 2; exec "$@"')
+    trainer = tmp_path / "train.py"
+    trainer.write_text(KEY_VALUE_TRAINER)
+    proc = run_cli("lib/train-generator/run_smoke.py", "--container", "c", "--framework", "pytorch",
+                   "--entry-script", trainer, "--output-dir", tmp_path / "out",
+                   "--log-dir", tmp_path / "logs", "--step-flag=training.max_steps=",
+                   "--output-flag=hydra.run.dir=", env=fake.env())
+    verdict = json.loads(proc.stdout)
+    assert (proc.returncode, verdict["ok"], verdict["loss_count"]) == (0, True, 8), proc.stderr
+    assert verdict["command"] == (f"python3 {trainer} training.max_steps=8 "
+                                  f"hydra.run.dir={tmp_path / 'out'}")
+    rerun = subprocess.run(shlex.split(verdict["command"].replace("python3", sys.executable, 1)),
+                           capture_output=True, text=True)
+    assert rerun.returncode == 0 and rerun.stdout.count("loss:") == 8, rerun.stderr

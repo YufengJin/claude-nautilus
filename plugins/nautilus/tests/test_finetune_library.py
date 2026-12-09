@@ -108,7 +108,7 @@ def test_pytorch_trains_exactly_its_parameters_saves_and_resumes(
 
     def run(**kw):
         model = pt.Net()
-        pt.train.train(model, pt.data, dataclasses.replace(cfg, **kw), pt.loss_fn)
+        pt.train.train(lambda: model, pt.data, dataclasses.replace(cfg, **kw), pt.loss_fn)
         return model
 
     model = run()
@@ -131,12 +131,31 @@ def test_pytorch_trains_exactly_its_parameters_saves_and_resumes(
 
 def test_pytorch_logs_the_learning_rate_it_used(pt, capsys):
     schedule = pt.config.LRCfg()
-    pt.train.train(pt.Net(), pt.data, dataclasses.replace(pt.cfg, lr_schedule=schedule),
+    pt.train.train(pt.Net, pt.data, dataclasses.replace(pt.cfg, lr_schedule=schedule),
                    pt.loss_fn)
     step0 = next(line for line in capsys.readouterr().out.splitlines()
                  if line.startswith("step=0 "))
     logged = float(dict(f.split("=") for f in step0.split())["lr"])
     assert logged == pytest.approx(schedule.peak_lr / (schedule.warmup_steps + 1), rel=1e-3)
+
+
+def test_the_seed_fixes_the_initial_weights(pt):
+    """Two runs with one seed start from the same weights, whatever the caller drew before."""
+    import torch
+
+    starts = []
+
+    def build():
+        net = torch.nn.Linear(4, 2)
+        starts.append({k: v.clone() for k, v in net.state_dict().items()})
+        return net
+
+    for drawn in (1, 2):
+        torch.manual_seed(drawn)
+        pt.train.train(build, pt.data, dataclasses.replace(pt.cfg, exp_name=f"run{drawn}"),
+                       pt.loss_fn)
+    assert len(starts) == 2
+    assert all(torch.equal(starts[0][k], starts[1][k]) for k in starts[0])
 
 
 def test_lora_parameters_are_created_on_the_base_layers_device(pt):
@@ -151,7 +170,7 @@ def test_one_process_fsdp2_keeps_the_configured_precision(pt, monkeypatch):
     asked = []
     make = pt.train.make_amp_context
     monkeypatch.setattr(pt.train, "make_amp_context", lambda p: asked.append(p) or make("fp32"))
-    pt.train.train(pt.Net(), pt.data,
+    pt.train.train(pt.Net, pt.data,
                    dataclasses.replace(pt.cfg, distributed="fsdp2", precision="bf16"),
                    pt.loss_fn)
     assert asked == ["bf16"]
@@ -162,7 +181,7 @@ def test_a_killed_dcp_save_is_not_resumed_from(pt, tmp_path, monkeypatch):
     import torch.distributed.checkpoint as dcp
 
     cfg = dataclasses.replace(pt.cfg, distributed="fsdp2", num_train_steps=2)
-    pt.train.train(pt.Net(), pt.data, cfg, pt.loss_fn)
+    pt.train.train(pt.Net, pt.data, cfg, pt.loss_fn)
 
     def killed(state, *, checkpoint_id):
         Path(checkpoint_id).mkdir()
@@ -244,14 +263,13 @@ def loss_fn(model, batch):
     return ((out - batch[1]) ** 2).mean()
 
 torch.manual_seed(0)
-model = Net()
 data = [(torch.randn(8, 8), torch.randn(8, 2)) for _ in range(2)]
 cfg = TrainCfg(exp_name="run", out_dir=pathlib.Path(out), num_train_steps=4, save_interval=2,
                log_interval=1, precision="fp32", distributed=strategy, wandb_enabled=False,
                lr_schedule=LRCfg(warmup_steps=2, peak_lr=1e-2, decay_steps=10))
 if resume == "resume":
     cfg = dataclasses.replace(cfg, resume=True, num_train_steps=6)
-lib.train(model, data, cfg, loss_fn)
+lib.train(Net, data, cfg, loss_fn)
 """
 
 

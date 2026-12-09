@@ -1,6 +1,6 @@
 # {{PROJECT_NAME}} — Install Recipe
 
-Minimum commands to reproduce this container from a fresh clone. Written by the `dockerize-repo` skill.
+Minimum commands to reproduce this container from a fresh clone. Written by the `dockerize-repo` skill, run in context `{{CONTEXT}}` (`subagent` or `main`).
 
 ## Host prerequisites
 

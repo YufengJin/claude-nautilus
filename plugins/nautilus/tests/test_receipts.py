@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def base_ctx():
         "POLICY_NAME": "openpi",
         "DATASET_NAME": "maniskill-pickcube-rgbd",
         "TIMESTAMP": "2026-05-03T12:00:00Z",
+        "CONTEXT": "subagent",
         "PATH": "A",
         "PATH_EVIDENCE": "1: src/openpi/training/train.py:10; 2: train.py:12; 3: config.py:40",
         "MODE": "benchmark-native",
@@ -53,8 +55,9 @@ def base_ctx():
         "DURATION_S": "42.7",
         "STDERR_TAIL": "(no errors)",
         "CKPT_PATH": "/tmp/nautilus-smoke/model.pt",
-        "ENTRY_SCRIPT": "/workspace/naut-proj/scripts/finetune.py",
-        "RUN_OUTPUT_DIR": "/workspace/naut-proj/ckpts/run",
+        "FULL_RUN_COMMAND": shlex.join(rs.assemble_smoke_cmd(
+            "pytorch", "/workspace/naut-proj/scripts/finetune.py", max_steps=100000,
+            output_dir="/workspace/naut-proj/ckpts/run")),
         "POST_BUILD_INSTALL": "uv pip install 'lerobot[dataset]'",
     }
 
@@ -91,12 +94,13 @@ def test_train_md_includes_detach_cmd(base_ctx):
     assert "--max-steps 100000" in rendered
 
 
-# H.5 the full run is the smoke's own command, only --max-steps and --output-dir changed
-def test_train_md_full_run_is_the_smoke_command(base_ctx):
-    rendered = _substitute((TEMPLATES / "train.md.template").read_text(), base_ctx)
-    smoke = rs.assemble_smoke_cmd("pytorch", base_ctx["ENTRY_SCRIPT"], max_steps=100000,
-                                  output_dir=base_ctx["RUN_OUTPUT_DIR"])
-    assert " ".join(smoke) in rendered
+# H.5 the full run is the trainer command the smoke printed, never a probe's, two values changed
+def test_train_md_full_run_is_the_command_the_smoke_printed(base_ctx):
+    text = (TEMPLATES / "train.md.template").read_text()
+    section = text.split("## How to run full training")[1].split("## Caveats")[0]
+    assert "the smoke JSON's `command`" in section
+    assert '"{{FULL_RUN_COMMAND}} > /tmp/nautilus-train.log 2>&1"' in section
+    assert base_ctx["FULL_RUN_COMMAND"] in _substitute(text, base_ctx)
 
 
 # H.6 an install made in the container after the image build is in the receipt

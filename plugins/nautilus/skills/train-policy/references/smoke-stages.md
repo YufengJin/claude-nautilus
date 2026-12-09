@@ -30,9 +30,10 @@ deliberately does not assert one.
 
 ## What the rendered script passes on
 
-It parses `--max-steps` and `--output-dir`, exports them as `NAUTILUS_MAX_STEPS`
-and `NAUTILUS_OUTPUT_DIR`, and passes every other argument through to the trainer.
-The output directory reaches the trainer only as that variable.
+It parses `--max-steps` and `--output-dir` when given, exports them as
+`NAUTILUS_MAX_STEPS` and `NAUTILUS_OUTPUT_DIR`, and passes every other argument through
+to the trainer, its own step-limit and output options included. `--output-dir` reaches
+the trainer only as that variable.
 
 - **Default mode** appends `--max-steps <n>` to the trainer's argv, then
   `training.pre_instantiate_argv`: argv the trainer needs before it builds the

@@ -48,6 +48,7 @@ TABLE_HEADERS = (
     "spec",
     "verified_at",
     "github",
+    "commit",
 )
 
 
@@ -173,6 +174,19 @@ def format_table(headers: list[str], rows: list[list[Any]]) -> str:
     return "\n".join(out)
 
 
+def format_spec(value: Any, depth: int = 0) -> str:
+    """JSON that parses back to `value`, with every list of scalars on one line."""
+    pad = "  " * depth
+    if isinstance(value, dict) and value:
+        items = [f"{pad}  {json.dumps(k, ensure_ascii=False)}: {format_spec(v, depth + 1)}"
+                 for k, v in value.items()]
+        return "{\n" + ",\n".join(items) + f"\n{pad}}}"
+    if isinstance(value, list) and any(isinstance(v, (dict, list)) for v in value):
+        items = [f"{pad}  {format_spec(v, depth + 1)}" for v in value]
+        return "[\n" + ",\n".join(items) + f"\n{pad}]"
+    return json.dumps(value, ensure_ascii=False)
+
+
 # ----------------------------------------------------------------- the queries
 
 def list_benchmarks(status: str | None = "verified", category: str | None = None) -> dict:
@@ -280,7 +294,7 @@ def get_benchmark_spec(name: str) -> dict:
         spec = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return {"found": False, "registered": True, "reason": f"{path.name} is not valid JSON: {exc}"}
-    return {"found": True, "spec": spec}
+    return {"found": True, "spec": spec, "formatted_spec": format_spec(spec)}
 
 
 # ------------------------------------------------------------------------ CLI
@@ -324,7 +338,7 @@ def _main(argv: list[str] | None = None) -> int:
         if args.cmd == "spec":
             result = get_benchmark_spec(args.name)
             if result["found"]:
-                print(json.dumps(result if args.json else result["spec"], indent=2))
+                print(json.dumps(result, indent=2) if args.json else result["formatted_spec"])
                 return 0
             if args.json:
                 print(json.dumps(result, indent=2))

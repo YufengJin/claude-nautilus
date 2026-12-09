@@ -163,7 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     except subprocess.CalledProcessError as e:
         print(f"[error] `docker image inspect {image_tag}` failed:\n"
               f"{e.stderr.strip() if e.stderr else ''}\n"
-              f"        build and verify {image_tag} on this host first.", file=sys.stderr)
+              f"        verify where {image_tag} was pushed from, or here after "
+              f"`docker pull {image_tag}`; a rebuild is another image.", file=sys.stderr)
         return 2
 
     digest = (_read_field(lines, start, end, "image_digest") or "").strip("'\"")
