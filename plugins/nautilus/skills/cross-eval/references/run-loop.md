@@ -27,6 +27,18 @@ from a container or from the host. That is the namespace `pick_endpoint.py` chec
 port it returns is the one to pass as `PORT=`. Set `HOST=0.0.0.0` only when the client is
 on a bridge network or another machine; that exposes the port.
 
+The client's `--log-dir <run dir>` is the run directory itself, wherever the client runs,
+so its results and trace land there as written, never copied in from elsewhere. A client
+in a container therefore runs in one it starts for the purpose, under a project of its own,
+with the run directory mounted at the same path:
+
+```
+docker compose -p <name>-client -f <bench>/docker/docker-compose.headless.yaml run --rm \
+  -v <run dir on the daemon's host>:<run dir> <service> <client command>
+```
+
+On the daemon's host the two paths are the same.
+
 ## Bringing a side up without touching anything else
 
 Run `scripts/pick_endpoint.py --name <base>` with the compose file's `container_name` as

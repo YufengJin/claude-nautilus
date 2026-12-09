@@ -48,9 +48,10 @@ see A2 and A4 in `references/path-a.md`.
 - Use only containers this session started; never commit an install made in one,
   and the receipt names each.
 - **Never install the benchmark package in the policy container, and never fetch a
-  dataset yourself**: print its download command for the user. The data is
-  bind-mounted from the host; *the mount* is where the container sees it: the
-  dataset spec's `mount_point`, or else the path the trainer's arguments give it.
+  dataset yourself**: print its download command for the user. On every route you
+  bind-mount the data from the host into each container you start; *the mount* is
+  where the container sees it: the dataset spec's `mount_point`, or else the path
+  the trainer's arguments give it.
 - **Never edit a rendered script**; a re-render overwrites it. Change a spec or
   `loader.options` instead.
 - Apply *The source pin* in `nautilus-router` to the benchmark that supplied the

@@ -107,3 +107,20 @@ def test_train_md_full_run_is_the_command_the_smoke_printed(base_ctx):
 def test_train_md_names_installs_made_after_the_build(base_ctx):
     rendered = _substitute((TEMPLATES / "train.md.template").read_text(), base_ctx)
     assert base_ctx["POST_BUILD_INSTALL"] in rendered
+
+
+# Every delegated stage's receipt names the context that ran it (nautilus-router, *Delegation*).
+RECEIPTS = [
+    "dockerize-repo/assets/install.md.template",
+    "package-benchmark/references/receipts.md",  # the history.md header
+    "serve-policy/assets/serving.md",
+    "train-policy/assets/train.md.template",
+    "cross-eval/assets/cross-eval-summary.md.template",
+    "sft-campaign/references/identity-and-coverage.md",  # the campaign.md lines
+]
+
+
+@pytest.mark.parametrize("receipt", RECEIPTS)
+def test_every_stage_receipt_names_the_context_that_ran_it(receipt):
+    text = " ".join((PLUGIN_ROOT / "skills" / receipt).read_text().split())
+    assert re.search(r"context\W[^.]{0,40}subagent\W+or\W+main", text, flags=re.IGNORECASE)

@@ -80,7 +80,8 @@ starting a side.
    stage is `handshake` and the output its evidence. The probe holds a session: let it
    exit before the client starts.
 4. **Run the client** at the sizing you were given. Append its output to that log and to
-   its own `<run dir>/client.<timestamp>.log`; pass `run_eval.py --log-dir <run dir>`.
+   its own `<run dir>/client.<timestamp>.log`; pass `--log-dir <run dir>`, that very
+   path wherever the client runs.
 5. **Collect.** Copy the attempt's logs to `<run dir>/run.final.log` and `client.final.log`,
    run the command below and print its line. Leave both sides running.
 6. **Check the wiring trace** (Timing names it): `scripts/check_trace.py <trace>` reports a

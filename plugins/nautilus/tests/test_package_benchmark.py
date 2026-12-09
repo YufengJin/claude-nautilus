@@ -57,10 +57,14 @@ class ChunkQueue:
         return row
     def must_go(self): return self.rows is None or not len(self.rows)
     def clear(self): self.rows = self.ens = None
+# WINDOW="<camera T>,<state T>" negotiates those windows; every request prints what it sent.
+T_IMG, T_STATE = (int(n) for n in os.environ.get("WINDOW", "1,1").split(","))
 class PolicyClient:
     def __init__(self, addr, **kw):
+        camera = NS(source="pixels.top", T=T_IMG, codec="raw", tag=NS(describe=lambda: "stub"))
         self.contract = NS(
-            policy=NS(id="stub", checkpoint=None), obs_spec=NS(cameras={}),
+            policy=NS(id="stub", checkpoint=None),
+            obs_spec=NS(cameras={"image": camera}, state={"state": NS(source="qpos", T=T_STATE)}),
             action_spec=NS(dim=2, horizon=8, dt=0.05, space="x", merge=MERGE,
                            recommended_execute_horizon=3))
         self.queries = self.served = 0
@@ -69,10 +73,14 @@ class PolicyClient:
     def __exit__(self, *exc): return False
     def reset(self, **kw):
         if not os.environ.get("LEAK"): self.served = 0
-    def get_action(self, values):
+    def get_action(self, values, t=None):
         if self.queries == int(os.environ.get("FAIL_AT", -1)):
             raise PolicyWebsocketError("INFER_FAILED: boom")
         n = CHUNKS[min(self.queries, len(CHUNKS) - 1)]
+        image, state = np.asarray(values["images"]["pixels.top"]), np.asarray(values["state"]["qpos"])
+        print("AT", t)
+        print("SENT", image.shape, image[..., 0, 0, 0].tolist(),
+              state.shape, state[..., 0].astype(int).tolist())
         self.queries += 1
         self.served += 1
         print("QUERY", n)
@@ -90,7 +98,7 @@ class Env:
         frame = np.zeros((3, 4, 6), np.uint8)
         frame[0, 0] = 10 + self.t
         frame[2, 3] = 100
-        return {"pixels": {"top": frame}, "qpos": np.zeros(2, np.float32)}
+        return {"pixels": {"top": frame}, "qpos": np.full(2, self.t, np.float32)}
     def reset(self, seed=None): return self._obs(), {}
     def step(self, action):
         self.t += 1
@@ -186,6 +194,30 @@ def test_each_request_is_followed_by_its_own_rows_only(run_eval, merge):
     log = [line.split()[0] for line in proc.stdout.splitlines() if line.startswith(("QUERY", "STEP"))]
     executed = [len(run.split()) for run in " ".join(log).split("QUERY")[1:]]
     assert executed == [3, 2, 3, 1, 1]
+
+
+def test_each_request_carries_the_environment_step_of_its_observation(run_eval):
+    proc, _ = run_eval("--max-steps", "7")  # three rows per chunk
+    assert proc.returncode == 0, proc.stderr
+    assert [line for line in proc.stdout.splitlines() if line.startswith("AT")] == [
+        "AT 0", "AT 3", "AT 6"]
+
+
+@pytest.mark.parametrize("window, sent", [
+    ("1,1", ["(3, 4, 6) 10 (2,) 0", "(3, 4, 6) 13 (2,) 3"]),
+    ("3,1", ["(3, 3, 4, 6) [10, 10, 10] (2,) 0", "(3, 3, 4, 6) [11, 12, 13] (2,) 3"]),
+    ("2,3", ["(2, 3, 4, 6) [10, 10] (3, 2) [0, 0, 0]", "(2, 3, 4, 6) [12, 13] (3, 2) [1, 2, 3]"]),
+])
+def test_each_input_gets_the_window_it_negotiated_from_its_own_episode(run_eval, tmp_path,
+                                                                       window, sent):
+    # After step t of an episode the frame carries 10 + t and the state t. Three rows run
+    # per chunk, so each episode asks at steps 0 and 3, and starts again from step 0.
+    proc, _ = run_eval("--max-steps", "4", "--episodes", "2", WINDOW=window)
+    assert proc.returncode == 0, proc.stderr
+    assert [line for line in proc.stdout.splitlines() if line.startswith("SENT")] == [
+        f"SENT {line}" for line in sent * 2]
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["timing"], report["session"], code) == ({"verdict": "met"}, {"verdict": "met"}, 0)
 
 
 def test_save_video_writes_a_nested_camera_as_top_down_rgb(run_eval):

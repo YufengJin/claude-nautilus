@@ -36,9 +36,9 @@ steps in order, and write nothing in `<repo>` until both hold:
 - In the container, once `/tmp/entrypoint_done` exists, `import <pkg>` works. If it is down,
   start it from `<repo>/docker/docker-compose.headless.yaml`, always with `-p <slug>`.
 
-If not, do as *Routing* says; never regenerate `docker/` here. Only services from that compose
-file are yours: never exec into, stop or remove a container this session did not create; on a
-name collision pick another name.
+If not, do as *Routing* in `nautilus-router` says; never regenerate `docker/` here. Only
+services from that compose file are yours: never exec into, stop or remove a container this
+session did not create; on a name collision pick another name.
 
 Apply *The source pin* in `nautilus-router`; its outcome, or that there is no entry, goes in
 `history.md`.

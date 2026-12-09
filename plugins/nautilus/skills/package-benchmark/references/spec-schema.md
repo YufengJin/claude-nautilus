@@ -43,7 +43,9 @@ action dimension differs, the spec describes one scene rather than the benchmark
 stop rather than picking one. Set `provenance.cross_task_verified` to `true` only once the
 second task has been built and stepped.
 
-**One task.** The cross-check is not applicable only when the list in *Tasks* below, printed
+### One task
+
+The cross-check is not applicable only when the list in *`tasks`* below, printed
 by the benchmark's own code, has exactly one entry; a second task that exists but cannot be
 built leaves it unmet. Put that command and its output in `history.md`, set both `verify_*`
 fields to `null` and `cross_task_verified` to `false`, and run the block again on that task in

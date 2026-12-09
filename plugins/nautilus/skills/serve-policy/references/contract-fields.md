@@ -79,7 +79,9 @@ loopback. JPEG changes the pixels the model receives.
 
 `T > 1` means every array reaches `get_action` as `(B, T, ...)` with `t = 0` the
 oldest frame and `t = -1` the current one. Only ask for it if the model really
-consumes a window; the client then has to keep one.
+consumes a window. The generated benchmark client sends the last T observations
+of the current episode; until the episode has T, its first observation fills the
+oldest places.
 
 ## `StateSpec`
 
@@ -119,10 +121,10 @@ and never send `""`.
 | `space` | yes | free-form but stable, e.g. `osc_pose_delta`, `joint_position_abs`, `joint_velocity`, `eef_delta_rpy` |
 | `dtype` | default `<f4` | |
 | `unnorm_key` | **write it** | the de-normalisation statistics identity in the OpenVLA sense, or `None` when the model emits physical units unconditionally |
-| `low`, `high` | **write them** | `(D,)` advisory bounds in the units of `layout`, or `None` |
+| `low`, `high` | **write them** | `(D,)` advisory bounds in the units of `layout`: the training data's range where its statistics state one, `None` only where none does |
 | `recommended_execute_horizon` | **write it** | leading rows the client should execute before asking again, `1..horizon` |
 | `merge` | **write it** | how the client blends a new chunk with the un-executed tail |
-| `layout` | **write it** | ordered slots, as for state, each naming its unit: `references/obs-action-mapping.md`, *Units* |
+| `layout` | **write it** | ordered slots, as for state, each naming its unit: `references/obs-action-mapping.md`, *Actions* |
 | `name` | fixed | `"actions"` in version 1 |
 
 `horizon` and `recommended_execute_horizon` are different numbers. Take the

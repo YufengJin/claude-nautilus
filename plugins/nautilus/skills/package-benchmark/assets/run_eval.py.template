@@ -14,6 +14,10 @@ script. For each input the policy asks for, the client compares a frame's shape
 and dtype, or a state's width, with them; it cannot tell whether a declared
 origin, colour or slot order is true.
 
+An input the contract negotiated with a window `T > 1` gets the last T
+observations of the current episode, oldest first. Until an episode has T, its
+first observation fills the oldest places.
+
 Example
 -------
     # one terminal: a random policy built from the same spec
@@ -163,6 +167,30 @@ def short_floats(values: Any) -> list[Any]:
     """float32 values as their shortest decimals, which keeps the trace small."""
     array = np.asarray(values, dtype=np.float32)
     return [short_floats(row) for row in array] if array.ndim > 1 else [float(str(v)) for v in array]
+
+
+def observe(raw_obs: Any) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """`extract`, copied, so a buffer the environment reuses cannot change history."""
+    images, state = extract(raw_obs)
+    return ({k: np.array(v) for k, v in images.items()},
+            {k: np.array(v) for k, v in state.items()})
+
+
+def windowed(history: list[Any], window: dict[str, int]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The current observation, each input with a window `T > 1` as a `(T, ...)` stack.
+
+    `history` is this episode's latest observations, oldest first; until it
+    holds T, the episode's first one fills the oldest places.
+    """
+    def last(group: int, key: str, size: int) -> np.ndarray:
+        frames = [history[0]] * (size - len(history)) + history[-size:]
+        return np.stack([frame[group][key] for frame in frames])
+
+    return tuple(
+        {key: last(group, key, window[key]) if window.get(key, 1) > 1 else value
+         for key, value in history[-1][group].items()}
+        for group in (0, 1)
+    )
 
 
 def step_env(env: Any, action: np.ndarray) -> tuple[Any, float, bool, bool, Any]:
@@ -326,6 +354,10 @@ def run(args: argparse.Namespace) -> int:
             # per query for every negotiated spec.
             queue = ChunkQueue(merge=action_spec.merge)
             execute_rows = action_spec.recommended_execute_horizon
+            window = {inp.source: inp.T
+                      for group in (contract.obs_spec.cameras, contract.obs_spec.state)
+                      for inp in group.values()}
+            depth = max([1, *window.values()])
             trace("contract", merge=action_spec.merge, env_dim=env_dim)
 
             # Tasks outer, episodes inner. `--episodes` is PER TASK, so a
@@ -349,13 +381,14 @@ def run(args: argparse.Namespace) -> int:
                     trace("reset", episode=index + 1, session=client.session_id)
                     queue.clear()
                     rows_since_query = 0
+                    history = [observe(raw)]
                     while steps < max_steps:
                         if rows_since_query >= execute_rows or queue.must_go():
-                            images, state = extract(raw)
+                            images, state = windowed(history, window)
                             values: dict[str, Any] = {"images": images, "state": state}
                             if language:
                                 values["language"] = language
-                            chunk = client.get_action(values)
+                            chunk = client.get_action(values, t=steps)
                             requests += 1
                             sessions.add(client.session_id)
                             if requests <= TRACED_REQUESTS:
@@ -373,6 +406,7 @@ def run(args: argparse.Namespace) -> int:
                         total_reward += reward
                         steps += 1
                         rows_since_query += 1
+                        history = [*history, observe(raw)][-depth:]
                         if args.save_video and video_key:
                             frames.append(extract(raw)[0][video_key])
                         if terminated or truncated:

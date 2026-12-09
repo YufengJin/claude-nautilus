@@ -147,8 +147,8 @@ and no added environment variables.
   its own docs run it when it installs no package, each one's `__file__` is under
   `/workspace/<project>/`.
 - [ ] **Mounts:** for each bind mount, `docker inspect` shows the intended path on the daemon's
-  host, and a file in it has the same checksum on both sides; for the source mount, use
-  `.nautilus/probe.json`. A mount is empty only if its source is.
+  host, and a file in it (in the source mount, `.nautilus/probe.json`) has the same checksum
+  on both sides. A mount is empty only if its source is.
 - [ ] **Frame:** each library the repo's code or notebooks import to render a scene (MuJoCo,
   SAPIEN, Isaac, ...; not image I/O or plotting), listed by a search recorded in `install.md`,
   produces a frame that is not one uniform colour and names the GPU as its device. Software

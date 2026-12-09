@@ -44,4 +44,5 @@ behind a gate it cannot pass.
   inputs, difference recorded; the policy repo is untouched (`git status`).
 
 Artifact: one line per pair in `campaign.md` — tier, base checkpoint, recipe path, and the
-dependencies found.
+dependencies found — and a line naming the context that runs the campaign from step 2 on,
+`subagent` or `main`.

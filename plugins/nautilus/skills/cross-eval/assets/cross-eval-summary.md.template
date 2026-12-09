@@ -10,6 +10,7 @@
 
 | | |
 |---|---|
+| Run in context | `{{CONTEXT}}` (`subagent` or `main`) |
 | Policy | `{{POLICY_NAME}}` at `{{POLICY_REPO_PATH}}` |
 | Benchmark | `{{BENCHMARK_NAME}}` at `{{BENCHMARK_REPO_PATH}}`, suite `{{SUITE}}` |
 | Benchmark source pin | {{SOURCE_PIN_OUTCOME}} |
