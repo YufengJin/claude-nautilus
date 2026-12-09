@@ -141,10 +141,11 @@ because a short cap truncates episodes the benchmark would have scored.
 
 Beyond the schema, `validate_spec.py` checks that `shape` agrees with `layout` and `color`,
 that `range` is carriable by `dtype`, that state and action slot widths sum to `dim`, that
-there is one unit per action slot, that `low <= high` per dimension, that the gripper index is inside the
-action and lands in a slot named like a gripper, that `notes` name each `task_*` slot, that the
-verify task is another entry of `tasks` with an expression of its own, or `null` when there is
-no other, and that no `<UNKNOWN>` survived. `--strict` also fails on the warnings.
+there is one unit per action slot, that `low <= high` per dimension, that the gripper index
+is inside the action and lands in a slot named like a gripper, that its `open` and `close`
+lie within `low`..`high`, that `notes` name each `task_*` slot, that the verify task is
+another entry of `tasks` with an expression of its own, or `null` when there is no other,
+and that no `<UNKNOWN>` survived. `--strict` also fails on the warnings.
 
 It builds no environment. Its `cross-task check:` line repeats what the spec records:
 `recorded as done`, `NOT DONE`, or `not applicable` for one task. The evidence is the two
@@ -170,11 +171,11 @@ result and its evidence in `history.md`.
   read in its declared order, gives the rotation the simulator reports for that body. For a
   `task_*` slot, the quantity, frame and order are those `notes` give for the task, and each
   different meaning, unused included, is checked on a task that has it.
-- **Action.** From the same state, drive one dimension at a time. The component its slot names
-  responds with the size and direction its declared unit implies (for `normalized`, the
-  environment's own scaling), and driving no other dimension reproduces that response. For a
-  force or torque, read the simulator's actuator value. `low` and `high` are the environment's
-  own bounds.
+- **Action.** From the same state, drive every dimension, one at a time, and observe each on
+  its own. The component its slot names responds with the size and direction its declared
+  unit implies (for `normalized`, the environment's own scaling), and driving no other
+  dimension reproduces that response. For a force or torque, read the simulator's actuator
+  value. `low` and `high` are the environment's own bounds.
 - **Gripper.** Every gripper opens on its `open` value and closes on its `close` value. A value
   between them acts like one of the two exactly when `binary` is true.
 - **Same environment.** `make_expr`, any `verify_make_expr` and `make_env` in `run_eval.py` use

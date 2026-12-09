@@ -17,7 +17,10 @@ Parsing and lookups come from `mcp/nautilus/registry.py`, spec checks from the
 spec schema and validate_spec.py, so this file adds only the rules those cannot
 state.
 
-    validate_registry.py [--plugin-root DIR] [--quiet]
+    validate_registry.py [--plugin-root DIR] [--benchmarks FILE] [--quiet]
+
+`--benchmarks` checks FILE in place of the root's data file, so a writer's
+`--dry-run` output can be held to the same rules before anything is written.
 
 Exit 0 when every claim is backed, 1 otherwise. Warnings never fail: a spec that
 honestly records an inference is doing the right thing, and CI printing it is
@@ -188,6 +191,7 @@ def check_spec(entry: dict, spec_dir: Path, schema: dict, validate_spec: Any, re
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plugin-root", type=Path, default=PLUGIN_ROOT)
+    parser.add_argument("--benchmarks", type=Path, default=None)
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
 
@@ -200,7 +204,8 @@ def main(argv: list[str] | None = None) -> int:
         root / "skills" / "package-benchmark" / "scripts" / "validate_spec.py",
     )
 
-    data_path = root / "mcp" / "nautilus" / "data" / "benchmarks.yaml"
+    data_path = args.benchmarks or root / "mcp" / "nautilus" / "data" / "benchmarks.yaml"
+    registry.BENCH_YAML = data_path
     spec_dir = root / "mcp" / "nautilus" / "specs" / "benchmarks"
     schema = json.loads((spec_dir / "_schema.json").read_text(encoding="utf-8"))
 

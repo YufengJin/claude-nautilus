@@ -17,10 +17,10 @@ from test_registry_cli import GATE, registry  # noqa: F401  -- a fixture
 ASSETS = PLUGIN_ROOT / "skills" / "package-benchmark" / "assets"
 VALIDATOR = "skills/package-benchmark/scripts/validate_spec.py"
 
-# The client side of policy-websocket, as far as run_eval.py uses it. As in the library,
-# every merge keeps exactly the new chunk's rows, except that `temporal_ensemble` also
-# keeps the older rows beyond them.
-WIRE_STUB = '''
+# The client side of policy-websocket, as far as run_eval.py uses it. ChunkQueue merges as
+# the library does. The policy is a function of how many chunks it has served since its
+# last reset (LEAK: since it started); row k of its q-th chunk is (q, k).
+WIRE_STUB = """
 import os
 from types import SimpleNamespace as NS
 import numpy as np
@@ -30,29 +30,55 @@ StateDecl = CameraDecl
 MERGE = os.environ.get("MERGE", "latest_only")
 CHUNKS = [int(n) for n in os.environ.get("CHUNKS", "8").split(",")]
 class ChunkQueue:
-    def __init__(self, merge): self.merge, self.rows = merge, []
+    def __init__(self, merge): self.merge, self.rows, self.ens = merge, None, None
     def push(self, chunk):
-        kept = self.rows[chunk.horizon:] if self.merge == "temporal_ensemble" else []
-        self.rows = list(chunk.rows) + kept
-    def pop(self): return self.rows.pop(0)
-    def must_go(self): return not self.rows
-    def clear(self): self.rows = []
+        rows = np.asarray(chunk.rows, dtype=np.float32)
+        if self.merge == "temporal_ensemble":
+            width = max(len(rows), 0 if self.rows is None else len(self.rows))
+            num, den = np.zeros((width, rows.shape[1]), np.float32), np.zeros((width, 1), np.float32)
+            if self.ens is not None:
+                aged = float(np.exp(-0.01))
+                num[:len(self.ens[0])], den[:len(self.ens[1])] = self.ens[0] * aged, self.ens[1] * aged
+            num[:len(rows)] += rows
+            den[:len(rows)] += 1.0
+            self.ens = (num, den)
+            self.rows = np.divide(num, den, out=np.zeros_like(num), where=den != 0.0)
+        elif self.merge != "latest_only" and self.rows is not None and len(self.rows):
+            w = np.float32({"average": 0.5, "weighted_average": 0.7, "conservative": 0.3}[self.merge])
+            n = min(len(self.rows), len(rows))
+            merged = rows.copy()
+            merged[:n] = (1 - w) * self.rows[:n] + w * rows[:n]
+            self.rows = merged
+        else:
+            self.rows = rows.copy()
+    def pop(self):
+        row, self.rows = self.rows[0].copy(), self.rows[1:]
+        if self.ens is not None: self.ens = (self.ens[0][1:], self.ens[1][1:])
+        return row
+    def must_go(self): return self.rows is None or not len(self.rows)
+    def clear(self): self.rows = self.ens = None
 class PolicyClient:
     def __init__(self, addr, **kw):
         self.contract = NS(
             policy=NS(id="stub", checkpoint=None), obs_spec=NS(cameras={}),
             action_spec=NS(dim=2, horizon=8, dt=0.05, space="x", merge=MERGE,
                            recommended_execute_horizon=3))
-        self.queries = 0
+        self.queries = self.served = 0
+        self.session_id = "s1"
     def __enter__(self): return self
     def __exit__(self, *exc): return False
-    def reset(self, **kw): pass
+    def reset(self, **kw):
+        if not os.environ.get("LEAK"): self.served = 0
     def get_action(self, values):
+        if self.queries == int(os.environ.get("FAIL_AT", -1)):
+            raise PolicyWebsocketError("INFER_FAILED: boom")
         n = CHUNKS[min(self.queries, len(CHUNKS) - 1)]
         self.queries += 1
+        self.served += 1
         print("QUERY", n)
-        return NS(horizon=n, rows=np.zeros((n, 2)))
-'''
+        rows = np.array([[self.served, k] for k in range(n)], dtype=np.float32)
+        return NS(horizon=n, rows=rows, actions=rows[None])
+"""
 
 # Ends an episode by itself only with ENDS set; its success predicate, true from step 5 on,
 # is a method. Frames are nested, so the spec names them by their dotted path.
@@ -87,11 +113,10 @@ def spec() -> dict:
 @pytest.fixture
 def run_eval(tmp_path):
     """Render run_eval.py, run one episode, and return (process, results or None)."""
-    def _run(*flags, unfilled: str | None = None, **env):
-        for name in ("scripts", ".nautilus", "stubs"):
-            (tmp_path / name).mkdir()
+    def _run(*flags, unfilled: str | None = None, tasks=("a",), edit=("", ""), **env):
+        for name in ("scripts", ".nautilus", "stubs/imageio"):
+            (tmp_path / name).mkdir(parents=True, exist_ok=True)
         (tmp_path / "stubs" / "policy_websocket.py").write_text(WIRE_STUB)
-        (tmp_path / "stubs" / "imageio").mkdir()
         (tmp_path / "stubs" / "imageio" / "__init__.py").write_text("")
         (tmp_path / "stubs" / "imageio" / "v2.py").write_text(
             "import os\n"
@@ -100,7 +125,7 @@ def run_eval(tmp_path):
             "    print('VIDEO', len(frames), frames[0].shape, frames[0][3, 0].tolist(),"
             " frames[0][0, 5].tolist(), frames[0][0, 0].tolist())\n")
         (tmp_path / ".nautilus" / "benchmark-spec.json").write_text(json.dumps({
-            "benchmark_name": "demo", "control_hz": 20, "tasks": ["a"],
+            "benchmark_name": "demo", "control_hz": 20, "tasks": list(tasks),
             "images": {"pixels.top": {"shape": [3, 4, 6], "layout": "CHW", "dtype": "uint8",
                                       "range": "uint8", "color": "bgr", "origin": "lower",
                                       "role": "primary"}},
@@ -115,7 +140,9 @@ def run_eval(tmp_path):
                 [at] = [i for i, line in enumerate(lines) if "{{" + slot + "}}" in line]
                 lines[at] = "    " + body
         script = tmp_path / "scripts" / "run_eval.py"
-        script.write_text("\n".join(lines) + "\n")
+        rendered = "\n".join(lines) + "\n"
+        assert edit[0] in rendered
+        script.write_text(rendered.replace(*edit))
         proc = subprocess.run(
             [sys.executable, str(script), "--policy-addr", "x:1", "--episodes", "1",
              "--log-dir", str(tmp_path / "logs"), *flags],
@@ -176,6 +203,156 @@ def test_a_missing_video_encoder_does_not_fail_the_run(run_eval):
     assert results["episodes"] == 1
 
 
+CHECK = "skills/cross-eval/scripts/check_trace.py"
+MERGES = ["latest_only", "average", "weighted_average", "conservative", "temporal_ensemble"]
+# Executes row k+1 of each chunk at step t+k: the client drops the row for the step it asked at.
+SHIFTED = ("queue.push(chunk)\n", "queue.push(chunk)\n                            queue.pop()\n")
+
+
+def traces(root) -> list:
+    return sorted(root.rglob("trace.jsonl"))
+
+
+def check(trace, *flags) -> tuple[int, dict]:
+    proc = run_cli(CHECK, str(trace), *flags)
+    assert proc.returncode in (0, 1), proc.stderr  # a verdict, never a crash
+    return proc.returncode, json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize("merge", MERGES)
+def test_a_correctly_wired_run_meets_timing_episodes_and_session(run_eval, tmp_path, merge):
+    proc, results = run_eval("--max-steps", "9", "--episodes", "2", tasks=("a", "b"),
+                             MERGE=merge, CHUNKS="8,2,8")
+    assert proc.returncode == 0, proc.stderr
+    [trace] = traces(tmp_path / "logs")
+    code, report = check(trace)
+    assert (report["timing"], report["session"]) == ({"verdict": "met"}, {"verdict": "met"})
+    assert report["episodes"] == {"verdict": "unverified"}  # no fresh session yet
+    assert (report["episodes_traced"], code) == (4, 0)  # every episode, the task change included
+
+    fresh = tmp_path / "fresh"
+    proc, _ = run_eval("--max-steps", "9", "--task", report["fresh"]["task"],
+                       "--seed", str(report["fresh"]["seed"]), "--log-dir", str(fresh),
+                       tasks=("a", "b"), MERGE=merge, CHUNKS="8,2,8")
+    assert proc.returncode == 0, proc.stderr
+    code, report = check(trace, "--fresh", str(traces(fresh)[0]))
+    assert (report["episodes"], code) == ({"verdict": "met"}, 0)
+
+
+@pytest.mark.parametrize("merge", MERGES)
+def test_rows_shifted_by_one_fail_timing(run_eval, tmp_path, merge):
+    proc, _ = run_eval("--max-steps", "9", MERGE=merge, CHUNKS="8,2,8", edit=SHIFTED)
+    assert proc.returncode == 0, proc.stderr
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["timing"]["verdict"], code) == ("failed", 1)
+    assert report["timing"]["evidence"]["event"] == "step"
+
+
+def test_a_queue_not_cleared_at_an_episode_boundary_fails_episodes(run_eval, tmp_path):
+    proc, _ = run_eval("--max-steps", "4", "--episodes", "2", MERGE="weighted_average",
+                       edit=("queue.clear()\n", "\n"))
+    assert proc.returncode == 0, proc.stderr
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["episodes"]["verdict"], code) == ("failed", 1)
+
+
+def test_a_policy_that_keeps_state_across_episodes_fails_the_fresh_session(run_eval, tmp_path):
+    proc, _ = run_eval("--max-steps", "4", "--episodes", "2", LEAK="1")
+    assert proc.returncode == 0, proc.stderr
+    [trace] = traces(tmp_path / "logs")
+    _, report = check(trace)
+    run_eval("--max-steps", "4", "--seed", str(report["fresh"]["seed"]),
+             "--log-dir", str(tmp_path / "fresh"), LEAK="1")
+    code, report = check(trace, "--fresh", str(traces(tmp_path / "fresh")[0]))
+    assert (report["episodes"]["verdict"], code) == ("failed", 1)
+
+
+def test_an_episode_whose_environment_failed_before_its_reset_is_no_boundary_fault(
+        run_eval, tmp_path):
+    no_env = ('    return Env(), ""', '    if seed == 0: raise RuntimeError("no display")\n'
+              '    return Env(), ""')
+    proc, results = run_eval("--max-steps", "4", "--episodes", "2", edit=no_env)
+    assert proc.returncode == 0 and "no display" in results["per_episode"][0]["error"]
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["episodes"]["verdict"], code) == ("unverified", 0)
+
+
+def test_the_fresh_session_is_taken_from_an_episode_that_reached_the_policy(run_eval, tmp_path):
+    """When the last episode failed before its first request, an earlier one is compared."""
+    last_fails = ('    return Env(), ""', '    if seed == 1: raise RuntimeError("no display")\n'
+                  '    return Env(), ""')
+    proc, _ = run_eval("--max-steps", "4", "--episodes", "2", edit=last_fails)
+    assert proc.returncode == 0, proc.stderr
+    [trace] = traces(tmp_path / "logs")
+    _, report = check(trace)
+    assert report["fresh"] == {"task": "a", "seed": 0}
+    run_eval("--max-steps", "4", "--seed", "0", "--log-dir", str(tmp_path / "fresh"))
+    code, report = check(trace, "--fresh", str(traces(tmp_path / "fresh")[0]))
+    assert (report["episodes"]["verdict"], code) == ("met", 0)
+
+
+@pytest.mark.parametrize("shift, verdict", [(0, "met"), (1, "failed")])
+def test_a_large_constant_dimension_does_not_hide_a_shift_in_a_small_one(tmp_path, shift, verdict):
+    """A gripper held at 255 beside joints moving 1e-3 per step."""
+    rows = [[k * 1e-3, 255.0] for k in range(8)]
+    events = [{"event": "contract", "merge": "latest_only", "env_dim": 2},
+              {"event": "env_reset", "episode": 1, "task": "a", "seed": 0},
+              {"event": "reset", "episode": 1, "session": "s"},
+              {"event": "request", "episode": 1, "step": 0, "session": "s", "horizon": 8,
+               "actions": rows}]
+    events += [{"event": "step", "episode": 1, "step": t, "action": rows[t + shift]} for t in range(3)]
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("".join(json.dumps(e) + "\n" for e in events))
+    assert check(trace)[1]["timing"]["verdict"] == verdict
+
+
+def test_a_trace_without_episodes_meets_nothing(tmp_path):
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(json.dumps({"event": "contract", "merge": "latest_only", "env_dim": 2}) + "\n")
+    code, report = check(trace)
+    assert {k: report[k]["verdict"] for k in ("timing", "episodes", "session")} == dict.fromkeys(
+        ("timing", "episodes", "session"), "unverified")
+
+
+def test_a_reconnect_within_an_episode_fails_session(run_eval, tmp_path):
+    reconnect = ("requests += 1\n",
+                 "requests += 1\n                            client.session_id += 'x'\n")
+    proc, _ = run_eval("--max-steps", "9", edit=reconnect)
+    assert proc.returncode == 0, proc.stderr
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["session"]["verdict"], code) == ("failed", 1)
+
+
+def test_a_client_that_carries_on_after_an_error_fails_session(run_eval, tmp_path):
+    swallow = ("raise  # the wire is broken", "pass  # the wire is broken")
+    run_eval("--max-steps", "9", "--episodes", "2", FAIL_AT="1", edit=swallow)
+    code, report = check(traces(tmp_path / "logs")[0])
+    assert (report["session"]["verdict"], code) == ("failed", 1)
+
+
+def test_a_wire_error_is_the_traces_last_event(run_eval, tmp_path):
+    proc, results = run_eval("--max-steps", "7", FAIL_AT="1")
+    assert proc.returncode != 0 and results is None
+    [trace] = traces(tmp_path / "logs")
+    last = json.loads(trace.read_text().splitlines()[-1])
+    assert (last["event"], last["step"]) == ("error", 3)
+    assert "INFER_FAILED: boom" in last["error"]
+    code, report = check(trace)
+    assert (report["session"], code) == ({"verdict": "met"}, 0)
+
+
+def test_the_trace_keeps_only_the_first_requests_of_each_episode(run_eval, tmp_path):
+    proc, _ = run_eval("--max-steps", "20", "--episodes", "3")
+    assert proc.returncode == 0, proc.stderr
+    events = [json.loads(line) for line in traces(tmp_path / "logs")[0].read_text().splitlines()]
+    for episode in (1, 2, 3):
+        mine = [e for e in events if e.get("episode") == episode]
+        assert sum(e["event"] == "request" for e in mine) == 2  # TRACED_REQUESTS
+        assert [e["step"] for e in mine if e["event"] == "step"] == list(range(6))
+        assert mine[-1] == {"event": "episode_end", "episode": episode, "steps": 20,
+                            "sessions": ["s1"]}
+
+
 # ---------------------------------------------------- stub_policy_server.py
 
 @pytest.mark.parametrize("color, channels", [("rgb", 3), ("bgr", 3), ("gray", 1)])
@@ -211,6 +388,30 @@ def validate(tmp_path):
 
 def test_a_registered_spec_validates(spec, validate):
     assert validate(spec).returncode == 0
+
+
+@pytest.mark.parametrize("key", ["open", "close"])
+@pytest.mark.parametrize("side", ["low", "high"])
+def test_a_gripper_value_beyond_the_one_declared_bound_is_rejected(spec, validate, key, side):
+    """With the other side "unbounded", the declared side still holds."""
+    action = spec["action"]
+    index = action["gripper"]["index"]
+    other = "high" if side == "low" else "low"
+    action[other] = "unbounded"
+    action["gripper"][key] = action[side][index] + (-0.5 if side == "low" else 0.5)
+    proc = validate(spec)
+    assert proc.returncode == 1
+    assert f"action.gripper.{key}" in proc.stderr
+
+
+@pytest.mark.parametrize("key", ["open", "close"])
+def test_a_gripper_value_outside_its_bounds_is_rejected(spec, validate, key):
+    action = spec["action"]
+    index = action["gripper"]["index"]
+    action["gripper"][key] = action["high"][index] + 0.5
+    proc = validate(spec)
+    assert proc.returncode == 1
+    assert f"action.gripper.{key}" in proc.stderr
 
 
 @pytest.mark.parametrize("value", [float("inf"), float("nan")])

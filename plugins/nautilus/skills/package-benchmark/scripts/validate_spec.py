@@ -279,6 +279,17 @@ def check_action(action: dict, report: Report) -> None:
                 cursor += width
             if covering is not None and "grip" not in covering:
                 report.warn(f"{where}.gripper.index", f"dimension {index} falls in slot {covering!r}, which is not named as a gripper")
+        if isinstance(index, int) and index >= 0:
+            def bound(side):  # this dimension's bound, or None when "unbounded"
+                return side[index] if isinstance(side, list) and index < len(side) else None
+            lo, hi = bound(low), bound(high)
+            for key in ("open", "close"):
+                value = gripper.get(key)
+                if isinstance(value, (int, float)) and (
+                        (isinstance(lo, (int, float)) and value < lo)
+                        or (isinstance(hi, (int, float)) and value > hi)):
+                    report.error(f"{where}.gripper.{key}",
+                                 f"{value} is outside [low, high] = [{lo}, {hi}] at dimension {index}")
 
 
 def check_cross_task(spec: dict, report: Report) -> None:

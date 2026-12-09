@@ -1,12 +1,12 @@
 ---
 name: package-benchmark
 description: >-
-  Gives a simulation benchmark repo a runnable evaluation entry point, a machine-readable
-  observation/action spec, and a registry entry. Use when a benchmark has to be evaluated
-  by a policy, when its cameras, tasks and action vector must be written down so another
-  repo can target them, or when someone asks to "wire up", "add eval to", "package" or
-  "register" a simulator repo — even without the words "spec" or "benchmark". Not for
-  building the container image itself.
+  Gives a simulation benchmark repo an evaluation entry point and a machine-readable
+  observation/action spec, plus, for an RL benchmark, a trainer whose checkpoints it
+  evaluates; registers it only when asked. Use when dockerize-repo has classified a repo as
+  a benchmark, IL or RL, when a benchmark has to be evaluated or trained on, or when asked
+  to "wire up", "add eval to", "package" or "register" a simulator repo, even without the
+  words "spec" or "benchmark". Not for building the image.
 license: MIT
 ---
 
@@ -23,9 +23,9 @@ binds against it, so every field is required and has no default.
 ## When to use
 
 Use when a repo holds a simulator with tasks and an action space a policy must be
-evaluated on, or when a packaged benchmark must be registered. Not for: a policy or training
-library with no environment (`serve-policy`, `train-policy`); running an *already packaged*
-benchmark (`cross-eval`).
+evaluated on or an RL agent trained on, or when a packaged benchmark must be registered.
+Not for: a policy or training library with no environment (`serve-policy`, `train-policy`);
+running an *already packaged* benchmark (`cross-eval`).
 
 ## 0 — Preflight
 
@@ -120,8 +120,8 @@ tried; for L3 add the stub's log and `results.json`.
 Write `<repo>/history.md` (what this run decided) and `<repo>/benchmark.md` (what the
 benchmark *is*), both in English, as `references/receipts.md` says.
 
-To register, read `references/registry.md`. Publishing tags and pushes an image and
-appends an `unverified` entry a maintainer later flips to verified. Submission never
+Register only when asked; then read `references/registry.md`. Publishing tags and pushes an
+image and appends an `unverified` entry a maintainer later flips to verified. Submission never
 edits the benchmark repo and never pushes to it.
 
 ## Rules

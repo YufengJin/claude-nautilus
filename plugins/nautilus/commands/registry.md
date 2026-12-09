@@ -15,7 +15,7 @@ index and an image registry, so guessing at intent is worse than asking.
 the user also wants the ones that have a source pin but no verified image yet.
 
 **spec** — call `get_benchmark_spec` with the name and print the returned `spec`, or its
-`reason`, whole and verbatim. A summary may follow a spec but never replaces any of it.
+`reason`, as one JSON block that parses to exactly that object, every list element included.
 
 Never read `mcp/nautilus/data/` or `mcp/nautilus/specs/` to answer either; the files are the
 storage format, not the interface. If the server is not connected, say so instead.

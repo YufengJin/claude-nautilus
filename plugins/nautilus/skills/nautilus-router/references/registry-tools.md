@@ -42,7 +42,7 @@ upstream benchmarks, so a user pointing at their own fork still resolves.
 - **`{found: false, registered: true, reason}`** from `get_benchmark_spec`: the benchmark is
   registered and has no readable spec. Act on the `reason`, and measure any observation or
   action layout you need from the environment itself.
-- **`list_benchmarks` shows verified entries by default**: built and verified locally.
+- **`list_benchmarks` shows verified entries by default**: their image passed the smoke tests.
   Whether an image can be pulled is `image_pullable`, blank if never checked.
   `status=null` adds the unverified ones: a source pin, a spec or the stated reason there is
   none, and no verified image.

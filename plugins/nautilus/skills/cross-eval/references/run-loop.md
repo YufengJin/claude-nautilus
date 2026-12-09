@@ -1,8 +1,22 @@
 # Running the two sides in containers
 
 Read this before starting either side in a container, and for the benchmark-tree baseline.
-If both sides run as plain processes on one host, only *Keeping the benchmark tree clean*,
-*Ports* and *Teardown* apply.
+If both sides run as plain processes on one host, only *Finding the two trees*, *Keeping the
+benchmark tree clean*, *Ports* and *Teardown* apply.
+
+## Finding the two trees
+
+Derive both from the workspace; do not wait for an argument.
+
+1. Any path the request names.
+2. The container mounts, when they exist: `/app` is the policy tree, `/app_bench` the
+   benchmark tree.
+3. Otherwise the working directory and its immediate subdirectories: a repo holding
+   `checkpoints/` or `scripts/policy_server.py` is the policy side; one holding
+   `.nautilus/benchmark-spec.json`, `bddl/` or `tasks/` + `envs/` is the benchmark side.
+
+Two candidates: take the one whose markers are complete, naming both. None: stop and
+report each lookup, its result and what a caller must supply.
 
 ## Where each side runs
 

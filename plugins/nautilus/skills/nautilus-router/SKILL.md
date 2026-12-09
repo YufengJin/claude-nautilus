@@ -22,15 +22,15 @@ These hold in every nautilus skill, on every host.
 - **Never fabricate results.** Never invent, edit, filter or replay benchmark output; never
   touch success predicates, task definitions, trial accounting, initial-state sampling or
   metric reporting. Report the failure; a manufactured pass is not a result.
-- **Ignore the repo's own transport library.** openpi ships
-  `openpi_client.websocket_client_policy`; others ship equivalents. Do not open one to judge
-  compatibility or wire against it. `policy-websocket` is mandatory on both ends and its
-  interoperability is tested, not inferred.
+- **Ignore the repo's own transport library** (e.g. `openpi_client`). Do not open one to
+  judge compatibility or wire against it. `policy-websocket` is mandatory on both ends and
+  its interoperability is tested, not inferred.
 - **Hands off the user's containers.** Never assume a familiar name is yours or reusable;
   never exec into, stop, kill or remove a container this session did not create. On a
   collision, pick another name. Give every `docker compose` lifecycle command an explicit
-  `-p <project>` that no other checkout uses, so that it cannot act on another checkout's
-  containers.
+  `-p <project>` that no other checkout uses.
+- **Keep long output in a file.** A build, install, smoke, training or evaluation command
+  writes to a log file; read the evidence from that file.
 
 ## When a check fails
 
@@ -46,30 +46,35 @@ and what was tried.
 Most requests name no path. "Fine-tune **this** policy on **my** dataset", "get **it**
 running", "evaluate **that** checkpoint" — every one of those is answerable by looking.
 
-List the working directory and read enough to classify what is there. A directory holding
-`*.hdf5`, `*.zarr`, `data/chunk-*`, `meta/info.json` or a HuggingFace snapshot is the
-dataset. A directory holding model code, a `checkpoints/` or `*.safetensors`, or a name like
-openpi / openvla / lerobot / act is the policy. A directory holding task definitions, an
-`envs/` package or a MuJoCo / Isaac / SAPIEN dependency is the benchmark. If exactly one
-candidate of a kind is present, that is the referent — say which paths you chose and carry
-on.
+Look once, in one turn: run `bash "${CLAUDE_PLUGIN_ROOT}/skills/nautilus-router/scripts/look.sh"`
+in the working directory, then open the skill; route on its output, READMEs' opening lines
+included. A directory holding `*.hdf5`, `*.zarr`, `data/chunk-*`, `meta/info.json` or
+`snapshots/` is the dataset. One holding `checkpoints/` or `*.safetensors`, or named like
+openpi / openvla / lerobot / act, is the policy. One holding `envs/` or `tasks/`, or whose
+dependency files name MuJoCo, Isaac or SAPIEN, is the benchmark.
+If exactly one candidate of a kind is present, that is the referent — say which paths you
+chose and carry on.
 
 **A missing, vague or oddly shaped argument is never a reason to stop.** Route on what you
 can see, open the skill, and let the skill ask for what it still needs at the point it
-actually needs it — by then most of it has been read off disk. Only genuine ambiguity that
-survives looking (two policy repos, no dataset anywhere) is worth a question, and even then
-name the candidates rather than asking an open one.
+actually needs it. Only genuine ambiguity that survives looking (two policy repos, no
+dataset) is worth a question, and even then name the candidates rather than asking an open
+one.
 
 ## Skills — reach for one when
 
 <!-- BEGIN skill-inventory: scripts/skill_inventory.py -->
 - `dockerize-repo` — a repo must run headless in a container, when CUDA, EGL…
-- `package-benchmark` — a benchmark has to be evaluated by a policy, when its cameras…
+- `package-benchmark` — dockerize-repo has classified a repo as a benchmark, IL or RL…
 - `serve-policy` — a checkpoint must answer a simulator or a robot over a socket…
 - `train-policy` — a policy must be fitted to new data, when a repo has a working…
 - `cross-eval` — a policy and a benchmark in different repos or containers must…
 - `sft-campaign` — asked to "reproduce X and finetune it on Y/Z" or "SFT this…
 <!-- END skill-inventory -->
+
+Users can also type `/nautilus:dockerize`, `/nautilus:benchmark`, `/nautilus:serve`,
+`/nautilus:train` or `/nautilus:eval` to open that job's skill (`/nautilus:eval` prepares
+both sides itself), and `/nautilus:registry` or `/nautilus:help`.
 
 ## Routing
 
@@ -90,9 +95,8 @@ only the later stage reports what is missing and stops.
 
 A request that spans the whole graph — "reproduce policy X and finetune it on benchmark(s)
 Y", a policy that exists only as a paper, a full-vs-LoRA comparison across pairs — opens
-`sft-campaign`, which owns the stages no worker skill covers (identity research, I/O
-reconciliation, preparing the full-vs-LoRA decision for the user, training-runtime
-discovery and discipline) and delegates the rest back into this graph. One known dataset
+`sft-campaign`, which owns the stages no worker skill covers and delegates the rest back into
+this graph. One known dataset
 into one known trainer is still `train-policy`, not a campaign.
 
 When two skills fit, take the earlier stage in the graph. When none obviously fits but the
@@ -105,6 +109,8 @@ it there; when it needs several, delegate each stage to its own subagent, indepe
 the same time. A stage *Routing* sends the conversation back to, such as `dockerize-repo`,
 counts as one. Nesting is permitted. Where a stage cannot have a subagent, work it in the
 current context, to the same criteria. `sft-campaign` says when a whole campaign is delegated.
+A turn whose answer needs a delegated stage ends only after that stage's subagent has
+reported, and its reply carries that report.
 
 Pass a subagent paths, never findings, plus the standing rules, the failure rule above and
 the source-pin rule below.
@@ -134,7 +140,7 @@ compare: say so, never `match`. Never re-clone, reset or delete a tree to resolv
 
 The registry of verified benchmark images is an MCP server named `nautilus`, not a file. Call
 `list_benchmarks`, `lookup_benchmark` and `get_benchmark_spec`, matching the trailing name
-because hosts prefix differently. Never read `mcp/nautilus/data/*.yaml` instead. It indexes
+(hosts prefix differently). Never read `mcp/nautilus/data/*.yaml` instead. It indexes
 benchmarks only; there is no policy registry.
 
 **Not every host exposes it**, and no outcome depends on it. When no such tool is available,

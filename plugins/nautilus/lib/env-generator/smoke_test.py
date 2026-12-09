@@ -22,8 +22,11 @@ Tier 2 — project imports:
     module alone to name the ones that fail (imports_failed), or, when each
     passes alone, the batch as "<modules> (together)"; only the batch can
     pass, so the tier is then at most "partial". A module imported only
-    inside a block or function is not tested. unlocked_sim_deps lists simulator
-    packages the source imports but no dependency file declares.
+    inside a block or function is not tested. unlocked_sim_deps lists those of
+    pytorch3d, kaolin, nvdiffrast, warp and curobo that the source imports, at
+    any indentation, and that no dependency file names as they are imported; one
+    declared under another distribution name is listed too. No other package is
+    scanned.
 
 Usage:
     python smoke_test.py <repo_path> [--container <name>] [--build] [--up]
@@ -357,7 +360,7 @@ def wait_until_ready(container: str) -> str:
 # Heavy CUDA sim deps often imported but never declared. Several upstream repos
 # (RoboTwin, IsaacLab benchmarks) swallow the ImportError in retry loops, so a
 # guarded import that tier 2 skips can still sink a run.
-SIM_DEPS_TO_CHECK = ("pytorch3d", "kaolin", "nvdiffrast", "warp", "curobo", "cuRobo")
+SIM_DEPS_TO_CHECK = ("pytorch3d", "kaolin", "nvdiffrast", "warp", "curobo")  # matched case-blind
 
 
 def _read_locked_packages(repo: Path) -> set[str]:

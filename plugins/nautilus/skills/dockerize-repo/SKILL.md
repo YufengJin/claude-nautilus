@@ -47,10 +47,11 @@ gives each one's criterion. Two fields change what you do first:
 
 ## 2. Read the repo's docs, then write the install plan
 
-Read `readme_path`, every file in `markdown_files` (first 400 lines each) and every file in
-`existing_dockerfiles`. This is the only pass over repo docs. From a shipped Dockerfile,
-which beats README prose, take the facts (apt packages, wheel index, pinned commits), not the
-structure; the base image here is `nvidia/cuda:...`.
+Read `readme_path` and every file in `existing_dockerfiles`; search `markdown_files` for
+install instructions and read where they are. This is the only pass over repo docs. Every
+install instruction the docs give is a plan step or an `ambiguities` entry. From a shipped
+Dockerfile, which beats README prose, take the facts, not the structure; the base image here
+is `nvidia/cuda:...`.
 
 **Read `references/install-plan.md`** (schema, evidence, quirks, what may not be an install
 step), then write `<repo>/.nautilus/install_plan.json`.

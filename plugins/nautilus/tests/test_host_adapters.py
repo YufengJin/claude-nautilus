@@ -134,3 +134,11 @@ def test_talks_about_actions_not_tool_names(path):
     for phrase in ("Read tool", "Bash tool", "Write tool", "Task(", "Skill(",
                    "Agent(", "subagent_type", "AskUserQuestion"):
         assert phrase not in text, f"{path.name} names a tool: {phrase!r}"
+
+
+@pytest.mark.parametrize("path", COMMANDS, ids=lambda p: p.name)
+def test_router_names_every_command(path):
+    # Commands are hidden from the model, so the router is where a plain-words
+    # question about the plugin's entry points learns they exist.
+    router = (PLUGIN_ROOT / "skills/nautilus-router/SKILL.md").read_text(encoding="utf-8")
+    assert f"/nautilus:{path.stem}" in router, f"router does not name /nautilus:{path.stem}"

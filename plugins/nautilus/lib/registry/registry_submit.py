@@ -11,9 +11,12 @@ nothing else.
         (--spec <name> | --spec-absent-reason <text>)
         [--notes <text>] [--dry-run]
 
-Tag and push the image first: the digest comes from `docker manifest inspect`
-of the pushed image. The entry lands as `status: unverified`;
-`registry_verify.py` promotes it once the image is built and verified locally.
+Tag and push the image first. The digest is that of the pushed tag's own
+repository in `docker image inspect --format '{{join .RepoDigests " "}}' <tag>`:
+the `sha256:...` of its `<repository>@sha256:...` entry, whichever others the
+image has. The entry lands as `status: unverified`; registry_verify.py promotes
+it once that image, local where it was pushed from or after `docker pull`, has
+passed the smoke tests.
 
 Exit codes: 0 ok, 1 bad args or missing registry file, 2 duplicate name.
 """
@@ -102,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--branch", required=True)
     p.add_argument("--commit", required=True, help="7-40 hex characters, from `git ls-remote`.")
     p.add_argument("--category", required=True, choices=["il", "rl", "mixed"])
-    p.add_argument("--image-digest", dest="image_digest", required=True, help="From `docker manifest inspect`.")
+    p.add_argument("--image-digest", dest="image_digest", required=True, help="From the pushed tag's RepoDigests.")
     p.add_argument(
         "--docker-user",
         dest="docker_user",

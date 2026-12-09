@@ -96,7 +96,7 @@ python3 lib/registry/registry_submit.py --name <name> --user-id <gh-user> \
     --github <url> --branch <branch> --commit <sha> --category il \
     --docker-user <hub-user> --image-digest sha256:<...> \
     --spec <name>                        # or --spec-absent-reason "<why>"
-# once the image is built and verified locally
+# once the pushed image, pulled where needed, has passed the smoke tests here
 python3 lib/registry/registry_verify.py --name <name>
 python3 lib/ci/validate_registry.py
 ```

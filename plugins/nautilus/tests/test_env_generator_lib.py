@@ -113,6 +113,24 @@ def test_tier2_import_scan_drops_every_stdlib_root(tmp_path):
     assert st._collect_imports_for_repo(tmp_path)[1] == {"numpy"}
 
 
+def test_the_help_says_which_modules_unlocked_sim_deps_scans():
+    """The field covers a fixed list, and the help names that list rather than
+    promising every simulator."""
+    help_text = " ".join(run_cli("lib/env-generator/smoke_test.py", "--help").stdout.split())
+    assert "simulator packages the source imports" not in help_text
+    assert all(name in help_text for name in st.SIM_DEPS_TO_CHECK), st.SIM_DEPS_TO_CHECK
+    # Import names are matched against declared names as they are, so a library declared
+    # under another distribution name is still listed, and the help says so.
+    assert "under another distribution name" in help_text
+
+
+def test_a_library_declared_under_another_distribution_name_is_still_listed(tmp_path):
+    (tmp_path / "requirements.txt").write_text("warp-lang\nnvidia-curobo\n")
+    (tmp_path / "run.py").write_text("import warp\nimport curobo\n")
+    listed = [d["module"] for d in st._scan_unlocked_sim_deps(tmp_path) if not d["in_lockfile"]]
+    assert listed == ["curobo", "warp"]
+
+
 @pytest.mark.parametrize("name, text", [
     ("pyproject.toml", '[project]\ndependencies = ["kaolin==0.15"]\n'),
     ("pyproject.toml", "[project]\ndependencies = [\n  'numpy', 'kaolin; python_version < \"3.12\"',\n]\n"),
@@ -1355,3 +1373,4 @@ def test_the_fallback_never_installs_a_pyproject_that_needs_the_build_backend(re
     assert "RUN uv pip install -r requirements.txt" in dockerfile
     assert "pyproject.toml" not in dockerfile.split("<<<EXTENSION_INSERT_ABOVE>>>")[0].split(
         "WORKDIR /build", 1)[-1]
+

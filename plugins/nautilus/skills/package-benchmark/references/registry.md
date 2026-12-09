@@ -45,12 +45,13 @@ Then, on one confirmation:
 ```bash
 docker tag  <local_image> <docker_user>/<name>:latest
 docker push <docker_user>/<name>:latest
+docker image inspect --format '{{join .RepoDigests " "}}' <docker_user>/<name>:latest
 
 python3 "${CLAUDE_PLUGIN_ROOT}/lib/registry/registry_submit.py" \
     --name <name> \
     --user-id <github_user> --docker-user <docker_user> \
     --github <remote_url> --branch <default_branch> --commit <short_sha> \
-    --image-digest <digest from docker manifest inspect> \
+    --image-digest <the sha256:… of the <docker_user>/<name>@sha256:… entry of that line> \
     --category il|rl|mixed --spec <name> --notes "<one line>"
 ```
 
@@ -62,16 +63,25 @@ completed, the stderr verbatim, and what is left to do. `docker push` is idempot
 
 ## Verifying
 
-`verified` means built and verified locally; whether the image can be pulled is the separate
-`image_pullable` field. Once the image is built and verified locally, a maintainer runs:
+`verified` means the image the entry's `image_digest` names passed the smoke tests
+(`references/smoke-tests.md`) on this host; whether others can pull it is the separate
+`image_pullable` field. That image is local under the entry's `image` tag where it was pushed
+from, and anywhere else after `docker pull <image>`. With it smoke-tested, a maintainer runs:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/lib/registry/registry_verify.py" --name <name> [--verified-at YYYY-MM-DD] [--dry-run]
 ```
 
-It fills `image_id` and `size` from `docker image inspect` and flips the status. It exits
-non-zero if the image is not local. Print its output verbatim, never type the numbers in by
-hand, and leave the commit to the user.
+It inspects the local image tagged as the entry's `image`, fills `image_id` and `size` from
+it and flips the status. It exits non-zero, writing nothing, if that image is not local or
+the entry's `image_digest` is neither its id nor one of its RepoDigests. Print its output
+verbatim, never type the numbers in by hand, and leave the commit to the user. `--dry-run`
+prints the whole file instead of writing it; save that output and validate it in place of
+the real file:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/lib/ci/validate_registry.py" --benchmarks <saved output>
+```
 
 Until verification, nothing about the local setup changes: the registry is a discovery index,
 not a runtime dependency.

@@ -2,14 +2,15 @@
 """Promote a registry entry from unverified to verified.
 
 Fills image_id and size from `docker image inspect`, so the numbers in the
-registry are read off the image rather than typed. Line replacement inside the
+registry are read off the image rather than typed. Refuses an image the entry's
+`image_digest` does not describe: neither its id nor one of its RepoDigests. Line replacement inside the
 one entry's range, never a YAML round-trip, so the rest of the file is untouched
 byte for byte.
 
     registry_verify.py --name <name> [--verified-at YYYY-MM-DD] [--dry-run]
 
 Exit codes: 0 ok, 1 bad args or missing registry file, 2 entry not found /
-docker failure.
+docker failure / digest of another image.
 """
 from __future__ import annotations
 
@@ -54,16 +55,22 @@ def _humanize_bytes(n: int) -> str:
     return f"{n}B"
 
 
-def _docker_inspect(image: str) -> tuple[str, str]:
-    """Return (image_id_12, human_size). Raises subprocess.CalledProcessError on failure."""
-    out = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}} {{.Size}}", image],
+def _inspect(image: str, fmt: str) -> str:
+    return subprocess.run(
+        ["docker", "image", "inspect", "--format", fmt, image],
         check=True, capture_output=True, text=True,
     ).stdout.strip()
-    full_id, size_bytes = out.split()
+
+
+def _docker_inspect(image: str) -> tuple[str, str, set[str]]:
+    """Return (image_id_12, human_size, digests): the full id and every RepoDigest's
+    digest. Raises subprocess.CalledProcessError on failure."""
+    full_id, size_bytes = _inspect(image, "{{.Id}} {{.Size}}").split()
+    repo_digests = _inspect(image, "{{range .RepoDigests}}{{.}} {{end}}").split()
+    digests = {full_id} | {d.rpartition("@")[2] for d in repo_digests}
     image_id_12 = full_id.removeprefix("sha256:")[:12]
     size = _humanize_bytes(int(size_bytes))
-    return image_id_12, size
+    return image_id_12, size, digests
 
 
 def _find_entry_range(text: str, name: str) -> tuple[int, int] | None:
@@ -148,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        image_id, size = _docker_inspect(image_tag)
+        image_id, size, digests = _docker_inspect(image_tag)
     except FileNotFoundError:
         print("[error] `docker` CLI not found on PATH; verify on a host that has the image.",
               file=sys.stderr)
@@ -157,6 +164,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[error] `docker image inspect {image_tag}` failed:\n"
               f"{e.stderr.strip() if e.stderr else ''}\n"
               f"        build and verify {image_tag} on this host first.", file=sys.stderr)
+        return 2
+
+    digest = (_read_field(lines, start, end, "image_digest") or "").strip("'\"")
+    if digest and digest not in digests:
+        print(f"[error] image_digest {digest} of '{args.name}' is not a digest of {image_tag} "
+              f"(id and RepoDigests: {' '.join(sorted(digests))}); nothing written.",
+              file=sys.stderr)
         return 2
 
     status_i = _field_index(lines, start, end, "status")

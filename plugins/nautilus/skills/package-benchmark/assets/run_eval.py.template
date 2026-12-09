@@ -30,6 +30,14 @@ plus the totals. It is evidence: never edit it, never regenerate it by hand,
 and never report a number that is not in it. A failed run that says so is a
 usable result; an edited one is not.
 
+`trace.jsonl` beside it is the wiring evidence, one JSON object per line: first a
+`contract` (`merge`, `env_dim`), then per episode `env_reset`
+(`task`, `seed`), the policy `reset` (`session`), each of its first
+TRACED_REQUESTS `request`s (`step` of the observation sent, `session`, the
+response's `horizon`, `actions[0]`), each `step` (`step`, the `action` executed)
+until the next request, and `episode_end` (`steps`, every `session` its requests
+used). A wire error ends it with an `error` event.
+
 The log is part of the interface. Every run prints exactly these lines, from
 this shared code, so a harness can key on them and a reader can diff two runs:
 
@@ -119,6 +127,8 @@ def is_success(env: Any, reward: float, terminated: bool, truncated: bool, info:
 
 # --- nothing below here is benchmark-specific --------------------------------
 
+TRACED_REQUESTS = 2  # per episode, the requests and steps trace.jsonl keeps
+
 
 def load_spec(path: Path) -> dict[str, Any]:
     if not path.is_file():
@@ -147,6 +157,12 @@ def declarations(spec: dict[str, Any]) -> tuple[dict[str, CameraDecl], dict[str,
         for name, entry in spec.get("state", {}).items()
     }
     return cameras, state
+
+
+def short_floats(values: Any) -> list[Any]:
+    """float32 values as their shortest decimals, which keeps the trace small."""
+    array = np.asarray(values, dtype=np.float32)
+    return [short_floats(row) for row in array] if array.ndim > 1 else [float(str(v)) for v in array]
 
 
 def step_env(env: Any, action: np.ndarray) -> tuple[Any, float, bool, bool, Any]:
@@ -255,6 +271,12 @@ def run(args: argparse.Namespace) -> int:
     run_dir = args.log_dir / "eval" / f"{label.replace('/', '_')}--{stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
     log = Log(run_dir / "eval.log")
+    trace_file = (run_dir / "trace.jsonl").open("w", encoding="utf-8")
+
+    def trace(event: str, **fields: Any) -> None:
+        trace_file.write(json.dumps({"event": event, **fields}) + "\n")
+        trace_file.flush()
+
     log(f"args      {vars(args)}")
     log(f"benchmark {spec['benchmark_name']} tasks {task_ids}")
 
@@ -304,6 +326,7 @@ def run(args: argparse.Namespace) -> int:
             # per query for every negotiated spec.
             queue = ChunkQueue(merge=action_spec.merge)
             execute_rows = action_spec.recommended_execute_horizon
+            trace("contract", merge=action_spec.merge, env_dim=env_dim)
 
             # Tasks outer, episodes inner. `--episodes` is PER TASK, so a
             # run is len(tasks) x episodes; the seed advances across the
@@ -314,12 +337,16 @@ def run(args: argparse.Namespace) -> int:
                 env = None
                 max_steps = resolve_max_steps(spec, args.max_steps, str(task_id))
                 success, total_reward, steps, error = False, 0.0, 0, None
+                requests, sessions = 0, set()
                 try:
                     env, language = make_env(task_id, args.seed + index)
                     raw = reset_env(env, args.seed + index)
+                    trace("env_reset", episode=index + 1, task=str(task_id),
+                          seed=args.seed + index)
                     # Every episode starts with no un-executed chunk on either
                     # side.
                     client.reset(episode=index, task=language or None, seed=args.seed + index)
+                    trace("reset", episode=index + 1, session=client.session_id)
                     queue.clear()
                     rows_since_query = 0
                     while steps < max_steps:
@@ -329,10 +356,19 @@ def run(args: argparse.Namespace) -> int:
                             if language:
                                 values["language"] = language
                             chunk = client.get_action(values)
+                            requests += 1
+                            sessions.add(client.session_id)
+                            if requests <= TRACED_REQUESTS:
+                                trace("request", episode=index + 1, step=steps,
+                                      session=client.session_id, horizon=chunk.horizon,
+                                      actions=short_floats(chunk.actions[0]))
                             queue.push(chunk)
                             execute_rows = min(action_spec.recommended_execute_horizon, chunk.horizon)
                             rows_since_query = 0
                         action = queue.pop()[:env_dim]
+                        if requests <= TRACED_REQUESTS:
+                            trace("step", episode=index + 1, step=steps,
+                                  action=short_floats(action))
                         raw, reward, terminated, truncated, info = step_env(env, action)
                         total_reward += reward
                         steps += 1
@@ -342,7 +378,9 @@ def run(args: argparse.Namespace) -> int:
                         if terminated or truncated:
                             break
                     success = is_success(env, reward, terminated, truncated, info)
-                except PolicyWebsocketError:
+                except PolicyWebsocketError as exc:
+                    trace("error", episode=index + 1, step=steps,
+                          error=f"{type(exc).__name__}: {exc}")
                     raise  # the wire is broken; every later episode would lie the same way
                 except Exception as exc:
                     # An environment-side exception is a failed EPISODE with its
@@ -365,6 +403,7 @@ def run(args: argparse.Namespace) -> int:
                 if error:
                     record["error"] = error
                 episodes.append(record)
+                trace("episode_end", episode=index + 1, steps=steps, sessions=sorted(sessions))
                 log(f"episode {index + 1}: task={task_id} steps={steps} "
                     f"return={total_reward:.3f} success={success}"
                     + (f" error={error}" if error else ""))
@@ -410,6 +449,7 @@ def run(args: argparse.Namespace) -> int:
         return 0
     finally:
         log.close()
+        trace_file.close()
 
 
 def write_video(path: Path, frames: list[np.ndarray], image: dict[str, Any],

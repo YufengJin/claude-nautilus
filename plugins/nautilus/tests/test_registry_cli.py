@@ -50,11 +50,12 @@ class Registry:
         self.fake = FakeBin(tmp_path)
         self.docker(14_842_341_888)
 
-    def docker(self, size: int) -> None:
-        """An image with this size; any docker command but `image inspect` fails."""
+    def docker(self, size: int, repo_digests: str = f"octohub/demo@{DIGEST} ") -> None:
+        """An image with this size and these RepoDigests; any docker command but
+        `image inspect` fails."""
         self.fake.add("docker", f"""
 [ "$1 $2" = "image inspect" ] || exit 97
-echo "sha256:{IMAGE_SHA} {size}" """)
+case "$4" in *RepoDigests*) echo "{repo_digests}" ;; *) echo "sha256:{IMAGE_SHA} {size}" ;; esac""")
 
     def run(self, script, *args, **env_kw):
         return run_cli(script, *args, env=self.fake.env(CLAUDE_PLUGIN_ROOT=str(self.root), **env_kw))
@@ -264,7 +265,8 @@ def test_verify_writes_valid_yaml_when_the_file_has_no_final_newline(registry):
 @pytest.mark.parametrize("image_id", ["123456789012", "012345670123"])
 def test_verify_keeps_an_all_digit_image_id(registry, image_id):
     assert registry.submit().returncode == 0
-    registry.fake.add("docker", f"echo sha256:{image_id}{'0' * 52} 1000")
+    registry.fake.add("docker", f"""
+case "$4" in *RepoDigests*) echo "octohub/demo@{DIGEST}" ;; *) echo sha256:{image_id}{'0' * 52} 1000 ;; esac""")
     assert registry.verify().returncode == 0
     assert registry.entry()["image_id"] == image_id
     gate = registry.gate()
@@ -279,6 +281,44 @@ def test_verify_dry_run_prints_the_result_and_writes_nothing(registry):
     demo = [e for e in yaml.safe_load(proc.stdout)["benchmarks"] if e["name"] == "demo"]
     assert demo[0]["status"] == "verified"
     assert registry.yaml.read_bytes() == before
+
+
+def test_the_gate_checks_a_verify_dry_run_before_anything_is_written(registry, tmp_path):
+    assert registry.submit().returncode == 0
+    before = registry.yaml.read_bytes()
+    out = tmp_path / "would-be.yaml"
+    out.write_text(registry.verify("--dry-run").stdout)
+    gate = registry.run(GATE, "--plugin-root", registry.root, "--benchmarks", out, "--quiet")
+    assert gate.returncode == 0, gate.stderr
+    head, _, tail = out.read_text().rpartition("  size: ")  # demo is the last entry
+    out.write_text(head + "  size_typo: " + tail)
+    gate = registry.run(GATE, "--plugin-root", registry.root, "--benchmarks", out, "--quiet")
+    assert gate.returncode == 1
+    assert "claims verified but has no size" in gate.stderr
+    assert registry.yaml.read_bytes() == before
+
+
+@pytest.mark.parametrize("repo_digests, ok", [
+    (f"octohub/demo@{DIGEST} ", True),
+    ("", False),  # a local build that was never pushed
+    ("octohub/demo@sha256:" + "cd" * 32 + " ", False),  # another build's digest
+])
+def test_verify_refuses_an_image_the_entrys_digest_does_not_describe(registry, repo_digests, ok):
+    assert registry.submit().returncode == 0
+    before = registry.yaml.read_bytes()
+    registry.docker(1000, repo_digests)
+    proc = registry.verify()
+    assert (proc.returncode == 0) == ok, proc.stderr
+    if not ok:
+        assert proc.returncode == 2 and "image_digest" in proc.stderr
+        assert registry.yaml.read_bytes() == before
+
+
+def test_verify_accepts_a_digest_that_is_the_image_id(registry):
+    """Where the image store is content-addressed by manifest, the id is the digest."""
+    assert registry.submit(image_digest=f"sha256:{IMAGE_SHA}").returncode == 0
+    registry.docker(1000, "")
+    assert registry.verify().returncode == 0
 
 
 @pytest.mark.parametrize("docker", ["image-not-local", "missing"])

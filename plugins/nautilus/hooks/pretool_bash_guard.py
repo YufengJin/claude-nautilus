@@ -12,7 +12,9 @@ This is a guard against accidents, not a sandbox. It exists on Claude Code and
 OpenCode and nowhere else, so nothing may depend on it.
 
 Exit status is always 0: allow silently, or allow with a warning, or return a
-deny decision. It never fails closed and never fails silently.
+deny decision. It never fails closed and never fails silently. A warning goes to the
+user (`systemMessage`) and to the model (`additionalContext`): the advice is for the
+model to act on.
 """
 
 from __future__ import annotations
@@ -271,7 +273,9 @@ def main() -> int:
     if warning:
         messages.append(warning)
     if messages:
-        emit({"systemMessage": " ".join(messages)})
+        text = " ".join(messages)
+        emit({"systemMessage": text,
+              "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}})
     return 0
 
 

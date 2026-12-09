@@ -489,6 +489,19 @@ def test_guard_warns_on_an_undetached_blocking_flock(command):
 
 
 @pytest.mark.parametrize("command, background", [
+    ("flock /tmp/gpu.lock docker wait rc-train", False),
+    ("until [ -f DONE ]; do sleep 30; done", True),
+])
+def test_guard_warning_reaches_the_model(command, background):
+    """A warning is advice for the model, so it must be in the model's context,
+    not only in the user-facing `systemMessage`."""
+    out = guard(command, background=background)
+    hso = out["hookSpecificOutput"]
+    assert hso["hookEventName"] == "PreToolUse" and "permissionDecision" not in hso
+    assert hso["additionalContext"] == out["systemMessage"]
+
+
+@pytest.mark.parametrize("command, background", [
     ("docker compose -f docker/compose.yaml up -d", False),
     ("flock /tmp/gpu.lock -c 'docker wait rc-train'", False),
     ("until [ -f DONE ]; do sleep 30; done", True),

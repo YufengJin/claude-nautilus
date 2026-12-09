@@ -36,8 +36,8 @@ Each reports its side's spec path and entry point. Delegate them per `nautilus-r
 *Delegation*. A tree `dockerize-repo` has not finished with needs that first.
 
 **The one fast path.** Skip a side only when its artefacts are on disk, checked this
-session: the benchmark needs a `.nautilus/benchmark-spec.json` that parses plus the
-`scripts/run_eval.py` it describes; the policy needs a `.nautilus/serving.md` with no
+session: the benchmark needs a `.nautilus/benchmark-spec.json` that parses plus a
+`scripts/run_eval.py` passing `package-benchmark`'s step-4 drift check; the policy needs a `.nautilus/serving.md` with no
 failed criterion whose recorded SHA-256 equals the current `scripts/policy_server.py`'s.
 Otherwise delegate.
 
@@ -57,17 +57,8 @@ Otherwise delegate.
 
 ## Finding the two trees
 
-Derive both from the workspace; do not wait for an argument.
-
-1. Any path the request names.
-2. The container mounts, when they exist: `/app` is the policy tree, `/app_bench` the
-   benchmark tree.
-3. Otherwise the working directory and its immediate subdirectories: a repo holding
-   `checkpoints/` or `scripts/policy_server.py` is the policy side; one holding
-   `.nautilus/benchmark-spec.json`, `bddl/` or `tasks/` + `envs/` is the benchmark side.
-
-Two candidates: take the one whose markers are complete, naming both. None: stop and
-report each lookup, its result and what a caller must supply.
+Derive both from the workspace, never waiting for an argument, as `references/run-loop.md`
+*Finding the two trees* says.
 
 ## Running it
 
@@ -92,6 +83,10 @@ starting a side.
    its own `<run dir>/client.<timestamp>.log`; pass `run_eval.py --log-dir <run dir>`.
 5. **Collect.** Copy the attempt's logs to `<run dir>/run.final.log` and `client.final.log`,
    run the command below and print its line. Leave both sides running.
+6. **Check the wiring trace** (Timing names it): `scripts/check_trace.py <trace>` reports a
+   task and seed under `fresh`; run the client once more at them, `--episodes 1 --log-dir
+   <run dir>/fresh`, then save `check_trace.py <trace> --fresh <its trace>` to
+   `<run dir>/trace-check.json`.
 
 ## The result file
 
@@ -130,14 +125,14 @@ needs training data you cannot obtain, it is unverified, never met.
    environment's controller and control period. The action served for a training step
    that opens the gripper opens the simulated one via the client's action path; likewise
    closing. Read its joints.
-5. **Timing:** `horizon` comes from the response, not the array shape. In a request and
-   execution trace, `actions[b][k]` is used only for step `t+k`, `t` being the step of
-   the observation sent.
-6. **Episodes:** that trace has one `reset` between each environment reset and the first
-   `get_action`, and uses no earlier episode's chunk. At a fixed seed, the first chunk
-   equals a fresh session's for the same observation.
-7. **Session:** an error frame leaves the session valid; the trace has no reconnect
-   within an episode.
+5. **Timing:** `horizon` comes from the response, not the array shape. The trace that
+   counts is the `trace.jsonl` beside the `results.json` `client.final.log` names, and
+   `trace-check.json`, from it, has `timing` met: each executed action is where the
+   `merge` rule puts row `k` of a chunk asked for at step `t`, step `t+k`.
+6. **Episodes:** its `episodes` is met: every episode opens `env_reset`, `reset`,
+   `request`, its first chunk owes nothing to an earlier episode, and a fresh session's
+   first chunk equals the trace's at the same task and seed.
+7. **Session:** its `session` is met: one session per episode, no event after an `error`.
 8. **Language:** when `obs_spec.language.required`, each episode's received instruction
    is non-empty and is the benchmark's for that task. If it has no such field, the
    client derives one from the task identity; the summary quotes it next to the score.
